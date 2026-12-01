@@ -44,6 +44,7 @@ import { gasWithHeadroom } from './gas.js';
 import { browserLocks, assertLocksHeld, requestKeeping, isLockLost } from './browser-locks.js';
 import { timeZoneControl, timestampToZonedInput, zonedInputToTimestamp } from './time-zone.js';
 import { isEnsName, resolveEns, reverseEns, cachedEnsAddress } from './ens.js';
+import { applyMarkdown } from './markdown-edit.js';
 import {
   SPLIT_SALES_TOKEN_CREDIT_TITLE, SPLIT_SALES_TOKEN_CREDIT_ON, SPLIT_SALES_TOKEN_CREDIT_OFF, SPLITS_TOTAL, SPLIT_COMPONENTS,
   METADATA_FULL, PAY_DATA_HOOK_RULESET_COMPONENTS, rulesetConfigComponents, TERMINAL_CONFIG_COMPONENTS, TIER_COMPONENTS,
@@ -1422,7 +1423,24 @@ function renderDetails(state, render) {
     var n = textInput(d.tagline, 'A brief one-sentence summary of your project.', function (v) { d.tagline = v; });
     return n;
   })()));
-  wrap.appendChild(fieldBlock('Description', true, textArea(d.description, 'What is your project about?', function (v) { d.description = v; })));
+  wrap.appendChild(fieldBlock('Description', true, (function () {
+    var area = textArea(d.description, 'What is your project about?', function (v) { d.description = v; });
+    area.setAttribute('aria-label', 'Description');
+    var tools = el('div', 'create-chip-row');
+    [['bold', 'Bold'], ['italic', 'Italic'], ['heading', 'Heading'], ['link', 'Link'], ['list', 'List']].forEach(function (tool) {
+      var b = el('button', 'create-chip');
+      b.type = 'button'; b.textContent = tool[1];
+      b.addEventListener('click', function () {
+        var edit = applyMarkdown(area.value, area.selectionStart, area.selectionEnd, tool[0]);
+        area.value = d.description = edit.value;
+        area.focus(); area.setSelectionRange(edit.start, edit.end);
+      });
+      tools.appendChild(b);
+    });
+    var box = el('div', '');
+    box.appendChild(tools); box.appendChild(area);
+    return box;
+  })()));
 
   // Logo
   wrap.appendChild(fieldBlock('Logo', true, renderImagePicker(d.logoUri, d.logoUploading, d, 'logo', function (uri, busy) {
@@ -1467,6 +1485,7 @@ function renderDetails(state, render) {
   wrap.appendChild(collapse(d, 'customOpen', 'Project page customizations', true, render, function () {
     var c = el('div', '');
     c.appendChild(fieldBlock('Cover image', true, renderImagePicker(d.coverImageUri, false, d, 'cover', function (uri) { d.coverImageUri = uri; render(); })));
+    c.appendChild(infoNote('2208 × 352 px works best.'));
     c.appendChild(fieldBlock('Payment notice', true, textArea(d.payDisclosure, 'Shown to payers before they pay.', function (v) { d.payDisclosure = v; })));
     return c;
   }));
