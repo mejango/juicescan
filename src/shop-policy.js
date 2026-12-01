@@ -7,7 +7,7 @@ import { SAFE_EXEC_ABI, MULTI_SEND_CALL_ONLY, decodeMultiSend } from './safe-bat
 export function assertNewTierPolicy(value) {
   if (!value || typeof value !== 'object') return;
   if (value.initialSupply != null && value.price != null && value.flags) {
-    if (value.flags.useVotingUnits) throw new Error('This saved item uses custom voting units. Rebuild and review it with price-based governance.');
+    if (value.flags.useVotingUnits && !(value.votingUnits != null && Number(value.votingUnits) === 0)) throw new Error('This saved item uses custom voting units. Rebuild and review it with price-based governance.');
     if (BigInt(value.initialSupply) === 1n && BigInt(value.reserveFrequency || 0) > 0n) throw new Error('A reserved item needs a supply of at least 2 (or unlimited).');
   }
   Object.values(value).forEach(assertNewTierPolicy);

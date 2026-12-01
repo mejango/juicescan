@@ -106,7 +106,8 @@ export function build721TierConfig(o) {
         ? !!flags.useReserveBeneficiaryAsDefault
         : reserveFrequency > 0 && reserveBeneficiary !== ZERO,
       transfersPausable: !!flags.transfersPausable,
-      useVotingUnits: false,
+      // `noVotes` strips a paid item's price-based voting power: explicit units, fixed at zero.
+      useVotingUnits: !!o.noVotes && price > 0n,
       cantBeRemoved: !!flags.cantBeRemoved,
       cantIncreaseDiscountPercent: !!flags.cantIncreaseDiscountPercent,
       cantBuyWithCredits: !!flags.cantBuyWithCredits,

@@ -40,10 +40,11 @@ describe('shop additions through frozen selected action plans', () => {
       expect(call.shopAddValidation.projectId).toBe(BigInt(project.idByChain[call.chainId]));
     });
   });
-  it('rejects paid additions to voting-locked shops but permits free price voting', async () => {
+  it('adds paid items to voting-locked shops with no voting power, and leaves free ones price-based', async () => {
     state.locked = true;
-    await expect(submitAddTiers(project, chains, A, [form], vi.fn(), { pendingScope: 'shop-add-test' })).rejects.toThrow(/Only free items/);
-    expect(pinJson).not.toHaveBeenCalled();
+    await submitAddTiers(project, chains, A, [form], vi.fn(), { pendingScope: 'shop-add-test' });
+    const paid = decodeFunctionData({ abi: state.prepared.rounds[0][0].abi, data: state.prepared.rounds[0][0].data }).args[0][0];
+    expect(paid).toMatchObject({ price: 1500000000000000000n, votingUnits: 0, flags: { useVotingUnits: true } });
     await submitAddTiers(project, chains, A, [{ ...form, price: '0', votingUnits: '100' }], vi.fn(), { pendingScope: 'shop-add-test' });
     const tier = decodeFunctionData({ abi: state.prepared.rounds[0][0].abi, data: state.prepared.rounds[0][0].data }).args[0][0];
     expect(tier).toMatchObject({ price: 0n, votingUnits: 0, flags: { useVotingUnits: false } });
@@ -54,7 +55,7 @@ describe('shop additions through frozen selected action plans', () => {
     await expect(reverifyShopAddCalls(project, [call], call.chainId, A)).resolves.toBeUndefined();
     const decoded = decodeFunctionData({ abi: call.abi, data: call.data });
     const tier = decoded.args[0][0];
-    if (kind === 'custom voting') tier.flags.useVotingUnits = true;
+    if (kind === 'custom voting') { tier.flags.useVotingUnits = true; tier.votingUnits = 7; }
     else { tier.initialSupply = 1; tier.reserveFrequency = 1; }
     const data = encodeFunctionData({ abi: call.abi, functionName: call.functionName, args: decoded.args });
     const old = { ...call, data, args: decoded.args };

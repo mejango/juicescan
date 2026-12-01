@@ -2804,7 +2804,6 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
     var price;
     try { price = parseAmount(form.price, form.priceDecimals); } catch (_) { throw new Error(label + 'enter a valid price'); }
     if (price < 0n || price > (1n << 104n) - 1n) { throw new Error(label + 'price must fit uint104'); }
-    if (price > 0n && targets.some(function (target) { return target.noNewTiersWithVotes; })) throw new Error(label + 'this shop locks new voting items. Only free items can be added because governance weight follows the item price.');
     var supplyStr = (form.supply || '').trim();
     if (supplyStr !== '' && !/^\d+$/.test(supplyStr)) { throw new Error(label + 'supply must be a whole number'); }
     var supplyRaw = supplyStr === '' ? BigInt(TIER_UNLIMITED_SUPPLY) : BigInt(supplyStr);
@@ -2896,6 +2895,8 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
   built = sortTierEntriesByCategory(built, function (b) { return { category: b.category }; });
 
   function tiersFor(cid) {
+    // A shop that locks new voting items takes a paid item only with explicit voting units of zero.
+    var locked = targets.some(function (target) { return Number(target.chainId) === Number(cid) && target.noNewTiersWithVotes; });
     return built.map(function (b) {
       var splitShares = b.splitOn ? tierSplitShares(b.splitDefs, b.splitTotalPct) : [];
       var splits = b.splitOn ? b.splitDefs.map(function (d, i) {
@@ -2905,6 +2906,7 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
         reserveBeneficiary: b.tierInput.reserveFrequency > 0 ? materializeChainValue(b.tierInput.reserveBeneficiary, cid) : ZERO_ADDRESS,
         splitPercent: b.splitOn ? Math.round(b.splitTotalPct / 100 * 1e9) : 0,
         splits: splits,
+        noVotes: locked,
       }));
     });
   }
@@ -2947,7 +2949,7 @@ export async function reverifyShopAddCalls(project, calls, chainId, sender) {
     if (old && old.recipientIds !== live.recipientIds) throw new Error('This saved action predates onchain recipient checks. Start it again.');
     if (!old || BigInt(old.projectId) !== pidOn(project, call.chainId) || !sameAddr(old.hook, live.hook) || !sameAddr(old.store, live.store)
         || old.pricing.currency !== live.pricing.currency || old.pricing.decimals !== live.pricing.decimals) throw new Error('A selected shop changed. Resume only after verifying the original target and pricing.');
-    if (live.noNewTiersWithVotes && decodeFunctionData({ abi: call.abi, data: call.data }).args[0].some(function (tier) { return BigInt(tier.price) > 0n; })) throw new Error('This shop now locks new voting items. Only free items can be added.');
+    if (live.noNewTiersWithVotes && decodeFunctionData({ abi: call.abi, data: call.data }).args[0].some(function (tier) { return BigInt(tier.price) > 0n && !tier.flags.useVotingUnits; })) throw new Error('This shop now locks new voting items. Start the action again.');
     if (!await accountCanShopPermissionOn(project, call.chainId, call.to, sender, 24n)) throw new Error('The execution account no longer has ADJUST_721_TIERS permission.');
   }));
 }
