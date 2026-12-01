@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { encodeFunctionData } from 'viem';
-import { __test, createsSafe, safeReviewFields, withSafeCreation } from '../src/create-flow.js';
+import { __test, createsSafe, safeReviewFields, setProjectFlavor, withSafeCreation } from '../src/create-flow.js';
 import { MULTICALL3, unbundleSafeLaunch } from '../src/safe-create.js';
 
-const { initState, buildLaunchArgs, buildRevnetArgs } = __test;
+const { initState, buildLaunchArgs, buildRevnetArgs, mergeDraft } = __test;
 const DEAD = '0xdead000000000000000000000000000000000000';
 const SALT = '0x' + '00'.repeat(32);
 
@@ -19,14 +19,27 @@ describe('create authority defaults', () => {
     expect(tx.args[0]).toBe(DEAD);
   });
 
-  it('uses 0xdead as the default revnet operator', () => {
+  it('always gives a simple project an owner, in the form and from a saved draft', () => {
+    const state = setProjectFlavor(initState(), 'simple');
+    expect(state.details.owner).toBe('');
+    expect(setProjectFlavor(state, 'custom').details.owner).toBe('');
+
+    const saved = initState();
+    saved.projectType = 'simple';
+    expect(saved.details.owner).toBe(DEAD);
+    expect(mergeDraft(JSON.parse(JSON.stringify(saved))).details.owner).toBe('');
+    saved.projectType = 'custom';
+    expect(mergeDraft(JSON.parse(JSON.stringify(saved))).details.owner).toBe(DEAD);
+  });
+
+  it('defaults the revnet operator to the launching wallet, and deploys 0xdead when the controls are off', () => {
     const state = initState();
     state.projectType = 'revnet';
     state.chainIds = [1];
     state.details.name = 'Operatorless revnet';
     state.details.ticker = 'REV';
 
-    expect(state.revOperator).toBe(DEAD);
+    expect(state.revOperator).toBe('');
     const tx = buildRevnetArgs(state, 1, DEAD, 'ipfs://revnet', SALT, 0);
     expect(tx.args[1].operator).toBe(DEAD);
   });
@@ -60,9 +73,9 @@ describe('a launch that creates its Safe', () => {
     state.details.owner = '';
     expect(createsSafe(state)).toBe(true);
     state.projectType = 'revnet';
+    expect(createsSafe(state)).toBe(true); // the launching wallet operates by default
+    state.revOperator = DEAD;
     expect(createsSafe(state)).toBe(false);
-    state.revOperator = '';
-    expect(createsSafe(state)).toBe(true);
   });
 
   it('is named in the Deploy summary in place of the wallet or a typed operator', () => {

@@ -169,7 +169,7 @@ export const BUILD_SECTIONS = [
         "rows": [
           [
             "Flavor",
-            "Choose a project type, real or test networks, accepted assets, and owner. Link chains if needed. A custom token must use the same address on each chain. “Accept any token” adds support for asset conversion. Turning “Allow changes” off sends ownership to an address nobody can use"
+            "Choose a project type, real or test networks, accepted assets, and owner. Link chains if needed. A custom token must use the same address on each chain. “Accept any token” adds support for asset conversion. A simple project always has an owner. On a custom project, turning “Allow changes” off sends ownership to an address nobody can use"
           ],
           [
             "Look and feel",

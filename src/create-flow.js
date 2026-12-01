@@ -373,7 +373,7 @@ function initState() {
       coverImageUri: '', payDisclosure: '', owner: PERMANENTLY_DISABLED_AUTHORITY, immutable: false,
       linksOpen: false, ownerOpen: false, tagsOpen: false, customOpen: false,
     },
-    revOperator: PERMANENTLY_DISABLED_AUTHORITY, // no operator by default; checked controls can assign one
+    revOperator: '', // empty means the wallet connected at launch; unchecking the controls sets no operator
     authoritySafe: authoritySafeIn(null), // a new Safe as the owner (or a revnet's operator), created in the launch
     revBaseCurrency: 1,              // revnet issuance-pricing currency: 1=ETH (native, 61166) | 2=USD
     accepts: ['eth'],                // accounting token(s) the project HOLDS / issues against: 'eth', 'usdc', or ['custom']
@@ -569,6 +569,7 @@ function mergeDraft(obj) {
   s.deploying = false; s.statusLines = []; s.done = false; delete s.deployed; s.quoteChoice = null;
   if (s.details) s.details.logoUploading = false;
   s.step = Math.max(0, Math.min(Number(s.step) || 0, stepsFor(s).length - 1));
+  keepSimpleOwner(s);
   return s;
 }
 
@@ -1055,7 +1056,7 @@ function ownerSection(state, render) {
   var d = state.details;
   var box = el('div', '');
   var changesAllowed = String(d.owner || '').toLowerCase() !== PERMANENTLY_DISABLED_AUTHORITY;
-  box.appendChild(toggleRow(
+  if (state.projectType !== 'simple') box.appendChild(toggleRow(
     'Allow changes',
     dz(
       'The owner can manage the project within its rules.',
@@ -1579,8 +1580,17 @@ export function setProjectFlavor(state, flavor) {
   if (flavor === 'simple') { state.savedStages = state.stages; state.stages = [createSimpleStage()]; }
   else if (state.projectType === 'simple') { state.stages = state.savedStages || [createStage()]; delete state.savedStages; }
   state.projectType = flavor;
+  keepSimpleOwner(state);
   applyAccountingDefaults(state);
   return state;
+}
+
+// A simple project always keeps an owner: "no owner" becomes the wallet connected at launch.
+function keepSimpleOwner(state) {
+  var d = state.details;
+  if (state.projectType !== 'simple' || String(d.owner || '').toLowerCase() !== PERMANENTLY_DISABLED_AUTHORITY) return;
+  d.owner = ''; d.ownerResolved = null; d.ownerResolvedFor = null;
+  clearPerChainAddress(state, 'owner');
 }
 
 export function renderStages(state, render, opts) {
