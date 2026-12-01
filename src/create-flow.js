@@ -824,7 +824,7 @@ function renderType(state, render) {
   desc.textContent = isRev
     ? 'Commit to a schedule for creating tokens and returning funds to holders. Holders can cash out or borrow against funds in the revnet under those rules. Market prices and future income can change.'
     : state.projectType === 'simple'
-      ? 'Use flexible preset rules. Your Custom rules stay saved.'
+      ? 'Start taking in funds, change rules when you want.'
       : 'Choose your project’s rules and which powers its owner keeps.';
   flavorContent.appendChild(desc);
   wrap.appendChild(fieldBlock('Flavor', false, flavorContent));
@@ -996,7 +996,7 @@ function accountingBlock(state, render) {
     if (!isRev) {
       var line2 = el('div', 'create-hint');
       line2.appendChild(document.createTextNode(state.swapRouter
-        ? 'Supported payment tokens are exchanged for your chosen tokens when paid in. '
+        ? 'Converts any token paid into your chosen accounting token. '
         : 'Payers can only use your chosen tokens. '));
       var toggle = el('button', 'create-inline-toggle');
       toggle.textContent = state.swapRouter ? 'Accept only your chosen tokens' : 'Accept other supported tokens';
@@ -3337,6 +3337,19 @@ function chainBridgeBlock(state, render) {
   });
   labelRow.appendChild(netSel);
   wrap.appendChild(labelRow);
+  // One line, with "linked" as the toggle that opens the bridge selector under the chains.
+  var isRevnet = state.projectType === 'revnet';
+  var note = el('div', 'create-hint'); note.style.marginBottom = '10px';
+  note.appendChild(document.createTextNode('Your ' + (isRevnet ? 'revnet' : 'project') + ' lives on every chain you pick'));
+  if (state.chainIds.length > 1) {
+    note.appendChild(document.createTextNode(', '));
+    var linked = el('button', 'create-inline-toggle'); linked.textContent = 'linked'; linked.title = 'Choose how the chains are connected';
+    linked.addEventListener('click', function (e) { e.preventDefault(); state._bridgeOpen = !state._bridgeOpen; render(); });
+    note.appendChild(linked);
+    note.appendChild(document.createTextNode(' so your token' + (customAccounting(state) ? '' : ' and balance') + ' can move between them'));
+  }
+  note.appendChild(document.createTextNode('. The ' + (isRevnet ? 'revnet operator' : 'project owner') + ' can add more chains later.'));
+  wrap.appendChild(note);
   var chainRow = el('div', 'create-chain-row');
   CHAIN_PAIRS.forEach(function (p) {
     var actual = actualChainId(p.canon, state.network);
@@ -3356,15 +3369,6 @@ function chainBridgeBlock(state, render) {
   wrap.appendChild(chainRow);
 
   if (state.chainIds.length > 1) {
-    // Single line, with "linked" as the toggle that opens the bridge selector.
-    var note = el('div', 'create-hint');
-    note.appendChild(document.createTextNode('Your project will exist on ' + state.chainIds.length + ' chains, '));
-    var linked = el('button', 'create-inline-toggle'); linked.textContent = 'linked'; linked.title = 'Choose how the chains are connected';
-    linked.addEventListener('click', function (e) { e.preventDefault(); state._bridgeOpen = !state._bridgeOpen; render(); });
-    note.appendChild(linked);
-    note.appendChild(document.createTextNode(' so your token and balances can move between them.'));
-    wrap.appendChild(note);
-
     if (state._bridgeOpen) {
       // Compact inline bridge selector: "Connect chains via [select]" + the always-shown explanation.
       var bRow = el('div', 'create-inline-row'); bRow.style.marginTop = '12px';
