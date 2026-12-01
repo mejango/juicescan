@@ -822,7 +822,7 @@ function renderType(state, render) {
   flavorContent.appendChild(sel);
   var desc = el('div', 'create-hint'); // 8px subtext gap via the standardized base .create-hint
   desc.textContent = isRev
-    ? 'Commit to a schedule for creating tokens and returning funds to holders. Holders can cash out or borrow against funds in the revnet under those rules. Market prices and future income can change.'
+    ? 'Tokens backed by a balance sheet with no admin.'
     : state.projectType === 'simple'
       ? 'Start taking in funds, change rules when you want.'
       : 'Specify exactly what rules you want and how rules can evolve.';
@@ -2994,10 +2994,10 @@ function collectionExtrasSection(state, render) {
   })()));
 
 
-  f.appendChild(toggleRow('Require exact payment', dz('Payers must pay an item’s exact price, anything extra is turned away.', 'Payers can overpay; the extra is kept as spendable credit.'), c.preventOverspending, function (v) { c.preventOverspending = v; }));
+  f.appendChild(toggleRow('Require exact payment', dz('Buyers must pay exactly the item price, they can’t contribute extra to the project’s balance.', 'Payers can overpay; the extra is kept as spendable credit.'), c.preventOverspending, function (v) { c.preventOverspending = v; }));
   f.appendChild(toggleRow('Lock reserved items after launch', dz('New items added after launch can’t set aside reserved inventory.', 'New items added after launch can set aside reserved inventory.'), c.noNewTiersWithReserves, function (v) { c.noNewTiersWithReserves = v; }));
   f.appendChild(toggleRow('Lock voting items after launch', dz('Only free items can be added after launch. Governance weight follows the item price.', 'Paid and free items can be added after launch. Governance weight follows the item price.'), c.noNewTiersWithVotes, function (v) { c.noNewTiersWithVotes = v; }));
-  f.appendChild(toggleRow('Lock project owner minting after launch', dz('New items added after launch can’t let the project owner mint for free.', 'New items added after launch can let the project owner mint for free.'), c.noNewTiersWithOwnerMinting, function (v) { c.noNewTiersWithOwnerMinting = v; }));
+  f.appendChild(toggleRow('Lock project owner taking copies after launch', dz('New items added after launch can’t let the project owner take copies for free.', 'New items added after launch can let the project owner take copies for free.'), c.noNewTiersWithOwnerMinting, function (v) { c.noNewTiersWithOwnerMinting = v; }));
   // useDataHookForCashOut — item holders redeem items against project surplus. Revnets force this on at the
   // deployer (so it's custom-only). Mutually exclusive with TOKEN cash out (set in rulesets): the 721 hook
   // reverts on any token cash out, so if token cash outs are on we idle this instead of letting both be set.
@@ -3019,7 +3019,7 @@ function collectionExtrasSection(state, render) {
     var opNote = el('div', 'create-hint'); opNote.textContent = 'What the revnet operator can change in the shop after launch.'; f.appendChild(opNote);
     f.appendChild(toggleRow('Revnet operator can add & remove items', dz('The revnet operator can adjust the store’s items.', 'The revnet operator can’t change the store’s items.'), c.opCanAdjustTiers, function (v) { c.opCanAdjustTiers = v; }));
     f.appendChild(toggleRow('Revnet operator can update item metadata', dz('The revnet operator can update the store’s metadata.', 'The revnet operator can’t update the store’s metadata.'), c.opCanUpdateMetadata, function (v) { c.opCanUpdateMetadata = v; }));
-    f.appendChild(toggleRow('Revnet operator can mint items for free', dz('The revnet operator can mint shop items from inventory without paying.', 'The revnet operator pays like everyone else.'), c.opCanMint, function (v) { c.opCanMint = v; }));
+    f.appendChild(toggleRow('Revnet operator can take items for free', dz('The revnet operator can take copies of shop items without paying.', 'The revnet operator pays like everyone else.'), c.opCanMint, function (v) { c.opCanMint = v; }));
     f.appendChild(toggleRow('Revnet operator can increase discounts', dz('The revnet operator can raise an item’s discount.', 'The revnet operator can’t raise item discounts.'), c.opCanIncreaseDiscount, function (v) { c.opCanIncreaseDiscount = v; }));
   }
   return f;
@@ -3032,7 +3032,7 @@ function storeDecimals(state) { return customAccounting(state) ? customAcctDecim
 
 export function renderNfts(state, render) {
   var wrap = el('div', '');
-  var head = stepHead('Shop', 'Sell items to customers and supporters.');
+  var head = stepHead('Shop', 'Sell things from your project. The ' + (state.projectType === 'revnet' ? 'revnet operator' : 'project owner') + ' can also stock the shop later.');
   wrap.appendChild(head);
 
   // Store pricing currency — what every item's price is denominated in.
@@ -3192,7 +3192,7 @@ function itemEditor(state, nft, idx, render) {
   // Category
   var catField = el('div', 'create-field');
   var catLbl = el('label', 'create-label'); catLbl.textContent = 'Category'; catField.appendChild(catLbl);
-  var catHint = el('div', 'create-hint'); catHint.textContent = 'Items being sold can be organized by category.'; catField.appendChild(catHint);
+  var catHint = el('div', 'create-hint'); catHint.textContent = 'Group items in your store.'; catField.appendChild(catHint);
   if (nft._catAdding) {
     var caRow = el('div', 'create-inline-row');
     var caInp = el('input', 'field create-input'); caInp.type = 'text'; caInp.placeholder = 'category name'; caInp.value = nft._catName || '';
@@ -3239,7 +3239,7 @@ function itemEditor(state, nft, idx, render) {
       }
     }
     var minter = state.projectType === 'revnet' ? 'revnet operator' : 'project owner';
-    a.appendChild(toggleRow(minter.charAt(0).toUpperCase() + minter.slice(1) + ' can mint for free', dz('The ' + minter + ' can mint this item from inventory without paying.', 'The ' + minter + ' pays like everyone else.'), nft.flags.allowOwnerMint, function (v) { nft.flags.allowOwnerMint = v; }));
+    a.appendChild(toggleRow(minter.charAt(0).toUpperCase() + minter.slice(1) + ' can take this item for free', dz('The ' + minter + ' can take copies of this item without paying.', 'The ' + minter + ' pays like everyone else.'), nft.flags.allowOwnerMint, function (v) { nft.flags.allowOwnerMint = v; }));
     if (state.projectType === 'revnet') {
       a.appendChild(toggleRow(
         'Non-transferable',
@@ -3254,7 +3254,7 @@ function itemEditor(state, nft, idx, render) {
       a.appendChild(toggleRow('Transfers pausable per ruleset', dz('This item’s transfers can be paused during a ruleset.', 'This item’s transfers can’t be paused.'), nft.flags.transfersPausable, function (v) { nft.flags.transfersPausable = v; }));
     }
     a.appendChild(toggleRow('Permanent', dz('This item can never be removed from the store.', 'This item can be removed later.'), nft.flags.cantBeRemoved, function (v) { nft.flags.cantBeRemoved = v; }));
-    a.appendChild(toggleRow('Allow credit purchases', dz('Payments that don’t buy an item become credit usable on items that allow it.', 'Payments that don’t buy this item don’t earn credit toward it.'), nft.flags.allowCredits, function (v) { nft.flags.allowCredits = v; }));
+    a.appendChild(toggleRow('Allow credit purchases', dz('When someone pays into the project without buying from the store, they get store credits. Buyers can spend store credits on this item.', 'Buyers can’t spend store credits on this item.'), nft.flags.allowCredits, function (v) { nft.flags.allowCredits = v; }));
     a.appendChild(toggleRow(minter.charAt(0).toUpperCase() + minter.slice(1) + ' can edit discounts', dz('The ' + minter + ' can change this item’s discount later.', 'This item’s discount is locked.'), nft.flags.ownerCanEditDiscount, function (v) { nft.flags.ownerCanEditDiscount = v; }));
 
     return a;

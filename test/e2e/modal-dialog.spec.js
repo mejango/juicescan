@@ -275,7 +275,7 @@ test('custom ruleset duration keeps focus and decimal text while typing, then up
   expect(await duration.evaluate(input => input.selectionStart)).toBe(2);
   // One pointer click navigates after a dirty input; no blur handler may remove the button first.
   await page.getByRole('button', { name: 'Next →', exact: true }).click();
-  await expect(page.locator('.create-step')).toContainText('Sell items to customers');
+  await expect(page.locator('.create-step')).toContainText('Sell things from your project');
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('jb-create-draft')).step)).toBe(3);
 });
 
