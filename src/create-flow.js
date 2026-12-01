@@ -3015,7 +3015,7 @@ function collectionExtrasSection(state, render) {
 
   f.appendChild(toggleRow('Require exact payment', dz('Buyers must pay exactly the item price, they can’t contribute extra to the project’s balance.', 'Payers can overpay; the extra is kept as spendable credit.'), c.preventOverspending, function (v) { c.preventOverspending = v; }));
   f.appendChild(toggleRow('Lock reserved items after launch', dz('New items added after launch can’t set aside reserved inventory.', 'New items added after launch can set aside reserved inventory.'), c.noNewTiersWithReserves, function (v) { c.noNewTiersWithReserves = v; }));
-  f.appendChild(toggleRow('Lock voting items after launch', dz('Only free items can be added after launch. Governance weight follows the item price.', 'Paid and free items can be added after launch. Governance weight follows the item price.'), c.noNewTiersWithVotes, function (v) { c.noNewTiersWithVotes = v; }));
+  f.appendChild(toggleRow('Lock voting items after launch', dz('Items added after launch can never carry voting power.', 'Items added after launch can carry voting power, following their price.'), c.noNewTiersWithVotes, function (v) { c.noNewTiersWithVotes = v; }));
   f.appendChild(toggleRow('Lock project owner taking copies after launch', dz('New items added after launch can’t let the project owner take copies for free.', 'New items added after launch can let the project owner take copies for free.'), c.noNewTiersWithOwnerMinting, function (v) { c.noNewTiersWithOwnerMinting = v; }));
   // useDataHookForCashOut — item holders redeem items against project surplus. Revnets force this on at the
   // deployer (so it's custom-only). Mutually exclusive with TOKEN cash out (set in rulesets): the 721 hook
