@@ -1596,7 +1596,7 @@ function keepSimpleOwner(state) {
 export function renderStages(state, render, opts) {
   opts = opts || {};
   var wrap = el('div', '');
-  if (!opts.noHead) wrap.appendChild(stepHead('Rulesets', 'Choose the rules your project follows and when each set starts. Each set is called a ruleset.'));
+  if (!opts.noHead) wrap.appendChild(stepHead('Rulesets', 'Projects are made up of rulesets that can evolve over time.'));
 
   state.stages.forEach(function (stage, idx) {
     wrap.appendChild(renderStageCard(stage, idx, state, render));
@@ -1658,7 +1658,7 @@ export function renderStages(state, render, opts) {
     var cur = (state.stages[0] && state.stages[0].deadline) || '3days';
     var dField = el('div', 'create-field'); dField.style.marginTop = '22px';
     var dLab = el('label', 'create-label'); dLab.textContent = 'Ruleset approval condition'; dField.appendChild(dLab);
-    dField.appendChild(infoNote('The condition a queued edit must satisfy before it takes effect, giving token holders time to review changes.'));
+    dField.appendChild(infoNote('The condition a queued ruleset change must satisfy before it takes effect, giving token holders time to review changes.'));
     // Dropdown sits tight to its text; when Custom is picked the address field sits inline beside it.
     var dRow = el('div', 'create-approval-row');
     var dSel = el('select', 'field create-input create-input-auto');
