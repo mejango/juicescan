@@ -825,7 +825,7 @@ function renderType(state, render) {
     ? 'Commit to a schedule for creating tokens and returning funds to holders. Holders can cash out or borrow against funds in the revnet under those rules. Market prices and future income can change.'
     : state.projectType === 'simple'
       ? 'Start taking in funds, change rules when you want.'
-      : 'Choose your project’s rules and which powers its owner keeps.';
+      : 'Specify exactly what rules you want and how rules can evolve.';
   flavorContent.appendChild(desc);
   wrap.appendChild(fieldBlock('Flavor', false, flavorContent));
 
