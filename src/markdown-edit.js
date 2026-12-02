@@ -23,3 +23,22 @@ export function applyMarkdown(value, start, end, tool) {
   var block = lines.map(function (line) { return marked ? line.slice(prefix.length) : prefix + line; }).join('\n');
   return { value: value.slice(0, lineStart) + block + value.slice(lineEnd), start: lineStart, end: lineStart + block.length };
 }
+
+// The formatting buttons for a description textarea. Each edit fires `input`, so the field's own
+// listeners see it like typing.
+export function markdownTools(area) {
+  var tools = document.createElement('div');
+  tools.className = 'create-chip-row';
+  [['bold', 'Bold'], ['italic', 'Italic'], ['heading', 'Heading'], ['link', 'Link'], ['list', 'List']].forEach(function (tool) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'create-chip'; b.textContent = tool[1];
+    b.addEventListener('click', function () {
+      var edit = applyMarkdown(area.value, area.selectionStart, area.selectionEnd, tool[0]);
+      area.value = edit.value;
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      area.focus(); area.setSelectionRange(edit.start, edit.end);
+    });
+    tools.appendChild(b);
+  });
+  return tools;
+}
