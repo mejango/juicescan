@@ -15,6 +15,7 @@ import { readProjectNftIdentity, clearProjectNftIdentity, projectFlavor, project
 import { createPublicClient, http, keccak256, stringToHex, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodePacked, formatEther, toEventSelector } from 'viem';
 import { busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
 import { CHAINS, chainNameFor, getChainTokens, IPFS_PATH_GATEWAYS, usdcByChain } from './chain.js';
+import { splitHookProblem } from './split-hook-check.js';
 import { bucketPoolReserves, downsampleTimeSeries, smoothPriceSeries } from './time-series.js';
 import { PAY_DEFAULT_SLIPPAGE_BPS, quotedOutputFloor } from './slippage.js';
 import { assertPayoutDistributionFresh, preparePayoutDistributions, prepareReservedDistributions, verifyDistributionReceipt, distributionCallFromTransaction, verifyQueuedDistributionReceipt, readDistributionTokens } from './distribution-plan.js';
@@ -2252,12 +2253,22 @@ function openAddTierModal(project, shop) {
     var to = el('span', 'tier-split-to'); to.textContent = '% to';
     var recip = el('input', 'splits-edit-addr tier-split-recip'); recip.type = 'text'; recip.placeholder = '0x… or project ID';
     var rm = el('button', 'splits-edit-rm'); rm.textContent = '✕';
-    line.appendChild(pct); line.appendChild(to);
+    // A hook row names a split hook contract, the same address on every chain.
+    var kindSel = el('select', 'field create-input create-split-typesel'); kindSel.setAttribute('aria-label', 'Recipient type');
+    [['', 'Address or project'], ['hook', 'Hook']].forEach(function (o) { var op = el('option'); op.value = o[0]; op.textContent = o[1]; kindSel.appendChild(op); });
+    function isHook() { return kindSel.value === 'hook'; }
+    line.appendChild(pct); line.appendChild(to); line.appendChild(kindSel);
     // Resolve text follows the same field-aligned, neutral treatment as ENS address hints.
     var recipCol = el('div', 'create-recip-box'); recipCol.appendChild(recip);
     var nameHint = el('div', 'create-resolve-hint'); nameHint.style.display = 'none'; recipCol.appendChild(nameHint);
     line.appendChild(recipCol); line.appendChild(rm); row.appendChild(line);
+    var hookProject = el('input', 'splits-edit-addr'); hookProject.type = 'text'; hookProject.inputMode = 'numeric'; hookProject.placeholder = 'Project ID to pass to the hook (optional)'; hookProject.style.display = 'none';
+    row.appendChild(hookProject);
     var benefRow = el('div', 'tier-split-benef'); benefRow.style.display = 'none';
+    // A project recipient is paid, issuing its tokens to a beneficiary, or has the share added to its balance.
+    var routeSel = el('select', 'field create-input create-split-typesel'); routeSel.setAttribute('aria-label', 'Route as');
+    [['pay', 'Pay'], ['balance', 'Add to balance']].forEach(function (o) { var op = el('option'); op.value = o[0]; op.textContent = o[1]; routeSel.appendChild(op); });
+    benefRow.appendChild(routeSel);
     var benef = el('input', 'splits-edit-addr'); benef.type = 'text'; benef.placeholder = '0x… who receives the project’s tokens'; benefRow.appendChild(benef);
     var benefHint = el('div', 'splits-edit-hint'); benefRow.appendChild(benefHint);
     row.appendChild(benefRow);
@@ -2293,6 +2304,17 @@ function openAddTierModal(project, shop) {
     var rec = { pct: pct, recip: recip, benef: benef, nameHint: nameHint };
     function refresh() {
       var v = (recip.value || '').trim();
+      var hook = isHook(), balance = !hook && routeSel.value === 'balance';
+      recip.placeholder = hook ? '0x… split hook contract' : '0x… or project ID';
+      benef.placeholder = hook ? '0x… recipient to pass to the hook (optional)' : '0x… who receives the project’s tokens';
+      hookProject.style.display = hook ? '' : 'none';
+      routeSel.style.display = hook ? 'none' : '';
+      benef.style.display = balance ? 'none' : ''; benefHint.style.display = balance ? 'none' : '';
+      benefPerChain.node.style.display = hook || balance ? 'none' : '';
+      if (hook) {
+        recipPerChain.node.style.display = 'none'; benefRow.style.display = ''; recipEnsAddr = null; nameHint.style.display = 'none';
+        return;
+      }
       if (/^[0-9]+$/.test(v) && Number(v) > 0) {
         recipPerChain.node.style.display = 'none';
         benefRow.style.display = ''; nameHint.style.display = ''; nameHint.className = 'create-resolve-hint'; nameHint.textContent = 'Looking up project #' + v + '…';
@@ -2317,12 +2339,16 @@ function openAddTierModal(project, shop) {
       }
     }
     recip.addEventListener('input', refresh);
+    kindSel.addEventListener('change', function () { recip.value = ''; benef.value = ''; hookProject.value = ''; routeSel.value = 'pay'; refresh(); });
+    routeSel.addEventListener('change', refresh);
     rm.addEventListener('click', function (e) { e.preventDefault(); splitRows = splitRows.filter(function (x) { return x !== rec; }); row.remove(); if (!splitRows.length) { splitCb.checked = false; splitWrap.style.display = 'none'; } });
     rec.isEmpty = function () { return !(recip.value || '').trim() && !(pct.value || '').trim(); };
     rec.parse = function () {
       var v = (recip.value || '').trim();
+      if (isHook()) return parseHookSplit(v, hookProject.value, benef.value);
       if (isAddr(v) || isEnsInput(v)) return { projectId: 0, beneficiary: recipPerChain.snapshot() };
       if (/^[0-9]+$/.test(v) && Number(v) > 0) {
+        if (routeSel.value === 'balance') return { projectId: Number(v), addToBalance: true, beneficiary: ZERO_ADDRESS };
         return { projectId: Number(v), beneficiary: benefPerChain.snapshot() };
       }
       throw new Error('Enter a 0x address, ENS name, or a project ID');
@@ -2760,6 +2786,22 @@ function openAddTierModal(project, shop) {
 }
 
 // Parse a plain split row ({recip, benef}) → {projectId, beneficiary}. Mirrors the live-row parse().
+// A shop item split to a split hook: the hook contract, with an optional project ID and recipient the hook
+// is handed. Never falls back to the zero address for a bad hook, which would pay a wallet instead.
+export function parseHookSplit(hook, projectId, beneficiary) {
+  hook = String(hook || '').trim(); projectId = String(projectId || '').trim(); beneficiary = String(beneficiary || '').trim();
+  if (!isAddr(hook)) throw new Error('Enter the split hook’s contract address');
+  if (projectId && !/^[0-9]+$/.test(projectId)) throw new Error('Enter a project ID for the hook, or leave it empty');
+  if (beneficiary && !isAddr(beneficiary)) throw new Error('Enter a 0x recipient for the hook, or leave it empty');
+  return { projectId: 0, hook: hook, hookProjectId: projectId ? Number(projectId) : 0, beneficiary: beneficiary || ZERO_ADDRESS };
+}
+
+// One shop item split as the JBSplit fields other than its share, on one chain.
+export function tierSplitRecipient(d, cid) {
+  if (d.hook) return { projectId: BigInt(d.hookProjectId || 0), beneficiary: d.beneficiary, preferAddToBalance: false, lockedUntil: 0, hook: d.hook };
+  return { projectId: d.projectId > 0 ? BigInt(d.byChain[cid]) : 0n, beneficiary: materializeChainValue(d.beneficiary, cid), preferAddToBalance: !!d.addToBalance, lockedUntil: 0, hook: ZERO_ADDRESS };
+}
+
 function parsePlainSplit(s) {
   if (s && s.parsed) return s.parsed;
   var v = (s.recip || '').trim();
@@ -2844,11 +2886,13 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
           var sb = materializeChainValue(parsedS.beneficiary, selectedChains[sbi].id);
           if (!isAddr(sb)) { throw new Error(label + 'recipient ' + (si + 1) + ': enter a valid beneficiary on ' + (selectedChains[sbi].name || selectedChains[sbi].id)); }
         }
-        splitDefs.push({ pct: sp, projectId: parsedS.projectId, beneficiary: parsedS.beneficiary });
+        splitDefs.push({ pct: sp, projectId: parsedS.projectId, beneficiary: parsedS.beneficiary, hook: parsedS.hook, hookProjectId: parsedS.hookProjectId, addToBalance: parsedS.addToBalance });
       }
       if (!splitDefs.length) { throw new Error(label + 'add a recipient, or turn off Split sales'); }
       if (splitTotalPct > 100.0001) { throw new Error(label + 'recipients add up to ' + (Math.round(splitTotalPct * 100) / 100) + '%: must be 100% or less'); }
     }
+    var hookProblem = await splitHookProblem(splitDefs.map(function (d) { return d.hook; }), selectedChains.map(function (c) { return { id: c.id, name: c.name || chainNameOf(c.id) }; }), clientFor);
+    if (hookProblem) { throw new Error(label + hookProblem); }
     for (var di = 0; di < splitDefs.length; di++) {
       if (splitDefs[di].projectId > 0) {
         setStatus(label + 'resolving project #' + splitDefs[di].projectId + '…', 'pending');
@@ -2901,7 +2945,7 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
     return built.map(function (b) {
       var splitShares = b.splitOn ? tierSplitShares(b.splitDefs, b.splitTotalPct) : [];
       var splits = b.splitOn ? b.splitDefs.map(function (d, i) {
-        return { percent: splitShares[i], projectId: d.projectId > 0 ? BigInt(d.byChain[cid]) : 0n, beneficiary: materializeChainValue(d.beneficiary, cid), preferAddToBalance: false, lockedUntil: 0, hook: ZERO_ADDRESS };
+        return Object.assign({ percent: splitShares[i] }, tierSplitRecipient(d, cid));
       }) : [];
       return build721TierConfig(Object.assign({}, b.tierInput, {
         reserveBeneficiary: b.tierInput.reserveFrequency > 0 ? materializeChainValue(b.tierInput.reserveBeneficiary, cid) : ZERO_ADDRESS,
@@ -24507,8 +24551,8 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
   var recipBox = el('div', 'splits-edit-recipbox'); recipBox.appendChild(recip); recipBox.appendChild(ensHint);
   var recipSub = sub(recipBox);
 
-  // Fund market / Sticky / Custom. Fund market is for reserved-token splits only, where the shared LP hook
-  // applies; Sticky wherever its distributor is deployed on every chain being edited.
+  // Fund market / Sticky / Custom. Fund market where the shared LP hook is deployed on the chain being
+  // edited; Sticky wherever its distributor is deployed on every chain being edited.
   var fmSel = null, hasLpChoice = !!(opts.allowLpHook && opts.lpHookAddr);
   if (hasLpChoice || opts.allowSticky) {
     fmSel = el('select', 'field create-input create-split-subsel');
@@ -24572,7 +24616,7 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
   hookPidRow.appendChild(hookPidLabel);
   col.appendChild(hookPidRow);
   var lpHint = el('div', 'splits-edit-hint splits-edit-hint--prose'); lpHint.style.display = 'none';
-  lpHint.textContent = 'Pools splits tokens into a Uniswap V4 position. Trading fees route back to your project.';
+  lpHint.textContent = opts.allowProjectBalanceMode ? 'Adds these funds to the project’s market on Uniswap V4. Until that market exists, and for any other token, this share stays in the project.' : 'Pools splits tokens into a Uniswap V4 position. Trading fees route back to your project.';
   col.appendChild(lpHint);
 
   // Route (project only): pay the project (mints its tokens) or just add to its balance.
@@ -26115,8 +26159,8 @@ function openEditSplitsModal(project, opts) {
   if (fallbackBlock) emptyNote.className += ' warn';
   content.appendChild(emptyNote);
 
-  // The shared LP split hook only applies to reserved-token splits (it pools project tokens).
-  var lpHookAddr = (groupId === RESERVED_TOKEN_SPLIT_GROUP) ? getAddress('JBP6FeeLPSplitHook', editChain) : null;
+  // The shared LP split hook takes reserved tokens for its ask and payouts for its bid.
+  var lpHookAddr = getAddress('JBP6FeeLPSplitHook', editChain) || null;
   var rowOpts = {
     allowLpHook: !!lpHookAddr,
     allowProjectBalanceMode: String(groupId) !== String(RESERVED_TOKEN_SPLIT_GROUP),
@@ -26309,6 +26353,15 @@ async function submitSplitsEdit(project, selectedChains, operatorAddr, rows, set
     splitGroupId === RESERVED_TOKEN_SPLIT_GROUP, clientFor,
     function (cid) { return read(cid, 'JBTokens', tokenOfAbi, 'tokenOf', [pidOn(project, cid)]); });
   if (stickyProblem) { setStatus(stickyProblem, 'error'); return; }
+  // A hook with no code on a chain reverts that chain's whole payout or distribution.
+  try {
+    for (var hc = 0; hc < selectedChains.length; hc++) {
+      var hookChain = selectedChains[hc];
+      var hookProblem = await splitHookProblem((splitsByChain[hookChain.id] || []).map(function (split) { return split.hook; }),
+        [{ id: hookChain.id, name: hookChain.name || chainNameOf(hookChain.id) }], clientFor);
+      if (hookProblem) { setStatus(hookProblem, 'error'); return; }
+    }
+  } catch (e) { setStatus('Could not check the hook recipients. Try again in a moment.', 'error'); return; }
 
   // Each chain can have a different current ruleset ID and token-keyed payout group. Re-read the exact source
   // split set before replacing it: a stale/failed prefill must never turn into an accidental clear.

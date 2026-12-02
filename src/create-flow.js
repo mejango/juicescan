@@ -45,6 +45,7 @@ import { browserLocks, assertLocksHeld, requestKeeping, isLockLost } from './bro
 import { timeZoneControl, timestampToZonedInput, zonedInputToTimestamp } from './time-zone.js';
 import { isEnsName, resolveEns, reverseEns, cachedEnsAddress } from './ens.js';
 import { markdownTools } from './markdown-edit.js';
+import { splitHookProblem } from './split-hook-check.js';
 import {
   SPLIT_SALES_TOKEN_CREDIT_TITLE, SPLIT_SALES_TOKEN_CREDIT_ON, SPLIT_SALES_TOKEN_CREDIT_OFF, SPLITS_TOTAL, SPLIT_COMPONENTS,
   METADATA_FULL, PAY_DATA_HOOK_RULESET_COMPONENTS, rulesetConfigComponents, TERMINAL_CONFIG_COMPONENTS, TIER_COMPONENTS,
@@ -2358,12 +2359,12 @@ function payoutRow(stage, rec, idx, mode, render, state) {
   var stageIdx = state ? state.stages.indexOf(stage) : 0;
   if (mode !== 'percent' && state) {
     // Fixed amounts can differ per chain — one combined control covers amount + recipient per chain.
-    appendRecipientPicker(toField, rec, render, { state: state, isPayout: true });
+    appendRecipientPicker(toField, rec, render, { state: state, isPayout: true, allowFundMarket: true });
     wrap.appendChild(perChainPayoutRowControl(state, render, rec,
       { amt: 'pamt:' + stageIdx + ':' + idx, addr: 'p:' + stageIdx + ':' + idx, pid: 'ppid:' + stageIdx + ':' + idx },
       { amt: rec.amountEth || '', addr: pickResolved(rec.address, rec), pid: rec.projectId || '' }));
   } else {
-    appendRecipientPicker(toField, rec, render, { state: state, perChainKey: 'p:' + stageIdx + ':' + idx, pidKey: 'ppid:' + stageIdx + ':' + idx, isPayout: true });
+    appendRecipientPicker(toField, rec, render, { state: state, perChainKey: 'p:' + stageIdx + ':' + idx, pidKey: 'ppid:' + stageIdx + ':' + idx, isPayout: true, allowFundMarket: true });
   }
   var plk = splitLockRow(stage, rec, render); if (plk) wrap.appendChild(plk);
   return wrap;
@@ -2401,12 +2402,12 @@ function payoutKindRow(pk, kind, rec, idx, render, state, stage) {
   wrap.appendChild(row);
   if (mode !== 'percent' && state) {
     // Fixed amounts can differ per chain — one combined control covers amount + recipient per chain.
-    appendRecipientPicker(toField, rec, render, { state: state, isPayout: true });
+    appendRecipientPicker(toField, rec, render, { state: state, isPayout: true, allowFundMarket: true });
     wrap.appendChild(perChainPayoutRowControl(state, render, rec,
       { amt: 'pkamt:' + kind.key + ':' + idx, addr: 'pk:' + kind.key + ':' + idx, pid: 'pkpid:' + kind.key + ':' + idx },
       { amt: rec.amountEth || '', addr: pickResolved(rec.address, rec), pid: rec.projectId || '' }));
   } else {
-    appendRecipientPicker(toField, rec, render, { state: state, perChainKey: 'pk:' + kind.key + ':' + idx, pidKey: 'pkpid:' + kind.key + ':' + idx, isPayout: true });
+    appendRecipientPicker(toField, rec, render, { state: state, perChainKey: 'pk:' + kind.key + ':' + idx, pidKey: 'pkpid:' + kind.key + ':' + idx, isPayout: true, allowFundMarket: true });
   }
   var klk = splitLockRow(stage, rec, render); if (klk) wrap.appendChild(klk);
   return wrap;
@@ -2549,8 +2550,8 @@ function appendRecipientPicker(toFieldNode, rec, render, opts) {
       if (pc && pc.addr) { if (opts.perChainKey) delete pc.addr[opts.perChainKey]; if (opts.pidKey) delete pc.addr[opts.pidKey]; }
     });
   }
-  // Fund market (the shared LP hook) pools project TOKENS — only meaningful for reserved-token splits, not
-  // payout (funds) splits. When it's off, "Hook" means a custom hook directly.
+  // Fund market (the shared LP hook) takes reserved tokens for its ask and payouts for its bid. Where it is
+  // off, "Hook" means Sticky or a custom hook.
   var hookDefault = opts.allowFundMarket ? 'lphook' : 'customhook';
   typeSel.addEventListener('change', function () {
     clearPerChain();
@@ -2639,7 +2640,6 @@ function appendRecipientPicker(toFieldNode, rec, render, opts) {
       var benLbl = el('div', 'create-split-sublabel'); benLbl.textContent = 'and beneficiary'; col.appendChild(benLbl);
       beneficiaryField();
     };
-    // Payout splits have no Fund market: there the hook is Sticky or a custom one.
     if (!opts.allowFundMarket && rec.type === 'lphook') rec.type = 'customhook';
     // Sticky pays a Sticky token's holders: one token and one group on every chain. A slot holding per-chain
     // addresses stays a custom hook; per-chain project ids never apply to a row on the distributor (splitState).
@@ -2665,7 +2665,7 @@ function appendRecipientPicker(toFieldNode, rec, render, opts) {
       head.appendChild(hookSel); // sits inline to the right of "Hook"
     }
     col.appendChild(head);
-    if (hookKind === 'fundmarket') { var lpHint = el('div', 'create-split-lphint'); lpHint.textContent = 'Pools split tokens into a Uniswap V4 buyback position. Trading fees route back to your project.'; col.appendChild(lpHint); }
+    if (hookKind === 'fundmarket') { var lpHint = el('div', 'create-split-lphint'); lpHint.textContent = opts.isPayout ? 'Adds these funds to the project’s market on Uniswap V4. Until that market exists, and for any other token, this share stays in the project.' : 'Pools split tokens into a Uniswap V4 buyback position. Trading fees route back to your project.'; col.appendChild(lpHint); }
     else if (hookKind === 'sticky') stickyFields(col, sub, rec, render);
     else customHookFields();
   } else { // wallet (address)
@@ -3170,7 +3170,7 @@ function itemEditor(state, nft, idx, render) {
     c.appendChild(idleToggle('Split sales', 'Set a price above to split each sale.'));
     c.appendChild(idleToggle('Initial discount', 'Set a price above to start the item at a discount.'));
   } else {
-    c.appendChild(toggleRow('Split sales', dz('Send part of each sale to other addresses or projects; the rest goes to this project.', 'The whole sale goes to this project.'), nft.splitOn, function (v) { nft.splitOn = v; if (v && !nft.splitRecipients.length) nft.splitRecipients.push({ pct: '', recip: '', benef: '' }); render(); }));
+    c.appendChild(toggleRow('Split sales', dz('Send part of each sale to other addresses, projects or hooks; the rest goes to this project.', 'The whole sale goes to this project.'), nft.splitOn, function (v) { nft.splitOn = v; if (v && !nft.splitRecipients.length) nft.splitRecipients.push({ pct: '', recip: '', benef: '' }); render(); }));
     if (nft.splitOn) {
       var sc = el('div', 'create-subcard');
       nft.splitRecipients.forEach(function (rec, i) { sc.appendChild(itemSplitRow(state, nft, rec, i, render)); });
@@ -3279,20 +3279,50 @@ function itemSplitRow(state, nft, rec, idx, render) {
   pct.addEventListener('input', function () { rec.pct = pct.value.trim(); }); row.appendChild(pct);
   var sign = el('span', 'create-split-sign'); sign.textContent = '%'; row.appendChild(sign);
   var to = el('span', 'create-split-to'); to.textContent = 'to'; row.appendChild(to);
-  var recip = el('input', 'field create-split-recip'); recip.type = 'text'; recip.placeholder = '0x…, name.eth, or project ID'; recip.value = rec.recip || '';
-  var ensHint = attachEns(recip, function (name, addr) { rec.resolvedFor = addr ? name : null; rec.resolvedAddress = addr || null; });
-  var projectHint = attachProjectIdResolver(recip, state && state.chainIds || [], { silentUnlessNumeric: true });
+  // A hook row names a split hook contract, the same address on every chain.
+  var isHook = rec.kind === 'hook';
+  var kindSel = el('select', 'field create-input create-split-typesel'); kindSel.setAttribute('aria-label', 'Recipient type');
+  [['', 'Address or project'], ['hook', 'Hook']].forEach(function (o) { var op = el('option'); op.value = o[0]; op.textContent = o[1]; if ((rec.kind || '') === o[0]) op.selected = true; kindSel.appendChild(op); });
+  kindSel.addEventListener('change', function () {
+    if (kindSel.value) rec.kind = 'hook'; else delete rec.kind;
+    rec.recip = ''; rec.benef = ''; rec.hookProject = ''; rec.addToBalance = false; rec.resolvedFor = null; rec.resolvedAddress = null;
+    render();
+  });
+  // On its own line: beside the recipient it leaves the address no room.
+  var kindRow = el('div', 'create-split-benef'); kindRow.appendChild(kindSel);
+  var recip = el('input', 'field create-split-recip'); recip.type = 'text'; recip.placeholder = isHook ? '0x… split hook contract' : '0x…, name.eth, or project ID'; recip.value = rec.recip || '';
+  var ensHint = isHook ? el('div', '') : attachEns(recip, function (name, addr) { rec.resolvedFor = addr ? name : null; rec.resolvedAddress = addr || null; });
+  var projectHint = isHook ? el('div', '') : attachProjectIdResolver(recip, state && state.chainIds || [], { silentUnlessNumeric: true });
   var rm = el('button', 'create-split-rm'); rm.textContent = '✕'; rm.title = 'Remove';
   rm.addEventListener('click', function () { var i = nft.splitRecipients.indexOf(rec); if (i >= 0) nft.splitRecipients.splice(i, 1); render(); });
   var recipientBox = recipBoxWith(recip, ensHint); recipientBox.appendChild(projectHint);
   row.appendChild(recipientBox); row.appendChild(rm); wrap.appendChild(row);
+  wrap.appendChild(kindRow);
+  if (isHook) {
+    var hookProjectRow = el('div', 'create-split-benef');
+    var hookProjectLead = el('span', 'create-split-to'); hookProjectLead.textContent = 'with project'; hookProjectRow.appendChild(hookProjectLead);
+    var hookProject = el('input', 'field'); hookProject.type = 'text'; hookProject.inputMode = 'numeric'; hookProject.placeholder = 'Project ID (optional)'; hookProject.value = rec.hookProject || '';
+    hookProject.addEventListener('input', function () { rec.hookProject = hookProject.value.trim(); });
+    hookProjectRow.appendChild(hookProject); wrap.appendChild(hookProjectRow);
+  }
   var benefRow = el('div', 'create-split-benef'); benefRow.style.display = 'none';
-  var benefLead = el('span', 'create-split-to'); benefLead.textContent = 'tokens go to'; benefRow.appendChild(benefLead);
-  var benef = el('input', 'field'); benef.type = 'text'; benef.placeholder = '0x… or name.eth'; benef.value = rec.benef || '';
+  // A project recipient is paid, issuing its tokens to a beneficiary, or has the share added to its balance.
+  var routeSel = el('select', 'field create-input create-split-typesel'); routeSel.setAttribute('aria-label', 'Route as');
+  [['pay', 'Pay'], ['balance', 'Add to balance']].forEach(function (o) { var op = el('option'); op.value = o[0]; op.textContent = o[1]; if ((rec.addToBalance ? 'balance' : 'pay') === o[0]) op.selected = true; routeSel.appendChild(op); });
+  routeSel.addEventListener('change', function () { rec.addToBalance = routeSel.value === 'balance'; refresh(); });
+  if (!isHook) benefRow.appendChild(routeSel);
+  var benefLead = el('span', 'create-split-to'); benefLead.textContent = isHook ? 'and recipient' : 'tokens go to'; benefRow.appendChild(benefLead);
+  var benef = el('input', 'field'); benef.type = 'text'; benef.placeholder = isHook ? '0x… or name.eth (optional)' : '0x… or name.eth'; benef.value = rec.benef || '';
   benef.addEventListener('input', function () { rec.benef = benef.value.trim(); });
   var benefHint = attachEns(benef, function () {}); // resolves on Ethereum mainnet; populates the global ENS cache
-  benefRow.appendChild(recipBoxWith(benef, benefHint)); wrap.appendChild(benefRow);
-  function refresh() { var v = (recip.value || '').trim(); rec.recip = v; benefRow.style.display = (/^[0-9]+$/.test(v) && Number(v) > 0) ? '' : 'none'; }
+  var benefBox = recipBoxWith(benef, benefHint);
+  benefRow.appendChild(benefBox); wrap.appendChild(benefRow);
+  function refresh() {
+    var v = (recip.value || '').trim(); rec.recip = v;
+    benefRow.style.display = isHook || isProjectRecipient(v) ? '' : 'none';
+    var balance = !isHook && !!rec.addToBalance;
+    benefLead.style.display = balance ? 'none' : ''; benefBox.style.display = balance ? 'none' : '';
+  }
   recip.addEventListener('input', refresh); refresh();
   return wrap;
 }
@@ -4138,7 +4168,7 @@ export async function resolveItemSplitProjects(state, refChainId) {
   var ids = {};
   (state.nfts || []).forEach(function (nft) {
     if (!nft.splitOn) return;
-    (nft.splitRecipients || []).forEach(function (r) { var v = String(r.recip || '').trim(); if (Number(r.pct) > 0 && isProjectRecipient(v)) ids[v] = null; });
+    (nft.splitRecipients || []).forEach(function (r) { var v = String(r.recip || '').trim(); if (Number(r.pct) > 0 && r.kind !== 'hook' && isProjectRecipient(v)) ids[v] = null; });
   });
   await Promise.all(Object.keys(ids).map(function (v) {
     return resolveSuckerGroup(createPublicClientForChain, ref, BigInt(v)).then(idMapFromGroup)
@@ -4184,6 +4214,23 @@ function itemSplitProjectId(state, v, chainId) {
 
 // Convert an item draft's split recipients into per-chain JB721 splits. A project recipient carries its own ID on
 // each chain (see resolveItemSplitProjects).
+// The split hooks a draft names by address (custom hook rows on rulesets and shop items), for the
+// contract-code check before launch.
+export function splitHookAddresses(state) {
+  var hooks = [], kinds = currentPayoutKinds(state);
+  (state.stages || []).forEach(function (stage) {
+    var rows = (stage.reservedRecipients || []).slice();
+    if (kinds && stage.payoutByKind) kinds.forEach(function (kind) { var payout = stage.payoutByKind[kind.key]; if (payout) rows = rows.concat(payout.recipients || []); });
+    else rows = rows.concat(stage.payoutRecipients || []);
+    rows.forEach(function (rec) { if (rec.type === 'customhook' && !isStickyRecipient(rec) && isAddr(rec.hookAddress)) hooks.push(rec.hookAddress); });
+  });
+  (state.nfts || []).forEach(function (nft) {
+    if (!nft.splitOn) return;
+    (nft.splitRecipients || []).forEach(function (r) { var v = String(r.recip || '').trim(); if (r.kind === 'hook' && Number(r.pct) > 0 && isAddr(v)) hooks.push(v); });
+  });
+  return hooks;
+}
+
 function itemSplits(d, state, chainId, itemIdx) {
   if (!d.splitOn) return { splitPercent: 0, splits: [] };
   var rsList = d.splitRecipients.map(function (r, i) { return { r: r, i: i }; }).filter(function (e) { return Number(e.r.pct) > 0 && (e.r.recip || '').trim(); });
@@ -4195,13 +4242,25 @@ function itemSplits(d, state, chainId, itemIdx) {
   var splits = rsList.map(function (e, k) {
     var r = e.r;
     var v = (r.recip || '').trim();
+    var tokensTo = (resolvedStr(r.benef) && isAddr(resolvedStr(r.benef))) ? resolvedStr(r.benef) : ZERO;
+    if (r.kind === 'hook') {
+      // Never encode a bad hook as the zero address: that row would quietly pay a wallet instead.
+      if (!isAddr(v)) throw new Error('A shop item split hook needs a valid contract address.');
+      var hookProject = String(r.hookProject || '').trim();
+      if (hookProject && !/^[0-9]+$/.test(hookProject)) throw new Error('A shop item split hook needs a valid project ID, or none.');
+      if (String(r.benef || '').trim() && tokensTo === ZERO) throw new Error('A shop item split hook needs a valid recipient address, or none.');
+      return { percent: shares[k], projectId: hookProject ? BigInt(hookProject) : 0n, beneficiary: tokensTo, preferAddToBalance: false, lockedUntil: 0, hook: v };
+    }
     var isProj = isProjectRecipient(v);
+    if (isProj && r.addToBalance) {
+      return { percent: shares[k], projectId: itemSplitProjectId(state, v, chainId), beneficiary: ZERO, preferAddToBalance: true, lockedUntil: 0, hook: ZERO };
+    }
     // Per-chain wallet beneficiary override → default (ENS-resolved).
     var benef = state ? chainAddr(state, chainId, 'is:' + itemIdx + ':' + e.i, pickResolved(v, r)) : pickResolved(v, r);
     return {
       percent: shares[k],
       projectId: isProj ? itemSplitProjectId(state, v, chainId) : 0n,
-      beneficiary: isProj ? ((resolvedStr(r.benef) && isAddr(resolvedStr(r.benef))) ? resolvedStr(r.benef) : ZERO) : (addrOrZero(benef)),
+      beneficiary: isProj ? tokensTo : (addrOrZero(benef)),
       preferAddToBalance: false, lockedUntil: 0, hook: ZERO,
     };
   });
@@ -4809,6 +4868,8 @@ async function runDeploy(state, owner) {
     // A Sticky recipient is checked in the calls themselves, the way the distributor checks it on each chain.
     var stickyProblem = await stickyRecipientsProblem(state, state.chainIds, function (chainId) { return launchArgs[chainId]; });
     if (stickyProblem) throw new Error(stickyProblem);
+    var hookProblem = await splitHookProblem(splitHookAddresses(state), state.chainIds.map(function (id) { return { id: id, name: chainName(id) }; }), clientFor);
+    if (hookProblem) throw new Error(hookProblem);
   } catch (e) {
     review.fail(friendlyDeployError(e));
     throw e;

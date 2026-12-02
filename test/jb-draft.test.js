@@ -216,6 +216,15 @@ describe('the shared .jb file on Juicescan', () => {
     expect(() => createDraftObject(state)).toThrow("This draft has a number a .jb file can't hold: 1e3.");
   });
 
+  it('carries a shop item split to a hook both ways, and launches the same', () => {
+    const state = projectState();
+    state.nfts[0].splitRecipients = [{ pct: '10', kind: 'hook', recip: CAROL, benef: BOB, hookProject: '7' }];
+    const back = roundTrip(state);
+    expect(back.nfts[0].splitRecipients[0]).toMatchObject({ kind: 'hook', recip: CAROL, benef: BOB, hookProject: '7' });
+    expect(launchOf(back)).toBe(launchOf(state));
+    expect(createDraftObject(state).shop.items[0].splits[0]).toMatchObject({ to: 'hook', hook: CAROL, address: BOB, projectId: '7' });
+  });
+
   it('gives each reserved item its own beneficiary', () => {
     const state = projectState();
     const tiers = __test.build721Config(state, 'ipfs://x', 11155111).tiersConfig.tiers;

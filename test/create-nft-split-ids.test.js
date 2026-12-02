@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resolveSuckerGroup } from '../src/sucker-group.js';
-import { resolveItemSplitProjects, __test } from '../src/create-flow.js';
+import { resolveItemSplitProjects, splitHookAddresses, __test } from '../src/create-flow.js';
 
 vi.mock('../src/sucker-group.js', async (importOriginal) => ({ ...(await importOriginal()), resolveSuckerGroup: vi.fn() }));
 
@@ -77,5 +77,35 @@ describe('reference chain and saved launches', () => {
     await expect(verifyLegacyItemSplitIds(session, session.plans)).rejects.toThrow('Could not verify project #12 on Optimism.');
     resolveSuckerGroup.mockRejectedValueOnce(new Error('rpc down'));
     await expect(verifyLegacyItemSplitIds(session, session.plans)).rejects.toThrow('Could not verify project #12 on Optimism.');
+  });
+});
+
+describe('item sale splits to hooks and project balances', () => {
+  const HOOK = '0x1111111111111111111111111111111111111111';
+  const WALLET = '0x2222222222222222222222222222222222222222';
+  const ZERO = '0x0000000000000000000000000000000000000000';
+  function stateWith(rows) {
+    const state = stateWithProjectSplit();
+    state.chainIds = [BASE];
+    state.nfts[0].splitRecipients = rows;
+    return state;
+  }
+
+  it('sends a share to a split hook, with an optional project and recipient', () => {
+    const bare = stateWith([{ pct: '10', kind: 'hook', recip: HOOK, benef: '' }]);
+    expect(itemSplits(bare.nfts[0], bare, BASE, 0).splits[0]).toMatchObject({ hook: HOOK, projectId: 0n, beneficiary: ZERO, preferAddToBalance: false });
+    const full = stateWith([{ pct: '10', kind: 'hook', recip: HOOK, benef: WALLET, hookProject: '7' }]);
+    expect(itemSplits(full.nfts[0], full, BASE, 0).splits[0]).toMatchObject({ hook: HOOK, projectId: 7n, beneficiary: WALLET });
+    expect(splitHookAddresses(full)).toEqual([HOOK]);
+  });
+
+  it('refuses a hook row with no valid contract address instead of paying the zero address', () => {
+    const state = stateWith([{ pct: '10', kind: 'hook', recip: '12', benef: '' }]);
+    expect(() => itemSplits(state.nfts[0], state, BASE, 0)).toThrow('valid contract address');
+  });
+
+  it('adds to a project’s balance without a token beneficiary', () => {
+    const state = stateWith([{ pct: '10', recip: '12', benef: '', addToBalance: true }]);
+    expect(itemSplits(state.nfts[0], state, BASE, 0).splits[0]).toMatchObject({ projectId: 12n, preferAddToBalance: true, beneficiary: ZERO, hook: ZERO });
   });
 });
