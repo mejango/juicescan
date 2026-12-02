@@ -14,7 +14,8 @@ import { gzipSync } from 'node:zlib';
 // Sticky recipients are named in split lists and the feed, which load with the project page: startup measures 739,059 B gzip.
 // The Extras card that opens the deployment check, and the shared code its lazy module splits out: startup measures 740,085 B gzip.
 // Polling less (the shared 30 s poll, the activity and pool-history probes, kept bridge leaves) loads with the project page: startup measures 741,180 B gzip.
-const startupBudget = { raw: 3_930_000, gzip: 742_100 };
+// Hook, add-to-balance and Fund market split rows and the hook code check load with the project page: startup measures 742,418 B gzip.
+const startupBudget = { raw: 3_930_000, gzip: 743_000 };
 
 const budgets = {
   // Open-first states (pending review rows, busy buttons, stale-while-refreshing marks) measure 248,424 B raw, 50,173 B gzip.
@@ -119,7 +120,7 @@ const totalGzip = (await Promise.all(distributionFiles.map(gzipOf))).reduce((sum
 // Sticky recipients (labels, the editor option, launch checks, .jb rows) and claiming a market's fees: measured 2,166,166 B gzip.
 // The deployment check (a lazy port of the SDK's checker, with its dialog): measured 2,173,201 B gzip.
 // The wallet balance gate in the position and market editors: measured 2,174,171 B gzip.
-const totalGzipBudget = 2_176_000;
+const totalGzipBudget = 2_178_000;
 if (totalGzip > totalGzipBudget) failures.push(`total distribution gzip ${totalGzip} > ${totalGzipBudget}`);
 if (failures.length) {
   console.error(`Bundle budget exceeded:\n- ${failures.join('\n- ')}`);
