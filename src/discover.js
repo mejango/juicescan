@@ -1,3 +1,4 @@
+import { markdownTools } from './markdown-edit.js';
 import { boundedMetadataJson } from './bounded-response.js';
 import { assertScheduleFresh, assertOrderedRulesetReceipt } from './ruleset-schedule.js';
 // src/discover.js
@@ -11754,7 +11755,8 @@ function openEditProjectModal(project) {
   content.appendChild(logoRow);
 
   var dlbl = el('div', 'operator-edit-label'); dlbl.style.marginTop = '10px'; dlbl.textContent = 'Description'; content.appendChild(dlbl);
-  var ta = el('textarea', 'operator-edit-textarea'); ta.rows = 6; ta.value = project.description || ''; content.appendChild(ta);
+  var ta = el('textarea', 'operator-edit-textarea'); ta.rows = 6; ta.value = project.description || ''; ta.setAttribute('aria-label', 'Description');
+  content.appendChild(markdownTools(ta)); content.appendChild(ta);
   markDirtyOnInput('description', ta);
 
   // Payment notice — the create flow's payDisclosure field, editable here too. Untouched keeps the live
