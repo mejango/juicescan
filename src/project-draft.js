@@ -551,10 +551,14 @@ async function applyDraftShop(state, project, sources, warnings) {
         throw new Error('Shop item #' + tier.id + ' has an implicit split remainder, which the .jb shop editor cannot reproduce.');
       }
       splitRows = (splits || []).map(function (split) {
-        if (!isZeroishAddress(split.hook) || split.preferAddToBalance || Number(split.lockedUntil || 0) > 0) {
-          throw new Error('Shop item #' + tier.id + ' uses advanced split behavior which the .jb shop editor cannot reproduce.');
+        if (Number(split.lockedUntil || 0) > 0) {
+          throw new Error('Shop item #' + tier.id + ' has a locked split, which the .jb shop editor cannot reproduce.');
         }
         var pct = Number(tier.splitPercent) / PROJECT_DRAFT_SPLITS_TOTAL * 100 * Number(split.percent) / PROJECT_DRAFT_SPLITS_TOTAL;
+        if (!isZeroishAddress(split.hook)) {
+          return { pct: pct, kind: 'hook', recip: split.hook, benef: isZeroishAddress(split.beneficiary) ? '' : split.beneficiary, hookProject: Number(split.projectId || 0) > 0 ? String(split.projectId) : '' };
+        }
+        if (split.preferAddToBalance && Number(split.projectId || 0) > 0) return { pct: pct, recip: String(split.projectId), benef: '', addToBalance: true };
         return { pct: pct, recip: Number(split.projectId || 0) > 0 ? String(split.projectId) : (split.beneficiary || ZERO_ADDRESS), benef: Number(split.projectId || 0) > 0 ? (split.beneficiary || ZERO_ADDRESS) : '' };
       });
     }

@@ -230,10 +230,12 @@ export function toJbDraft(state, deps) {
     }
     out.category = Number(item.category) || 0;
     out.splits = item.splitOn ? (item.splitRecipients || []).map(function (row, n) {
-      var to = /^[0-9]+$/.test(text(row.recip)) && Number(row.recip) > 0 ? 'project' : 'address';
+      var to = row.kind === 'hook' ? 'hook' : /^[0-9]+$/.test(text(row.recip)) && Number(row.recip) > 0 ? 'project' : 'address';
       var split = emptyJbDraftSplit(to);
       split.share = num(row.pct);
-      if (to === 'project') {
+      if (to === 'hook') { split.hook = text(row.recip); split.address = text(row.benef); split.projectId = text(row.hookProject); }
+      else if (to === 'project') {
+        split.addToBalance = !!row.addToBalance;
         // The launch looks this project up on each other chain, so one id cannot say where the split goes there.
         if ((state.chainIds || []).length > 1) throw new JbDraftError("This draft has a shop item split to a project on more than one chain, which a .jb file can't hold.");
         split.projectId = text(row.recip); split.address = text(row.benef);
@@ -550,15 +552,21 @@ export function fromJbDraft(file, deps) {
     out.category = item.category;
     out.splitOn = item.splits.length > 0;
     out.splitRecipients = item.splits.map(function (row, n) {
-      if (row.to !== 'address' && row.to !== 'project') refuse('a shop item split to a hook');
+      // The Market maker and Sticky hooks both reject a shop as their caller.
+      if (row.to === 'fundMarket' || row.to === 'sticky') refuse('a shop item split to the Market maker or to Sticky holders');
       if (row.lockedUntil > 0) refuse('a locked shop item split');
-      if (row.addToBalance) refuse('a shop item split added to a project balance');
+      if (row.to === 'hook') {
+        if (hasEntries(row.projectIdPerChain) || hasEntries(row.addressPerChain)) refuse('a shop item hook split that differs by chain');
+        if (!/^0x[0-9a-fA-F]{40}$/.test(row.hook)) refuse('a shop item hook split with no hook address');
+        if (row.address && !/^0x[0-9a-fA-F]{40}$/.test(row.address)) refuse('a shop item split given as a name');
+        return { pct: row.share, kind: 'hook', recip: row.hook, benef: row.address, hookProject: row.projectId };
+      }
       if (row.to === 'project') {
         if (hasEntries(row.projectIdPerChain) || hasEntries(row.addressPerChain)) refuse('a shop item project split that differs by chain');
         if (!/^[1-9]\d*$/.test(row.projectId)) refuse('a shop item project split with no project');
         if (file.chains.length > 1) refuse('a shop item split to a project on more than one chain');
         if (row.address && !/^0x[0-9a-fA-F]{40}$/.test(row.address)) refuse('a shop item split given as a name');
-        return { pct: row.share, recip: row.projectId, benef: row.address };
+        return { pct: row.share, recip: row.projectId, benef: row.address, addToBalance: !!row.addToBalance };
       }
       if (!row.address && hasEntries(row.addressPerChain)) refuse('a shop item split with no address for every chain');
       // An item's fields open only on demand, so a name here might never be looked up before launch.

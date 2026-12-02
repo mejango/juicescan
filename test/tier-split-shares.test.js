@@ -3,7 +3,7 @@
 // and it reverts AFTER the item metadata has already been pinned to IPFS — so the user pays for a pin
 // and then hits an opaque onchain failure. These pin the normalization that prevents it.
 import { describe, expect, it } from 'vitest';
-import { tierSplitShares } from '../src/discover.js';
+import { parseHookSplit, tierSplitRecipient, tierSplitShares } from '../src/discover.js';
 
 const SPLITS_TOTAL = 1_000_000_000;
 const sum = (shares) => shares.reduce((acc, v) => acc + v, 0);
@@ -35,5 +35,24 @@ describe('tierSplitShares', () => {
   it('handles a single row and an empty list', () => {
     expect(tierSplitShares([{ pct: 100 }], 100)).toEqual([SPLITS_TOTAL]);
     expect(tierSplitShares([], 100)).toEqual([]);
+  });
+});
+
+describe('shop item split recipients added after launch', function () {
+  var HOOK = '0x1111111111111111111111111111111111111111', WALLET = '0x2222222222222222222222222222222222222222', ZERO = '0x0000000000000000000000000000000000000000';
+
+  it('reads a hook row and refuses a bad hook, project ID or recipient', function () {
+    expect(parseHookSplit(HOOK, '', '')).toEqual({ projectId: 0, hook: HOOK, hookProjectId: 0, beneficiary: ZERO });
+    expect(parseHookSplit(HOOK, '7', WALLET)).toMatchObject({ hookProjectId: 7, beneficiary: WALLET });
+    expect(function () { parseHookSplit('12', '', ''); }).toThrow('contract address');
+    expect(function () { parseHookSplit(HOOK, 'x', ''); }).toThrow('project ID');
+    expect(function () { parseHookSplit(HOOK, '', 'bob.eth'); }).toThrow('recipient');
+  });
+
+  it('encodes a hook, a project balance, a paid project and a wallet', function () {
+    expect(tierSplitRecipient(parseHookSplit(HOOK, '7', WALLET), 10)).toEqual({ projectId: 7n, beneficiary: WALLET, preferAddToBalance: false, lockedUntil: 0, hook: HOOK });
+    expect(tierSplitRecipient({ projectId: 12, byChain: { 10: 47 }, addToBalance: true, beneficiary: ZERO }, 10)).toEqual({ projectId: 47n, beneficiary: ZERO, preferAddToBalance: true, lockedUntil: 0, hook: ZERO });
+    expect(tierSplitRecipient({ projectId: 12, byChain: { 10: 47 }, beneficiary: WALLET }, 10)).toMatchObject({ projectId: 47n, beneficiary: WALLET, preferAddToBalance: false });
+    expect(tierSplitRecipient({ projectId: 0, beneficiary: WALLET }, 10)).toMatchObject({ projectId: 0n, beneficiary: WALLET, hook: ZERO });
   });
 });
