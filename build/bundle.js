@@ -63,7 +63,11 @@ async function build() {
     .replace('__IPFS_CID__', process.env.IPFS_CID || 'not pinned');
 
   fs.writeFileSync(path.join(DIST, 'index.html'), final);
-  fs.copyFileSync(path.join(SRC, 'style.css'), path.join(DIST, 'style.css'));
+  const stylesheet = await esbuild.transform(fs.readFileSync(path.join(SRC, 'style.css'), 'utf8'), {
+    loader: 'css',
+    minifyWhitespace: true,
+  });
+  fs.writeFileSync(path.join(DIST, 'style.css'), stylesheet.code);
   await require('./render-guides.js').renderGuides(DIST);
 
   // Copy static assets. manifest.json makes the site a recognizable Safe App (Safe fetches <root>/manifest.json

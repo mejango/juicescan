@@ -11,7 +11,8 @@ import {
   NATIVE_TOKEN, erc20DecimalsAbi, truncAddr,
 } from './component-base.js';
 import { projectDiscovery } from './project-discovery.js';
-import { chainNameFor } from './chain.js';
+import { chainNameFor, equivalentTokenAddress } from './chain.js';
+import { amountErrorText } from './encoding.js';
 import { decodePayFailure } from './pay-failure.js';
 import { computePayPreview, prepareCardPay, formatTokenCount, renderRoutingTag, renderAmmSub, bestPayRoute } from './pay-preview.js';
 
@@ -163,16 +164,63 @@ export function renderPayComponent() {
   var tokenGeneration = 0;
   var previewGeneration = 0;
   var previewTimer = null;
+  var followed = null;
 
   // Include the terminal's actual accounting contexts, not only the website's curated token catalog. This
   // keeps custom accepted tokens usable while retaining catalog tokens that may be routed into the project.
+  // A typed amount stays with the token it was typed for: that address on this chain, or its verified twin on
+  // another (equivalentTokenAddress). When it is not offered the amount clears and the form says so; digits
+  // never move onto another token, whatever its ticker. `followed` names the token the amount belonged to.
+  function settleToken(tokens, label, wantedAddress) {
+    var kept = wantedAddress ? tokens.filter(function (token) { return sameAddress(token.address, wantedAddress); })[0] : null;
+    if (!kept && label) {
+      state.amount = '';
+      state.droppedToken = label + ' isn’t offered on ' + chainNameFor(state.selectedChain) + '. Choose a payment token.';
+    }
+    state.tokens = tokens;
+    state.selectedToken = state.droppedToken ? null : kept || tokens[0] || null;
+    state.decimals = state.selectedToken ? state.selectedToken.decimals : 18;
+  }
+
+  // Carry an actual selection or typed amount through rediscovery; repeated project-id edits may briefly
+  // leave no selected chain. A custom address is authoritative only on the chain where it was selected.
+  function rememberToken() {
+    if (!state.selectedChain || state.droppedToken) return;
+    if (state._defaultToken) {
+      followed = { address: state._defaultToken, chain: state.selectedChain, label: truncAddr(state._defaultToken) };
+    } else if (state.selectedToken && (state.tokenTouched || state.amount)) {
+      followed = { address: state.selectedToken.address, chain: state.selectedChain, label: state.selectedToken.symbol };
+    }
+  }
+  function showCatalog(chainId) {
+    var tokens = getChainTokens(chainId);
+    var target = followed && equivalentTokenAddress(followed.address, followed.chain, chainId);
+    // The catalog omits custom project tokens. Wait for the full list before deciding one disappeared.
+    state._defaultToken = target;
+    if (target && !tokens.some(function (t) { return sameAddress(t.address, target); })) {
+      state.tokens = tokens; state.selectedToken = null;
+    } else {
+      settleToken(tokens, followed && followed.label, target);
+      state._defaultToken = null;
+    }
+    followed = null;
+  }
+
   function loadProjectTokens(chainId) {
     var term = getAddress('JBMultiTerminal', chainId);
-    if (!term || !state.projectId) return;
     var gen = ++tokenGeneration;
+    // A linked token is only kept once it is found; when the accepted list cannot be read it settles against the catalog.
+    function settleCatalog() {
+      if (gen !== tokenGeneration || state.selectedChain !== chainId || !state._defaultToken) return;
+      settleToken(getChainTokens(chainId), truncAddr(state._defaultToken), state._defaultToken);
+      state._defaultToken = null;
+      updateUI();
+    }
+    if (!term || !state.projectId) { settleCatalog(); return; }
     var client = createPublicClientForChain(chainId);
     client.readContract({ address: term, abi: accountingContextsAbi, functionName: 'accountingContextsOf', args: [BigInt(state.projectId)] }).then(function (contexts) {
-      if (gen !== tokenGeneration || state.selectedChain !== chainId || !contexts || !contexts.length) return;
+      if (gen !== tokenGeneration || state.selectedChain !== chainId) return;
+      if (!contexts || !contexts.length) { settleCatalog(); return; }
       var catalog = getChainTokens(chainId);
       var tokens = contexts.map(function (context) {
         var known = catalog.filter(function (token) { return sameAddress(token.address, context.token); })[0];
@@ -182,13 +230,11 @@ export function renderPayComponent() {
         if (!tokens.some(function (candidate) { return sameAddress(candidate.address, token.address); })) tokens.push(token);
       });
       var wanted = state._defaultToken || (state.selectedToken && state.selectedToken.address);
-      state.tokens = tokens;
-      state.selectedToken = tokens.filter(function (token) { return sameAddress(token.address, wanted); })[0] || tokens[0] || null;
-      state.decimals = state.selectedToken ? state.selectedToken.decimals : 18;
+      settleToken(tokens, state._defaultToken ? truncAddr(state._defaultToken) : (state.tokenTouched || state.amount) && state.selectedToken && state.selectedToken.symbol, wanted);
       state._defaultToken = null;
       state.preview = null;
       updateUI(); schedulePreview();
-    }).catch(function () {});
+    }).catch(settleCatalog);
   }
 
   var comp = createComponentWrapper('PAY', 'pay', state, function() {
@@ -215,10 +261,10 @@ export function renderPayComponent() {
     body.appendChild(createProjectAndChainInput(state, scheduleDiscovery, function(cid) {
       if (cid === null) cid = firstChainForNetwork(state);
       if (cid) {
+        rememberToken();
         state.selectedChain = cid;
-        state.tokens = getChainTokens(cid);
-        state.selectedToken = state.tokens[0] || null;
-        state.decimals = state.selectedToken ? state.selectedToken.decimals : 18;
+        state.error = null;
+        showCatalog(cid);
         loadProjectTokens(cid);
       }
       state.preview = null;
@@ -233,7 +279,8 @@ export function renderPayComponent() {
     var amtInput = el('input', 'pay-amount-input');
     amtInput.type = 'number'; amtInput.step = 'any'; // decimals valid; default step (1) would mark fractional amounts invalid
     amtInput.placeholder = '0';
-    amtInput.value = state.amount || '1';
+    amtInput.value = state.amount;
+    amtInput.disabled = !!state.droppedToken || !!state._defaultToken;
     amtInput.addEventListener('input', function() {
       state.amount = amtInput.value.trim();
       state.preview = null;
@@ -241,8 +288,13 @@ export function renderPayComponent() {
     });
     amountRow.appendChild(amtInput);
 
-    if (state.tokens && state.tokens.length > 1) {
+    if (state.tokens && (state.tokens.length > 1 || (state.droppedToken && state.tokens.length))) {
       var tokenSelect = el('select', 'pay-currency-btn');
+      if (!state.selectedToken) {
+        var placeholder = document.createElement('option');
+        placeholder.value = ''; placeholder.textContent = 'Choose token'; placeholder.disabled = true; placeholder.selected = true;
+        tokenSelect.appendChild(placeholder);
+      }
       for (var t = 0; t < state.tokens.length; t++) {
         var opt = document.createElement('option');
         opt.value = state.tokens[t].address;
@@ -278,12 +330,16 @@ export function renderPayComponent() {
         for (var ti = 0; ti < state.tokens.length; ti++) {
           if (state.tokens[ti].address === addr) {
             state.selectedToken = state.tokens[ti];
+            state.tokenTouched = true;
+            state.droppedToken = null;
+            state._defaultToken = null;
+            state.error = null;
             state.decimals = state.tokens[ti].decimals;
             state._decimalsUnknown = false;
             state.preview = null;
             updateUI();
             schedulePreview();
-            if (!state.tokens[ti].decimals && addr.toLowerCase() !== NATIVE_TOKEN.toLowerCase()) {
+            if (state.tokens[ti].decimals == null && addr.toLowerCase() !== NATIVE_TOKEN.toLowerCase()) {
               lookupDecimals(addr);
             }
             break;
@@ -293,12 +349,13 @@ export function renderPayComponent() {
       amountRow.appendChild(tokenSelect);
     } else {
       var currLabel = el('span', 'pay-currency-btn');
-      currLabel.textContent = (state.selectedToken && state.selectedToken.symbol) || 'ETH';
+      currLabel.textContent = (state.selectedToken && state.selectedToken.symbol) || 'Checking…';
       amountRow.appendChild(currLabel);
     }
 
     var payBtn = el('button', 'pay-btn');
     payBtn.textContent = 'PAY';
+    payBtn.disabled = !state.selectedToken;
     payBtn.addEventListener('click', function() {
       // A preview still loading never blocks Pay: executePay drops it and prepares the payment itself.
       if (state.phase === 'ready' || state.phase === 'idle' || state.phase === 'previewing') {
@@ -423,7 +480,7 @@ export function renderPayComponent() {
     }
 
     // 5. Error + status
-    if (state.error) body.appendChild(renderError(state.error));
+    if (state.droppedToken || state.error) body.appendChild(renderError(state.droppedToken || state.error));
     if (state.txStatus) {
       var txDiv = el('div', state.txStatus.success ? 'tx-success' : 'component-status');
       txDiv.textContent = state.txStatus.message;
@@ -432,6 +489,8 @@ export function renderPayComponent() {
   }
 
   function scheduleDiscovery() {
+    rememberToken();
+    ++tokenGeneration;
     state.liveChains = [];
     state.selectedChain = null;
     state.tokens = [];
@@ -442,18 +501,7 @@ export function renderPayComponent() {
 
     discoverProject(function (chainId) {
       state.selectedChain = chainId;
-      state.tokens = getChainTokens(chainId);
-      var preferredToken = null;
-      if (state._defaultToken) {
-        for (var ti = 0; ti < state.tokens.length; ti++) {
-          if (sameAddress(state.tokens[ti].address, state._defaultToken)) {
-            preferredToken = state.tokens[ti];
-            break;
-          }
-        }
-      }
-      state.selectedToken = preferredToken || state.tokens[0] || null;
-      state.decimals = state.selectedToken ? state.selectedToken.decimals : 18;
+      showCatalog(chainId);
     }, loadProjectTokens);
   }
 
@@ -535,8 +583,8 @@ export function renderPayComponent() {
     }
 
     var amountParsed;
-    try { amountParsed = parseAmount(state.amount, state.decimals); } catch (_) {
-      state.error = 'Invalid amount'; updateUI(); return;
+    try { amountParsed = parseAmount(state.amount, state.decimals); } catch (error) {
+      state.error = amountErrorText(error, 'Invalid amount'); updateUI(); return;
     }
 
     var beneficiary = getBeneficiaryAddress(state);
@@ -645,17 +693,19 @@ export function renderPayComponent() {
 
   function lookupDecimals(tokenAddr) {
     if (!state.selectedChain) return;
-    var client = createPublicClientForChain(state.selectedChain);
+    var chainId = state.selectedChain;
+    function stillSelected() { return state.selectedChain === chainId && state.selectedToken && sameAddress(state.selectedToken.address, tokenAddr); }
+    var client = createPublicClientForChain(chainId);
     if (!client) { state._decimalsUnknown = true; updateUI(); return; }
     client.readContract({ address: tokenAddr, abi: erc20DecimalsAbi, functionName: 'decimals', args: [] })
       .then(function(result) {
-        if (state.selectedToken && sameAddress(state.selectedToken.address, tokenAddr)) {
+        if (stillSelected()) {
           state.decimals = Number(result);
           state.selectedToken.decimals = Number(result);
           state._decimalsUnknown = false;
           updateUI();
         }
-      }).catch(function() { state._decimalsUnknown = true; updateUI(); });
+      }).catch(function() { if (stillSelected()) { state._decimalsUnknown = true; updateUI(); } });
   }
 
   updateUI();

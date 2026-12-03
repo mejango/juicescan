@@ -84,6 +84,20 @@ describe('launch review opens at the click', () => {
     expect(mocks.execute).not.toHaveBeenCalled();
   });
 
+  it('shows different creation fees for each chain in the final confirmation', async () => {
+    mocks.client.mockImplementation((chainId) => ({ readContract: vi.fn(async () => chainId === 8453 ? 9n : 7n) }));
+    mocks.review.mockResolvedValue(false);
+    await __test.runDeploy(draft([11155111, 8453]), ALICE);
+    const { summary, transactions } = mocks.review.mock.calls[0][0];
+    for (const tx of transactions) {
+      const fee = tx.chainId === 8453 ? '0.000000000000000009' : '0.000000000000000007';
+      expect(summary.rows).toContainEqual([tx.chain + ', Creation fee', fee + ' ETH']);
+      expect(summary.rows.find(([label]) => label === tx.chain + ', Setup')[1]).toContain(URI);
+      expect(summary.rows.find(([label]) => label === tx.chain + ', Ruleset #1')[1]).toContain('Starts');
+    }
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
   it('fails closed when a creation fee cannot be read: no review, nothing sent, never a fee of 0', async () => {
     mocks.client.mockImplementation((chainId) => ({ readContract: vi.fn(async (call) => { if (chainId === 8453 && call.functionName === 'creationFee') throw new Error('fee RPC down'); return 7n; }) }));
     await expect(__test.runDeploy(draft([11155111, 8453]), ALICE)).rejects.toThrow('fee RPC down');
@@ -155,6 +169,24 @@ describe('resuming a saved launch', () => {
   function savedTx(plan) {
     return { from: ALICE, to: plan.address, chainId: plan.chainId, input: encodeFunctionData({ abi, functionName: 'launchProjectFor', args: plan.args }), value: plan.value };
   }
+
+  it('resumes from saved terms when the current form describes a different project', async () => {
+    const state = draft([8453]);
+    const saved = __test.buildLaunchArgs(state, 8453, ALICE, URI, '0x' + '00'.repeat(32), 0);
+    state.projectType = 'revnet';
+    state.revOperator = TARGET;
+    state.details.owner = TARGET;
+    mocks.review.mockResolvedValue(false);
+    const session = { account: ALICE, recipientIds: 'onchain', plans: [{ ...saved, chainId: 8453, value: 9n, status: 'ready', hash: null }] };
+    await __test.runCreateDirectSession(state, session, true);
+    const { summary } = mocks.review.mock.calls[0][0];
+    const setup = summary.rows.find(([label]) => label.endsWith(', Setup'))[1];
+    expect(setup).toContain('Owner ' + ALICE);
+    expect(setup).toContain(URI);
+    expect(setup).not.toContain(TARGET);
+    expect(summary.rows).toContainEqual(['Creation fee', '0.000000000000000009 ETH']);
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
 
   it('reads every saved chain together, fills its row as it answers, and sends only the chain not yet launched', async () => {
     const state = draft([11155111, 84532, 421614]);

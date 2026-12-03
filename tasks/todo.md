@@ -276,3 +276,25 @@ jango, 2026-11-15: "1. add to juicescan. 2. lets add to juicescan."
 - **Resource budget:** One small pull request.
 - **Authority and recovery:** Pull request; jango asked for the gate, no merge word for it yet.
 - **Agent-system impact:** None.
+
+## Wallet and launch review fixes, 2026-12-03
+
+## Plan refinement
+
+- **Objective:** Display the full effective launch configuration, make caller splits intentional, bind valuation and selection to verified asset identity, and reject unrepresentable prices and amounts on applicable client surfaces.
+- **System fit:** Follow forms, restored drafts, compiled network-specific terms, confirmation, and final wallet requests. Maintain compatibility with existing encoded splits and preserve each client's architecture.
+- **Reuse and simplicity:** Use existing decoders, review components, chain address registries and exact conversion helpers. Trace entry points before extending shared logic.
+- **Evidence and unknowns:** Inspect current main and each applicable user flow. Some clients omit features or implement exact checks already.
+- **Verification:** Add targeted regressions for overrides, callers, colliding tickers, oracle failure, excessive precision and tier discount rounding. Independently review before pushing and merging and monitor PR checks.
+- **Resource budget:** Parallelize by client and scope validation to affected features plus repo release gates.
+
+- [x] Implement and verify applicable fixes.
+- [x] Independently review the implementation before publication.
+
+### Review
+
+- Inspected the compiled per-chain launch and recovery calls, including Safe batches, stage payouts, fees, owner and split overrides. All three launch suites passed (68 tests).
+- Verified caller and fixed wallet choices in the form, version 2 draft interchange, actual launch calldata and live split editing. Shop splits retain their distinct zero-recipient behavior.
+- Verified canonical token identity across payments and oracle fallbacks, precise amounts, half-percentage discount entry and the effective shop price. Four payment suites passed (75 tests). The focused cross-feature run passed all 195 tests in 12 suites.
+- Pinned deployment parity, contract-derived data, dependency graph, production audit, transaction inventory and JavaScript syntax passed. The production bundle meets the existing budget at 724,642 bytes gzip on startup and 2,165,562 bytes total. Full coverage and browser suites run as PR gates.
+- Follow-up review traced core payouts, reserved distributions, and 721 shop payouts to their onchain destinations. All split writers now reject absent or zero custom hooks, and paid projects require a token beneficiary. Project balance additions still encode an empty beneficiary. Corrected the project-ID and wallet fixtures, then ran 110 tests across nine suites including multichain operator editing, shop encoding and launch review. Syntax and the transaction inventory passed again.

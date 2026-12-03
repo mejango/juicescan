@@ -6,6 +6,7 @@ vi.mock('../src/sucker-group.js', async (importOriginal) => ({ ...(await importO
 
 const { initState, itemDraft, itemSplits, verifyLegacyItemSplitIds } = __test;
 const BASE = 8453, OP = 10;
+const WALLET = '0x2222222222222222222222222222222222222222';
 
 function stateWithProjectSplit() {
   const state = initState();
@@ -13,7 +14,7 @@ function stateWithProjectSplit() {
   const item = itemDraft();
   item.price = '1';
   item.splitOn = true;
-  item.splitRecipients = [{ pct: '10', recip: '12', benef: '' }];
+  item.splitRecipients = [{ pct: '10', recip: '12', benef: WALLET }];
   state.shopEnabled = true;
   state.nfts = [item];
   return state;
@@ -82,7 +83,6 @@ describe('reference chain and saved launches', () => {
 
 describe('item sale splits to hooks and project balances', () => {
   const HOOK = '0x1111111111111111111111111111111111111111';
-  const WALLET = '0x2222222222222222222222222222222222222222';
   const ZERO = '0x0000000000000000000000000000000000000000';
   function stateWith(rows) {
     const state = stateWithProjectSplit();
@@ -99,9 +99,14 @@ describe('item sale splits to hooks and project balances', () => {
     expect(splitHookAddresses(full)).toEqual([HOOK]);
   });
 
-  it('refuses a hook row with no valid contract address instead of paying the zero address', () => {
-    const state = stateWith([{ pct: '10', kind: 'hook', recip: '12', benef: '' }]);
+  it.each(['12', '', ZERO])('refuses a hook row with no valid contract address (%s)', (recip) => {
+    const state = stateWith([{ pct: '10', kind: 'hook', recip, benef: '' }]);
     expect(() => itemSplits(state.nfts[0], state, BASE, 0)).toThrow('valid contract address');
+  });
+
+  it.each(['', ZERO])('refuses a paid project with no destination token beneficiary (%s)', (benef) => {
+    const state = stateWith([{ pct: '10', recip: '12', benef }]);
+    expect(() => itemSplits(state.nfts[0], state, BASE, 0)).toThrow('receives its tokens');
   });
 
   it('adds to a project’s balance without a token beneficiary', () => {

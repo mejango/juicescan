@@ -430,3 +430,25 @@ describe('a new Safe as the owner or operator', () => {
     });
   });
 });
+
+
+it.each([true, false])('preserves mixed caller and wallet payouts across chains (caller default %s)', callerDefault => {
+  const state = projectState();
+  const zero = '0x' + '0'.repeat(40);
+  const file = createDraftObject(state);
+  const split = file.stages[0].payouts[0].splits[0];
+  split.address = callerDefault ? zero : ALICE;
+  split.addressPerChain = { 84532: callerDefault ? BOB : zero };
+  const restored = parseCreateDraftJson(file);
+  expect(__test.recipientIssue(restored)).toBe(null);
+  const encoded = restored.chainIds.map(chainId => {
+    const args = buildLaunchArgs(restored, chainId, ALICE, 'ipfs://x', SALT, 2000000000).args;
+    const walk = obj => obj && typeof obj === 'object' && (
+      ('lockedUntil' in obj && Number(obj.lockedUntil) === split.lockedUntil) ? obj : Object.values(obj).map(walk).find(Boolean));
+    return walk(args).beneficiary;
+  });
+  expect(encoded).toEqual(callerDefault ? [zero, BOB] : [ALICE, zero]);
+  const roundTrip = createDraftObject(restored).stages[0].payouts[0].splits[0];
+  expect(roundTrip.address).toBe(split.address);
+  expect(roundTrip.addressPerChain).toEqual(split.addressPerChain);
+});

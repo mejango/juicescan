@@ -47,6 +47,10 @@ describe('pctOffToDiscountPercent — operator % off (0-100) → on-chain discou
   it('50% → 100', () => { expect(pctOffToDiscountPercent(50)).toBe(100); });
   it('100% → 200', () => { expect(pctOffToDiscountPercent(100)).toBe(200); });
   it('rejects above 100', () => { expect(() => pctOffToDiscountPercent(150)).toThrow(/between 0 and 100/i); });
+  it('checks the exact digits before conversion to floating point', () => {
+    expect(pctOffToDiscountPercent('99.5000')).toBe(199);
+    expect(() => pctOffToDiscountPercent('99.999999999999999')).toThrow(/steps of 0.5/);
+  });
   it('rejects negative', () => { expect(() => pctOffToDiscountPercent(-5)).toThrow(/between 0 and 100/i); });
 });
 

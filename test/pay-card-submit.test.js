@@ -54,6 +54,24 @@ const payButton = () => document.querySelector('.paybox > .paybox-amount-row .pa
 const confirmButton = () => [...document.querySelectorAll('button')].find(b => b.textContent === 'Confirm & Pay');
 async function review() { payButton().click(); await vi.waitFor(() => expect(confirmButton()).toBeTruthy()); }
 
+it('requires an explicit replacement token even if the project accepts only one after refinement', async () => {
+  const pending = deferred();
+  contexts = pending.promise;
+  await card(790);
+  type('5');
+  pending.resolve([{ token: USDC, decimals: 6, currency: 2 }]);
+  const currency = () => document.querySelector('.paybox-curr-wrap select');
+  const amount = document.querySelector('.paybox-amount');
+  await vi.waitFor(() => expect(currency()?.selectedOptions[0].textContent).toBe('Choose token'));
+  expect(amount.value).toBe('');
+  expect(amount.disabled).toBe(true);
+  expect(payButton().disabled).toBe(true);
+  currency().value = '0'; currency().dispatchEvent(new Event('change'));
+  expect(amount.disabled).toBe(false);
+  expect(amount.value).toBe('');
+  expect(runtime.execute).not.toHaveBeenCalled();
+});
+
 it('sends prepareUserPay metadata and minimum to the terminal for exactly the reviewed amount', async () => {
   runtime.prepare.mockResolvedValue(prepared('0xaa', 900n));
   await card(601); type('1');

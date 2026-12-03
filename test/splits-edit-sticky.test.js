@@ -17,6 +17,32 @@ function type(input, value) { input.value = value; input.dispatchEvent(new Event
 const hookOf = (hook, chainId) => (typeof hook === 'function' ? hook(chainId) : hook);
 
 describe('Sticky in the split editor', () => {
+  it('rejects a zero custom hook in the editor and on an individually selected chain', async () => {
+    const { box, rows } = editor({ allowSticky: false });
+    choose(box.querySelector('select'), 'hook');
+    type(rows[0].pct, '100');
+    const hookInput = box.querySelector('[placeholder*="split hook address"]');
+    const zero = '0x' + '0'.repeat(40);
+    type(hookInput, zero);
+    expect(buildSplitsEditPayload(rows).error).toMatch(/hook.*nonzero/);
+    type(hookInput, TOKEN);
+    box.querySelector('.operator-chain-address-toggle').click();
+    const addresses = box.querySelectorAll('.operator-chain-address-input');
+    type(addresses[0], TOKEN); type(addresses[1], zero);
+    const { splits } = buildSplitsEditPayload(rows);
+    await expect(resolveSplitsEditByChain(splits, CHAINS, 1)).rejects.toThrow(/hook.*nonzero/);
+  });
+
+  it('requires a nonzero project-pay beneficiary, and keeps project balance additions available', () => {
+    const { box, rows } = editor({ allowProjectBalanceMode: true, prefill: { projectId: 7, beneficiary: TOKEN, pct: 100 } });
+    const beneficiary = [...box.querySelectorAll('.splits-edit-recipbox input')].at(-1);
+    type(beneficiary, '0x' + '0'.repeat(40));
+    expect(buildSplitsEditPayload(rows).error).toMatch(/receives the project tokens/);
+    const route = [...box.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'balance'));
+    choose(route, 'balance');
+    expect(buildSplitsEditPayload(rows).splits[0]).toMatchObject({ projectId: 7n, preferAddToBalance: true });
+  });
+
   it('sends the distributor, the Sticky token and the group', () => {
     const { box, rows } = editor();
     choose(box.querySelector('select'), 'hook');

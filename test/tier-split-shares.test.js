@@ -44,6 +44,9 @@ describe('shop item split recipients added after launch', function () {
   it('reads a hook row and refuses a bad hook, project ID or recipient', function () {
     expect(parseHookSplit(HOOK, '', '')).toEqual({ projectId: 0, hook: HOOK, hookProjectId: 0, beneficiary: ZERO });
     expect(parseHookSplit(HOOK, '7', WALLET)).toMatchObject({ hookProjectId: 7, beneficiary: WALLET });
+    expect(() => parseHookSplit(ZERO, '', '')).toThrow('contract address');
+    expect(() => tierSplitRecipient({ hook: ZERO, beneficiary: ZERO }, 10)).toThrow('contract address');
+    expect(() => tierSplitRecipient({ projectId: 0, beneficiary: ZERO, addToBalance: true }, 10)).toThrow('recipient address');
     expect(function () { parseHookSplit('12', '', ''); }).toThrow('contract address');
     expect(function () { parseHookSplit(HOOK, 'x', ''); }).toThrow('project ID');
     expect(function () { parseHookSplit(HOOK, '', 'bob.eth'); }).toThrow('recipient');
