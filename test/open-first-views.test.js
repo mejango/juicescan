@@ -154,7 +154,7 @@ describe('state shared across attempts and pages', () => {
     const showTab = source.slice(source.indexOf('  function showTab(tabName) {'));
     expect(showTab.indexOf('if (_activeDetail && _activeDetail.element !== wrap) return;')).toBeGreaterThan(-1);
     expect(showTab.indexOf('if (_activeDetail && _activeDetail.element !== wrap) return;')).toBeLessThan(showTab.indexOf('_activeDetail.current = tabName'));
-    const gate = source.slice(source.indexOf('var payGate = readProjectPaymentSurface('), source.indexOf('payGate.catch('));
+    const gate = source.slice(source.indexOf('var payGate =', source.indexOf('async function doPay()')), source.indexOf('payGate.catch('));
     expect(gate.split('requireLatest();').length).toBe(3);
     expect(gate.indexOf('requireLatest();')).toBeLessThan(gate.indexOf('state.terminalSurface = surface;'));
   });

@@ -298,3 +298,23 @@ jango, 2026-11-15: "1. add to juicescan. 2. lets add to juicescan."
 - Verified canonical token identity across payments and oracle fallbacks, precise amounts, half-percentage discount entry and the effective shop price. Four payment suites passed (75 tests). The focused cross-feature run passed all 195 tests in 12 suites.
 - Pinned deployment parity, contract-derived data, dependency graph, production audit, transaction inventory and JavaScript syntax passed. The production bundle meets the existing budget at 724,642 bytes gzip on startup and 2,165,562 bytes total. Full coverage and browser suites run as PR gates.
 - Follow-up review traced core payouts, reserved distributions, and 721 shop payouts to their onchain destinations. All split writers now reject absent or zero custom hooks, and paid projects require a token beneficiary. Project balance additions still encode an empty beneficiary. Corrected the project-ID and wallet fixtures, then ran 110 tests across nine suites including multichain operator editing, shop encoding and launch review. Syntax and the transaction inventory passed again.
+
+## NFT shop availability on the selected chain
+
+## Plan refinement
+
+- **Objective:** Display configured generic NFT collections, sell tiers only when that chain's current payment hook routes to the exact collection, and retain the shopper's cart if availability changes.
+- **System fit:** The storefront, cart, preview and signing paths share collection identity and live eligibility. Existing wallet and Safe execution retain authority.
+- **Reuse and simplicity:** Reuse shop-hook resolution, the chain cart and existing checkout UI. Keep native inventory presentation and submission intact.
+- **Evidence and unknowns:** Start at main 336ac3f. Generic inventory includes inactive hooks. Revnet inventories omit ruleset metadata. Distinguish an unreadable route from permission to buy.
+- **Verification:** Exercise inactive, replaced, unavailable, active and Revnet collections, stale carts, direct contributions and rereads at wallet submission. Run release gates and review the complete diff before pushing.
+- **Resource budget:** One isolated worktree and Claude Fable implementation, bounded local checks plus hosted CI, no live payments.
+
+- [x] Implement shop and checkout eligibility in all public entry points.
+- [ ] Review the diff, run regression and release checks, then push and merge the verified PR.
+
+### Review
+
+- Source: `src/discover.js` (active hook read, collection-bound cart, shop tab and pay strip, checkout block, sale recheck before signing and sending) and `src/pay-preview.js` (no quote for items without a shop).
+- Tests: `test/pay-card-submit.test.js` and `test/nft-cart-collection.test.js`. Written without a shell, so not yet executed: run them before the release checks.
+- No switch-chain offer was built: nothing onchain maps one chain's tier to another's.
