@@ -3931,7 +3931,7 @@ function recipientIssue(state) {
         if (noPid !== undefined) return 'a ' + kindLabel + ' to a project is missing its project ID' + onChain(noPid) + '.';
         // A pay-to-project split mints the destination project's tokens. Leaving beneficiary empty hands those
         // tokens to whichever account eventually triggers distribution. Add-to-balance intentionally mints none.
-        var noBenef = (!isPayout || !r.preferAddToBalance) ? live.filter(function (cid) { return !isAddr(addrOn(cid)); })[0] : undefined;
+        var noBenef = (!isPayout || !r.preferAddToBalance) ? live.filter(function (cid) { return !usableAddr(addrOn(cid)); })[0] : undefined;
         if (noBenef !== undefined) {
           return 'a ' + kindLabel + ' to a project is missing the address that receives destination/fallback tokens' + onChain(noBenef) + '.';
         }
@@ -3942,7 +3942,7 @@ function recipientIssue(state) {
         var stickyIssue = stickyRecipientIssue(r);
         if (stickyIssue) return 'a ' + kindLabel + ' to Sticky holders is not ready: ' + stickyIssue;
       }
-      else if (r.type === 'customhook') { if (!isAddr(r.hookAddress)) return 'a ' + kindLabel + ' uses a custom hook with no valid hook address.'; }
+      else if (r.type === 'customhook') { if (!usableAddr(r.hookAddress)) return 'a ' + kindLabel + ' uses a custom hook with no valid hook address.'; }
     }
     return null;
   }
@@ -4624,7 +4624,7 @@ export function splitHookAddresses(state) {
 
 function itemSplits(d, state, chainId, itemIdx) {
   if (!d.splitOn) return { splitPercent: 0, splits: [] };
-  var rsList = d.splitRecipients.map(function (r, i) { return { r: r, i: i }; }).filter(function (e) { return Number(e.r.pct) > 0 && (e.r.recip || '').trim(); });
+  var rsList = d.splitRecipients.map(function (r, i) { return { r: r, i: i }; }).filter(function (e) { return Number(e.r.pct) > 0; });
   var tot = rsList.reduce(function (s, e) { return s + Number(e.r.pct); }, 0);
   if (!tot) return { splitPercent: 0, splits: [] };
   // Per-row rounding can drift the group a few atoms above 1e9, which reverts the deploy AFTER the IPFS
@@ -4636,7 +4636,7 @@ function itemSplits(d, state, chainId, itemIdx) {
     var tokensTo = (resolvedStr(r.benef) && isAddr(resolvedStr(r.benef))) ? resolvedStr(r.benef) : ZERO;
     if (r.kind === 'hook') {
       // Never encode a bad hook as the zero address: that row would quietly pay a wallet instead.
-      if (!isAddr(v)) throw new Error('A shop item split hook needs a valid contract address.');
+      if (!usableAddr(v)) throw new Error('A shop item split hook needs a valid contract address.');
       var hookProject = String(r.hookProject || '').trim();
       if (hookProject && !/^[0-9]+$/.test(hookProject)) throw new Error('A shop item split hook needs a valid project ID, or none.');
       if (String(r.benef || '').trim() && tokensTo === ZERO) throw new Error('A shop item split hook needs a valid recipient address, or none.');
@@ -5861,7 +5861,7 @@ function buildRevStage(state, stage, idx, chainId, start) {
     splits = rows.map(function (e, k) {
       var benef = chainSplitAddress(state, chainId, 'r:' + idx + ':' + e.origIdx, e.x); // per-chain beneficiary/address
       var pid = (e.x.type === 'project' || e.x.type === 'customhook') ? (Number(pcAddrGet(state, chainId, 'rpid:' + idx + ':' + e.origIdx, e.x.projectId || 0)) || 0) : 0;
-      return splitState(e.x, shares[k], benef, chainId, pid, false);
+      return splitState(e.x, shares[k], benef, chainId, pid, false, true);
     });
   }
   // initialIssuance: tokens per base unit × 1e18 (18-dec fixed point). Blank on a later stage = keep the
@@ -6139,7 +6139,7 @@ function assembleRuleset(state, stage, userStageIdx, chainId, mustStartAtOrAfter
     var rshares = fillSplits(rrows.map(function (e) { return Math.round((Number(e.x.percent) || 0) / reservedTotalPct * SPLITS_TOTAL); }));
     rs.splitGroups.push({
       groupId: '1',
-      splits: rrows.map(function (e, k) { return splitState(e.x, rshares[k], reservedBenef(e.x, e.origIdx), chainId, reservedPid(e.x, e.origIdx), lockOk); }),
+      splits: rrows.map(function (e, k) { return splitState(e.x, rshares[k], reservedBenef(e.x, e.origIdx), chainId, reservedPid(e.x, e.origIdx), lockOk, true); }),
     });
   }
   return rs;
@@ -6161,7 +6161,7 @@ function splitSharesFromAmounts(amounts) {
   }));
 }
 
-function splitState(rec, rawPercent, beneficiaryOverride, chainId, projectIdOverride, allowLock) {
+function splitState(rec, rawPercent, beneficiaryOverride, chainId, projectIdOverride, allowLock, reservedTokens) {
   // lockedUntil only encodes when the stage actually allows locks (splitLockAllowed at the call site) — a
   // stale value from a draft/import or a non-lockable (revnet/Flexible) stage must NOT reach the chain.
   // `allowLock === undefined` (e.g. a direct unit-test call) keeps the value, so existing behavior holds.
@@ -6171,12 +6171,12 @@ function splitState(rec, rawPercent, beneficiaryOverride, chainId, projectIdOver
   var lockTs = (allowLock !== false && rec.lockedUntil) ? Number(rec.lockedUntil) : 0;
   // "Buyback liquidity" reserved split → routes to the shared JBP6FeeLPSplitHook (same address on every
   // chain). The hook keys off the distributing project, so projectId/beneficiary are pass-through.
-  if (rec.type === 'lphook' && chainId != null) {
-    var hookAddr = getAddress('JBP6FeeLPSplitHook', chainId);
+  if (rec.type === 'lphook') {
+    var hookAddr = chainId != null && getAddress('JBP6FeeLPSplitHook', chainId);
     // Fail CLOSED where the hook has no deployment: falling through would encode a plain wallet split
     // (hook 0), silently paying the LP share to a wallet on an immutable deploy. lpHookIssue gates the
     // deploy button with the same message; this throw is the encoder backstop.
-    if (!hookAddr) {
+    if (!usableAddr(hookAddr)) {
       throw new Error('The Fund market (LP fee) hook isn’t deployed on ' + chainName(chainId)
         + ', remove the buyback-liquidity split or deselect the chain.');
     }
@@ -6185,12 +6185,13 @@ function splitState(rec, rawPercent, beneficiaryOverride, chainId, projectIdOver
       beneficiary: addrOrZero(b), lockedUntil: lockTs, hook: hookAddr };
   }
   // Only a caller default or an explicit caller override encodes no recipient.
-  if ((rec.type === 'caller' && beneficiaryOverride == null) || beneficiaryOverride === true) return { preferAddToBalance: false, percent: rawPercent, projectId: 0, beneficiary: ZERO, lockedUntil: lockTs, hook: ZERO };
+  var directRecipient = rec.type === 'caller' || isWalletRecipient(rec);
+  if ((rec.type === 'caller' && beneficiaryOverride == null) || (directRecipient && beneficiaryOverride === true)) return { preferAddToBalance: false, percent: rawPercent, projectId: 0, beneficiary: ZERO, lockedUntil: lockTs, hook: ZERO };
   // The address-bearing field is the wallet recipient OR the project / custom-hook token beneficiary.
   var addr = (beneficiaryOverride != null) ? beneficiaryOverride : pickResolved(rec.address, rec); // resolve ENS → 0x
   // Fail CLOSED: an address row that is blank, mistyped or zero on this chain would encode the zero address,
   // which the contracts read as "pay the caller". recipientIssue gates the button with the same rule.
-  if ((rec.type === 'caller' || isWalletRecipient(rec)) && Number(rawPercent) > 0 && !usableAddr(resolvedStr(addr))) {
+  if (directRecipient && Number(rawPercent) > 0 && !usableAddr(resolvedStr(addr))) {
     throw new Error('A split to an address needs a valid address' + (chainId != null ? ' on ' + chainName(chainId) : '') + '. To pay whoever sends the distribution, choose “' + CALLER_RECIPIENT_LABEL + '”.');
   }
   // Project and custom-hook splits can target a project id (per-chain override → default).
@@ -6200,9 +6201,13 @@ function splitState(rec, rawPercent, beneficiaryOverride, chainId, projectIdOver
   var pid = (rec.type === 'project' || rec.type === 'customhook')
     ? (projectIdOverride != null ? projectIdOverride : (Number(rec.projectId) || 0)) : 0;
   // Custom split hook → user-supplied hook contract (carries the projectId + beneficiary above to the hook).
-  var hook = (rec.type === 'customhook' && isAddr(rec.hookAddress)) ? rec.hookAddress : ZERO;
+  if (rec.type === 'customhook' && !usableAddr(rec.hookAddress)) throw new Error('A custom split hook needs a valid nonzero contract address.');
+  if (rec.type === 'project' && !(Number.isSafeInteger(Number(pid)) && Number(pid) > 0)) throw new Error('A split to a project needs a valid project ID.');
+  var addToBalance = rec.type === 'project' && !reservedTokens && !!rec.preferAddToBalance;
+  if (rec.type === 'project' && !addToBalance && !usableAddr(resolvedStr(addr))) throw new Error('A split to a project needs the address that receives its tokens.');
+  var hook = rec.type === 'customhook' ? rec.hookAddress : ZERO;
   return {
-    preferAddToBalance: rec.type === 'project' && !!rec.preferAddToBalance,
+    preferAddToBalance: addToBalance,
     percent: rawPercent,
     projectId: pid,
     beneficiary: addrOrZero(addr),

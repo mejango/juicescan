@@ -48,9 +48,9 @@ describe('recipientIssue — blocks splits/payouts/auto-issuance with a value bu
     s.stages[0].payoutRecipients = [{ type: 'project', projectId: 8, address: '', percent: 100, preferAddToBalance: true }];
     expect(recipientIssue(s)).toBeNull();
   });
-  it('flags a custom-hook split with no valid hook address', () => {
+  it.each(['', '0x' + '0'.repeat(40)])('flags a custom-hook split with no valid hook address (%s)', (hookAddress) => {
     const s = custom();
-    s.stages[0].reservedRecipients = [{ type: 'customhook', hookAddress: '', percent: 5 }];
+    s.stages[0].reservedRecipients = [{ type: 'customhook', hookAddress, percent: 5 }];
     expect(recipientIssue(s)).toMatch(/hook/i);
   });
   it('ignores an empty (zero-value) recipient row', () => {

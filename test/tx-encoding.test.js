@@ -11,6 +11,7 @@ const {
   applyAccountingDefaults, uint256FromAddress, deploySalt, priceUnits, fundAccessAmountDecimals, fundAccessUnits,
 } = __test;
 
+const ZERO = '0x0000000000000000000000000000000000000000';
 const NATIVE = '0x000000000000000000000000000000000000EEEe';
 const NATIVE_CUR = Number(BigInt(NATIVE) % (1n << 32n)); // 61166
 const ALICE = '0x1111111111111111111111111111111111111111';
@@ -66,13 +67,22 @@ describe('splitState — JBSplit encoding per recipient type', () => {
     expect(sp.hook.toLowerCase()).toBe(HOOK.toLowerCase());
     expect(sp.projectId).toBe(3);
   });
-  it('customhook (invalid addr) → degrades safely to hook ZERO (no funds to garbage)', () => {
-    const sp = splitState({ type: 'customhook', hookAddress: 'not-an-address' }, 1, null, 1);
-    expect(BigInt(sp.hook)).toBe(0n);
+  it.each(['not-an-address', '', ZERO])('refuses a custom split hook without a nonzero contract (%s)', (hookAddress) => {
+    for (const override of [null, true]) {
+      expect(() => splitState({ type: 'customhook', hookAddress }, 1, override, 1)).toThrow(/hook.*contract address/i);
+    }
   });
-  it('blank wallet recipient → beneficiary ZERO (caught by the deploy preflight, never silently OK here)', () => {
-    const sp = splitState({ type: 'wallet', address: '' }, 1, '', 1);
-    expect(BigInt(sp.beneficiary)).toBe(0n);
+  it('accepts a valid hook with no optional project or beneficiary', () => {
+    expect(splitState({ type: 'customhook', hookAddress: HOOK }, 1, null, 1)).toMatchObject({ hook: HOOK, projectId: 0, beneficiary: ZERO });
+  });
+  it.each(['', ZERO])('refuses an empty or zero wallet recipient (%s)', (address) => {
+    expect(() => splitState({ type: 'wallet', address }, 1, address, 1)).toThrow(/needs a valid address/i);
+  });
+  it('requires a project ID and a beneficiary when paying a project', () => {
+    expect(() => splitState({ type: 'project', projectId: 0 }, 1, true, 1)).toThrow(/project ID/i);
+    expect(() => splitState({ type: 'project', projectId: 2 }, 1, ZERO, 1)).toThrow(/receives its tokens/i);
+    expect(() => splitState({ type: 'project', projectId: 2, preferAddToBalance: true }, 1, ZERO, 1, null, true, true)).toThrow(/receives its tokens/i);
+    expect(splitState({ type: 'project', projectId: 2, preferAddToBalance: true }, 1, ZERO, 1)).toMatchObject({ projectId: 2, beneficiary: ZERO });
   });
 });
 

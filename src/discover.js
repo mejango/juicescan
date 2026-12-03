@@ -2790,12 +2790,16 @@ function openAddTierModal(project, shop) {
   }
 }
 
-// Parse a plain split row ({recip, benef}) → {projectId, beneficiary}. Mirrors the live-row parse().
+function requireSplitHook(address) {
+  if (!isAddr(address) || isZeroishAddress(address)) throw new Error('Enter the split hook’s nonzero contract address');
+  return address;
+}
+
 // A shop item split to a split hook: the hook contract, with an optional project ID and recipient the hook
 // is handed. Never falls back to the zero address for a bad hook, which would pay a wallet instead.
 export function parseHookSplit(hook, projectId, beneficiary) {
   hook = String(hook || '').trim(); projectId = String(projectId || '').trim(); beneficiary = String(beneficiary || '').trim();
-  if (!isAddr(hook)) throw new Error('Enter the split hook’s contract address');
+  requireSplitHook(hook);
   if (projectId && !/^[0-9]+$/.test(projectId)) throw new Error('Enter a project ID for the hook, or leave it empty');
   if (beneficiary && !isAddr(beneficiary)) throw new Error('Enter a 0x recipient for the hook, or leave it empty');
   return { projectId: 0, hook: hook, hookProjectId: projectId ? Number(projectId) : 0, beneficiary: beneficiary || ZERO_ADDRESS };
@@ -2803,8 +2807,11 @@ export function parseHookSplit(hook, projectId, beneficiary) {
 
 // One shop item split as the JBSplit fields other than its share, on one chain.
 export function tierSplitRecipient(d, cid) {
-  if (d.hook) return { projectId: BigInt(d.hookProjectId || 0), beneficiary: d.beneficiary, preferAddToBalance: false, lockedUntil: 0, hook: d.hook };
-  return { projectId: d.projectId > 0 ? BigInt(d.byChain[cid]) : 0n, beneficiary: materializeChainValue(d.beneficiary, cid), preferAddToBalance: !!d.addToBalance, lockedUntil: 0, hook: ZERO_ADDRESS };
+  if (d.hook) return { projectId: BigInt(d.hookProjectId || 0), beneficiary: d.beneficiary, preferAddToBalance: false, lockedUntil: 0, hook: requireSplitHook(d.hook) };
+  var projectId = d.projectId > 0 ? BigInt(d.byChain[cid]) : 0n;
+  var beneficiary = materializeChainValue(d.beneficiary, cid);
+  if (!isAddr(beneficiary) || (isZeroishAddress(beneficiary) && !(projectId > 0n && d.addToBalance))) throw new Error('A shop item split needs a valid recipient address.');
+  return { projectId: projectId, beneficiary: beneficiary, preferAddToBalance: !!d.addToBalance, lockedUntil: 0, hook: ZERO_ADDRESS };
 }
 
 function parsePlainSplit(s) {
@@ -2885,6 +2892,7 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
         if (!(sp > 0)) { throw new Error(label + 'recipient ' + (si + 1) + ': enter a percentage above 0'); }
         var parsedS;
         try { parsedS = parsePlainSplit(sr[si]); } catch (e) { throw new Error(label + 'recipient ' + (si + 1) + ': ' + e.message); }
+        if (parsedS.hook) requireSplitHook(parsedS.hook);
         splitTotalPct += sp;
         for (var sbi = 0; sbi < selectedChains.length; sbi++) {
           var sb = materializeChainValue(parsedS.beneficiary, selectedChains[sbi].id);
@@ -18110,9 +18118,12 @@ function materializeChainValue(value, chainId) {
   return (typeof value === 'function' && value._chainValue) ? value(chainId) : value;
 }
 // An address row never names the zero address: the contracts read that as the distribution caller.
-function nonzeroRecipient(value, chains) {
+function nonzeroRecipient(value, chains, project) {
   var check = function (address, chain) {
-    if (isZeroishAddress(address)) throw new Error('Enter a recipient address' + (chain ? ' on ' + (chain.name || chainNameOf(chain.id)) : '') + ', or choose “' + DISTRIBUTION_CALLER_LABEL + '”');
+    if (isZeroishAddress(address)) {
+      var where = chain ? ' on ' + (chain.name || chainNameOf(chain.id)) : '';
+      throw new Error(project ? 'Enter the address that receives the project tokens' + where : 'Enter a recipient address' + where + ', or choose “' + DISTRIBUTION_CALLER_LABEL + '”');
+    }
   };
   if (typeof value === 'function' && value._chainValue) (chains || []).forEach(function (chain) { check(value(chain.id), chain); });
   else check(value);
@@ -24836,9 +24847,13 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
     syncLpChip: function () { syncLpChip(); },
     lockedUntilValue: function () { return rec._lockTs || 0; },
     hookAddr: function () {
-      if (rec.lpHook) return chainValue(function (cid) { return (opts.lpHookAddrForChain && opts.lpHookAddrForChain(cid)) || opts.lpHookAddr || ZERO_ADDRESS; });
-      if (rec.sticky) return chainValue(function (cid) { return stickyDistributorAddress(cid) || ZERO_ADDRESS; });
-      if (rec.type === 'hook') return recipPerChain.snapshot();
+      if (rec.lpHook) return chainValue(function (cid) { return requireSplitHook(opts.lpHookAddrForChain ? opts.lpHookAddrForChain(cid) : opts.lpHookAddr); });
+      if (rec.sticky) return chainValue(function (cid) { return requireSplitHook(stickyDistributorAddress(cid)); });
+      if (rec.type === 'hook') {
+        var hook = recipPerChain.snapshot();
+        if (typeof hook !== 'function') return requireSplitHook(hook);
+        return chainValue(function (cid) { return requireSplitHook(materializeChainValue(hook, cid)); });
+      }
       return ZERO_ADDRESS;
     },
     parse: function () {
@@ -24851,7 +24866,6 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
         return { projectId: stickyGroupOf(), beneficiary: stickyAddress, preferAddToBalance: false };
       }
       if (rec.type === 'hook') {
-        recipientValueOf(); // validates the hook address (throws with a clear message)
         var hp = (pid.value || '').trim();
         return {
           projectId: hp && Number(hp) > 0 ? BigInt(hp) : 0n,
@@ -24862,7 +24876,7 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
         var p = (pid.value || '').trim();
         if (!(/^[0-9]+$/.test(p) && Number(p) > 0)) throw new Error('Enter a project ID');
         var addToBalance = !!opts.allowProjectBalanceMode && routeSel.value === 'balance';
-        return { projectId: BigInt(p), beneficiary: addToBalance ? ZERO_ADDRESS : benefPerChain.snapshot(), preferAddToBalance: addToBalance };
+        return { projectId: BigInt(p), beneficiary: addToBalance ? ZERO_ADDRESS : nonzeroRecipient(benefPerChain.snapshot(), opts.chains, true), preferAddToBalance: addToBalance };
       }
       // The explicit caller choice is the only row that names no one.
       if (rec.type === 'caller') return { projectId: 0n, beneficiary: ZERO_ADDRESS, preferAddToBalance: false };
@@ -26343,8 +26357,12 @@ export function buildSplitsEditPayload(rows) {
     if (rows[i].isEmpty()) continue;
     var pct = parseFloat(rows[i].pct.value);
     if (!(pct > 0)) return { error: 'Row ' + (i + 1) + ': enter a percentage above 0, or remove the row' };
-    var parsed;
-    try { parsed = rows[i].parse(); } catch (e) { return { error: 'Row ' + (i + 1) + ': ' + e.message }; }
+    var parsed, hook;
+    var orig = rows[i].orig;
+    try {
+      parsed = rows[i].parse();
+      hook = rows[i].hookAddr ? rows[i].hookAddr() : ((orig && orig.hook) || ZERO_ADDRESS);
+    } catch (e) { return { error: 'Row ' + (i + 1) + ': ' + e.message }; }
     sumPct += pct;
     // An actively locked split must keep its exact stored group share — recomputing from the displayed
     // (rounded) percentage could drift by a unit and fail the contract's identical-split check.
@@ -26352,7 +26370,6 @@ export function buildSplitsEditPayload(rows) {
     if (accShare + share > 1e9) share = 1e9 - accShare;
     if (share < 0) share = 0;
     accShare += share;
-    var orig = rows[i].orig;
     splits.push({
       percent: share,
       projectId: parsed.projectId,
@@ -26363,7 +26380,7 @@ export function buildSplitsEditPayload(rows) {
       lockedUntil: rows[i].lockedUntilValue ? rows[i].lockedUntilValue() : (orig && orig.lockedUntil ? Number(orig.lockedUntil) : 0),
       // hookAddr() returns the LP split hook when the row's "fund market" chip is on, else preserves any
       // existing hook. The fund-market hook is resolved per selected chain.
-      hook: (rows[i].hookAddr ? rows[i].hookAddr() : ((orig && orig.hook && orig.hook !== ZERO_ADDRESS) ? orig.hook : ZERO_ADDRESS)),
+      hook: hook,
     });
   }
   if (sumPct > 100.0001) return { error: 'Splits add up to ' + (Math.round(sumPct * 100) / 100) + '%: a group can’t exceed 100%' };
