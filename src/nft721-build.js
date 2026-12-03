@@ -1,3 +1,4 @@
+import { formatUnits } from 'viem';
 import { assertNewTierPolicy } from './shop-policy.js';
 export { assertNewTierPolicy } from './shop-policy.js';
 import { addrOrZero, isAddr, ZERO_ADDRESS as ZERO } from './component-base.js';
@@ -44,7 +45,26 @@ export function tierDiscountPercentFromPct(value) {
   if (value == null || String(value).trim() === '') return 0;
   var pct = Number(value);
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new Error('Discount must be between 0 and 100%.');
-  return Math.round(pct * 2);
+  // The store keeps a discount in halves of a percent. Rounding would sell at another price than the one entered.
+  if (!/^(?:\d+(?:\.(?:0*|50*))?|\.(?:0+|50*))$/.test(String(value).trim())) throw new Error('Discount must be in steps of 0.5%.');
+  return pct * 2;
+}
+
+// What a buyer pays for an item priced `price` at `discountPercent` (out of 200), floored as JB721TiersHookStore does.
+export function tierEffectivePrice(price, discountPercent) {
+  var p = BigInt(price || 0);
+  var d = BigInt(discountPercent || 0);
+  if (d <= 0n) return p;
+  if (d > 200n) d = 200n;
+  return p - (p * d) / 200n;
+}
+
+// "0.5 ETH (50% off 1 ETH)": what a buyer pays for an item, for every review and summary that names a price.
+export function tierPriceText(price, discountPercent, decimals, unit) {
+  var base = formatUnits(BigInt(price || 0), decimals) + ' ' + unit;
+  if (!(Number(discountPercent) > 0)) return base;
+  var paid = tierEffectivePrice(price, discountPercent);
+  return (paid === 0n ? 'Free' : formatUnits(paid, decimals) + ' ' + unit) + ' (' + (Number(discountPercent) / 2) + '% off ' + base + ')';
 }
 
 function clampTierInitialSupply(value, unlimited) {

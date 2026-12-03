@@ -32,14 +32,13 @@ describe('chooseRefinedPayToken — pay-token desync guard', () => {
     expect(chooseRefinedPayToken([usdc, ethDirect], usdc, true)).toBe(usdc);
   });
 
-  it('touched but the picked token is gone (chain changed) → falls back to list[0]', () => {
+  it('requires another selection when the picked token is gone', () => {
     const stale = { address: '0xdeadbeef', symbol: 'X', decimals: 18, viaRouter: false };
-    expect(chooseRefinedPayToken([usdc, ethDirect], stale, true)).toBe(usdc);
+    expect(chooseRefinedPayToken([usdc, ethDirect], stale, true)).toBeNull();
   });
 
   it('viaRouter disambiguates same-address tokens (direct vs swap-via-router)', () => {
-    // user picked native-DIRECT, but the refined list only has native-via-ROUTER → not a match → list[0].
-    expect(chooseRefinedPayToken([usdcRouter, ethRouter], ethDirect, true)).toBe(usdcRouter);
+    expect(chooseRefinedPayToken([usdcRouter, ethRouter], ethDirect, true)).toBeNull();
     // user picked native-via-router and it's present → preserved.
     expect(chooseRefinedPayToken([usdc, ethRouter], ethRouter, true)).toBe(ethRouter);
   });
@@ -60,20 +59,56 @@ describe('canonical testnet USDC catalog', () => {
   });
 });
 
-import { payTokenCarriedAcrossChains } from '../src/discover.js';
-describe('payTokenCarriedAcrossChains: typed digits stay with their token', () => {
-  const usdcBase = { address: '0x' + 'b1'.repeat(20), symbol: 'USDC', viaRouter: false };
-  const usdcRouter = { address: '0x' + 'b1'.repeat(20), symbol: 'USDC', viaRouter: true };
+import { payTokenCarriedAcrossChains, payTokenLabels } from '../src/discover.js';
+import { equivalentTokenAddress, usdcByChain } from '../src/chain.js';
+describe('payTokenCarriedAcrossChains: typed digits stay with their verified asset', () => {
+  const ETH = 1, BASE = 8453;
+  const usdcEth = { address: usdcByChain()[ETH], symbol: 'USDC', viaRouter: false };
+  const usdcBase = { address: usdcByChain()[BASE], symbol: 'USDC', viaRouter: false };
+  const usdcBaseRouter = { address: usdcByChain()[BASE], symbol: 'USDC', viaRouter: true };
+  const fakeUsdc = { address: '0x' + 'b1'.repeat(20), symbol: 'USDC', viaRouter: false };
   const eth = { address: '0x000000000000000000000000000000000000EEEe', symbol: 'ETH', viaRouter: false };
-  it('keeps the same symbol on the new chain although its address differs', () => {
-    expect(payTokenCarriedAcrossChains([eth, usdcBase], 'USDC')).toBe(usdcBase);
+  it('follows canonical USDC to the new chain although its address differs', () => {
+    expect(usdcEth.address).not.toBe(usdcBase.address);
+    expect(payTokenCarriedAcrossChains([eth, usdcBase], usdcEth, ETH, BASE)).toBe(usdcBase);
+    expect(payTokenCarriedAcrossChains([usdcBase, eth], eth, ETH, BASE)).toBe(eth);
   });
-  it('prefers the directly accepted token over the router option', () => {
-    expect(payTokenCarriedAcrossChains([usdcRouter, usdcBase], 'USDC')).toBe(usdcBase);
-    expect(payTokenCarriedAcrossChains([eth, usdcRouter], 'USDC')).toBe(usdcRouter);
+  it('never follows a ticker: a token that only shares the symbol is not the same asset', () => {
+    expect(payTokenCarriedAcrossChains([eth, fakeUsdc], usdcEth, ETH, BASE)).toBeNull();
+    expect(payTokenCarriedAcrossChains([eth, usdcBase], fakeUsdc, ETH, BASE)).toBeNull();
+    expect(equivalentTokenAddress(fakeUsdc.address, ETH, BASE)).toBeNull();
   });
-  it('returns null when the new chain does not take the token, so the caller clears the amount', () => {
-    expect(payTokenCarriedAcrossChains([eth], 'USDC')).toBeNull();
-    expect(payTokenCarriedAcrossChains([eth], null)).toBeNull();
+  it('keeps the exact address on the same chain, whatever the token', () => {
+    expect(equivalentTokenAddress(fakeUsdc.address, BASE, BASE)).toBe(fakeUsdc.address);
+  });
+  it('never carries test funds into a real payment', () => {
+    expect(equivalentTokenAddress(eth.address, 84532, BASE)).toBeNull();
+    expect(equivalentTokenAddress(usdcByChain()[84532], 84532, BASE)).toBeNull();
+  });
+  it('preserves the route as well as the asset', () => {
+    expect(payTokenCarriedAcrossChains([usdcBaseRouter, usdcBase], usdcEth, ETH, BASE)).toBe(usdcBase);
+    expect(payTokenCarriedAcrossChains([eth, usdcBaseRouter], usdcEth, ETH, BASE)).toBeNull();
+  });
+  it('returns null when the new chain does not take the asset, so the caller clears the amount', () => {
+    expect(payTokenCarriedAcrossChains([eth], usdcEth, ETH, BASE)).toBeNull();
+    expect(payTokenCarriedAcrossChains([eth], null, ETH, BASE)).toBeNull();
+  });
+});
+
+describe('payTokenLabels: tokens that share a ticker are told apart', () => {
+  const real = { address: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', symbol: 'USDC', viaRouter: false };
+  const lookalike = { address: '0x' + 'b1'.repeat(20), symbol: 'USDC', viaRouter: false };
+  const eth = { address: '0x000000000000000000000000000000000000EEEe', symbol: 'ETH', viaRouter: false };
+  it('leaves a unique ticker alone and adds the address to a shared one', () => {
+    const labels = payTokenLabels([eth, real, lookalike]);
+    expect(labels[0]).toBe('ETH');
+    expect(labels[1]).not.toBe(labels[2]);
+    expect(labels[1]).toMatch(/^USDC 0xa0b8/i);
+    expect(labels[2]).toMatch(/^USDC 0xb1b1/i);
+  });
+  it('names the route when one token is offered both directly and through a swap', () => {
+    const labels = payTokenLabels([real, Object.assign({}, real, { viaRouter: true })]);
+    expect(labels[0]).toMatch(/direct$/);
+    expect(labels[1]).toMatch(/via swap$/);
   });
 });

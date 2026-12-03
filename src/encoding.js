@@ -16,9 +16,20 @@ export function decodeError(abi, data) {
   }
 }
 
+// viem rounds digits a token cannot hold, which would prepare another amount than the one typed. Zeros past
+// the token's precision change nothing and stay accepted.
+export var AMOUNT_PRECISION_ERROR = 'has more decimal places than this token holds';
 export function parseAmount(value, decimals) {
+  if (Number.isInteger(decimals) && /[1-9]/.test((String(value).trim().split('.')[1] || '').slice(decimals))) {
+    throw new Error(String(value).trim() + ' ' + AMOUNT_PRECISION_ERROR + ' (' + decimals + ').');
+  }
   if (decimals === 18) return parseEther(value);
   return parseUnits(value, decimals);
+}
+
+/** What to tell the payer about an amount that did not parse: the precision problem when that is why, else `fallback`. */
+export function amountErrorText(error, fallback) {
+  return error && String(error.message).indexOf(AMOUNT_PRECISION_ERROR) !== -1 ? error.message : fallback;
 }
 
 export function formatAmount(value, decimals) {

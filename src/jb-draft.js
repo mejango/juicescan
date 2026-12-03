@@ -100,6 +100,19 @@ export function toJbDraft(state, deps) {
         : { group: 'all', minWeeks: '', maxWeeks: '' };
       return out;
     }
+    // The shared file has no caller row: it is an address row on the zero address, which every reader encodes
+    // as no beneficiary and this form reads back as the caller choice (callerRecipientIn).
+    if (to === 'address') {
+      var zero = '0x' + '0'.repeat(40);
+      var addressField = function (address) {
+        if (address === true) return zero;
+        if (address === ' ' || /^0x0{40}$/i.test(text(address))) refuse('an incomplete fixed split address; choose Distribution caller to pay the caller');
+        return text(address);
+      };
+      out.address = addressField(row.type === 'caller' ? true : row.address);
+      out.addressPerChain = chainMap(keys.address, addressField);
+      return out;
+    }
     out.address = text(row.address);
     out.addressPerChain = chainMap(keys.address);
     if (to === 'project' || to === 'hook') {
@@ -361,6 +374,16 @@ export function fromJbDraft(file, deps) {
     if (row.to === 'fundMarket') {
       // The hook reads the paying project, not the row: a recipient or project id here changes nothing.
       if (hasEntries(row.addressPerChain)) refuse('a Fund market split that differs by chain');
+      return out;
+    }
+    if (row.to === 'address') {
+      var isCaller = value => /^0x0{40}$/i.test(value);
+      out.type = isCaller(row.address) ? 'caller' : 'wallet';
+      out.address = out.type === 'caller' ? '' : row.address;
+      chainAddressesIn(row.addressPerChain, keys.address);
+      Object.entries(row.addressPerChain).forEach(function ([cid, value]) {
+        if (isCaller(value)) setOnChain(cid, keys.address, true);
+      });
       return out;
     }
     out.address = row.address;

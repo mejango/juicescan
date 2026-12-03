@@ -12,6 +12,10 @@ export var SPLIT_SALES_TOKEN_CREDIT_TITLE = 'Full token credit on split sales';
 export var SPLIT_SALES_TOKEN_CREDIT_ON = 'Buyers get project tokens for their entire payment, even the portion an item routes to splits.';
 export var SPLIT_SALES_TOKEN_CREDIT_OFF = 'Tokens are only issued for what stays in the project.';
 
+// A payout or reserved split with no project, hook or beneficiary pays whoever sends the distribution:
+// JBMultiTerminal and JBController both fall back to the message sender. Every form and list names it this way.
+export var CALLER_RECIPIENT_LABEL = 'Distribution caller';
+
 export var SPLITS_TOTAL = 1000000000; // 1e9
 
 // ---------------------------------------------------------------------------

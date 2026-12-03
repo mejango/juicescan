@@ -117,3 +117,19 @@ describe('Sticky launch checks', () => {
     expect(await stickyRecipientsProblem(stateWith('project', [{ type: 'wallet', address: TOKEN, percent: 10 }]), [1], () => [])).toBe(null);
   });
 });
+
+
+it('requires an address when a per-chain caller override is switched to a wallet', () => {
+  const rec = { type: 'caller', address: '', percent: 100 };
+  const state = stateWith('project', [rec]);
+  state.chainIds = [1, 8453]; state.perChain = {}; state._pcOpen = { 'r:0:0': true };
+  const host = picker(rec, { isReserved: true, state, perChainKey: 'r:0:0' });
+  const override = host.querySelector('select[aria-label$=" split recipient"]');
+  expect(override.value).toBe('caller');
+  choose(override, 'wallet');
+  expect(recipientIssue(state)).toMatch(/no valid recipient address/);
+  const field = override.parentNode.querySelector('input');
+  type(field, TOKEN); expect(recipientIssue(state)).toBeNull();
+  type(field, '0x' + '0'.repeat(40)); expect(recipientIssue(state)).toMatch(/no valid recipient address/);
+  choose(override, 'caller'); expect(recipientIssue(state)).toBeNull();
+});

@@ -14,7 +14,7 @@ import { createHookMetadata, hookMetadataId } from './hook-metadata.js';
 import { readProjectNftIdentity, clearProjectNftIdentity, projectFlavor, projectTokenType, rememberProjectInventory, readProjectNftInventory, isNativeInventory, nativeActionUnavailable, renderNativeInventory, requireGenericInventory } from './nft-inventory.js';
 import { createPublicClient, http, keccak256, stringToHex, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodePacked, formatEther, toEventSelector } from 'viem';
 import { busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
-import { CHAINS, chainNameFor, getChainTokens, IPFS_PATH_GATEWAYS, usdcByChain } from './chain.js';
+import { CHAINS, chainNameFor, getChainTokens, IPFS_PATH_GATEWAYS, usdcByChain, equivalentTokenAddress } from './chain.js';
 import { splitHookProblem } from './split-hook-check.js';
 import { bucketPoolReserves, downsampleTimeSeries, smoothPriceSeries } from './time-series.js';
 import { PAY_DEFAULT_SLIPPAGE_BPS, quotedOutputFloor } from './slippage.js';
@@ -26,7 +26,7 @@ import { computePayPreview, prepareCardPay, formatTokenCount, formatRawAdaptive,
 import { PAY_QUOTE_FAILED_MESSAGE, V4_QUOTER_BY_CHAIN, poolKeyOfAbi, uniswapV4PoolId, v4QuoterAbi } from './pay-prepare.js';
 import { bendystrawQuery, setBendystrawNetwork } from './bendystraw-client.js';
 import { idMapFromGroup, readSuckerPairsOf, resolveSuckerGroup } from './sucker-group.js';
-import { encodeCalldata, cashOutTaxValue, omnichainTokenSalt, legacyTokenSalt, matchingTokenSalt, TOKEN_SAME_ADDRESS_NOTE, contractReverted } from './encoding.js';
+import { encodeCalldata, cashOutTaxValue, omnichainTokenSalt, legacyTokenSalt, matchingTokenSalt, TOKEN_SAME_ADDRESS_NOTE, contractReverted, amountErrorText } from './encoding.js';
 import { buildForwardedTx, relayrSupportsChain, relayrSupportsChains, relayrSupportsForwarding, relayrPostBundle, relayrRequestFingerprint, relayrResumeQuotedBundle, relayrPendingRecordExists, restoreUnsentRelayrPayment, requireUnpaidRelayrSession, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, relayrStateIsSuccess, relayrStateIsFailed, relayrErrorIsUncertain, relayrDestinationHash, verifyRelayrDestinationRecords, bindRelayrSafeExecutions, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from './relayr.js';
 import { generationAddresses, generationNames, getABI } from './abi-registry.js';
 import { resolveBuybackHook, cashOutCountAfterRevnetFee } from './project-hooks.js';
@@ -43,14 +43,15 @@ import { proposeSafeTx, getSafeNextNonce, listPendingSafeTxs, confirmSafeTx, exe
 import { buildStep, loadTray, saveTray, upsertStep, registerPowerKinds, multiSendBatchCalls, simulateBatchCalls } from './safe-batch.js';
 import { proposeSafeTransactions, txHashForSafeTx } from './safe-app.js';
 import { pinJson, pinFile, encodeIpfsUriToBytes32, base58Decode } from './ipfs-pin.js';
-import { toggleRow, deploySalt, DEPLOY_721_COMPONENTS, PAY_DATA_HOOK_RULESET_COMPONENTS, fillSplits, SPLIT_SALES_TOKEN_CREDIT_TITLE } from './create-shared.js';
+import { toggleRow, deploySalt, DEPLOY_721_COMPONENTS, PAY_DATA_HOOK_RULESET_COMPONENTS, fillSplits, SPLIT_SALES_TOKEN_CREDIT_TITLE, CALLER_RECIPIENT_LABEL as DISTRIBUTION_CALLER_LABEL } from './create-shared.js';
 import { isEnsName } from './ens.js';
 import { CHUNK_FAILED_TEXT, chunkFailure, chunkReloadButton } from './chunk-failure.js';
 import { launchProjectAbi } from './launch-component.js';
 import { availablePayoutAmount, isExactPayoutCurrency } from './payouts-component.js';
 import { DEADLINE_OPTIONS, DEADLINE_SECONDS } from './deadline-options.js';
 import { scaledUsdToNumber as usdFromScaled } from './bendystraw-format.js';
-import { TIER_UNLIMITED_SUPPLY, assertNewTierPolicy, build721TierConfig, build721TierMetadata, mediaTypeForFile, sortTierEntriesByCategory, tierDiscountPercentFromPct } from './nft721-build.js';
+import { TIER_UNLIMITED_SUPPLY, assertNewTierPolicy, build721TierConfig, build721TierMetadata, mediaTypeForFile, sortTierEntriesByCategory, tierDiscountPercentFromPct, tierEffectivePrice, tierPriceText } from './nft721-build.js';
+export { tierEffectivePrice };
 import { SHOP_MEDIA_METADATA_ABI, shopMediaMetadataArgs, shopMetadataName, prepareShopMediaMetadata } from './shop-media.js';
 import { buildOwnerMintTierIds, decode721RulesetMetadata } from './nft721-ruleset.js';
 import { normalizeProjectPayerMetadata, buildProjectPayerDeployCall, projectPayerRelayrEntry } from './project-payer.js';
@@ -367,17 +368,32 @@ export function taxRateFromRulesetResult(result, fallback) {
 // stuck on the native-ETH sync default (the dropdown showed USDC but the tx paid 1 ETH). Pure for testability.
 export function chooseRefinedPayToken(list, currentToken, tokenTouched) {
   list = list || [];
-  var keep = tokenTouched && list.filter(function (t) {
-    return currentToken && t.address.toLowerCase() === currentToken.address.toLowerCase() && t.viaRouter === currentToken.viaRouter;
-  })[0];
-  return keep || list[0] || null;
+  return (tokenTouched ? list.find(function (t) { return samePayToken(t, currentToken); }) : list[0]) || null;
 }
 
-// Digits typed for a token stay with that token across a chain switch. Returns the new chain's token with the
-// same symbol (a directly accepted one first), or null when that chain does not take it and the amount must clear.
-export function payTokenCarriedAcrossChains(list, symbol) {
-  var same = (list || []).filter(function (t) { return symbol && t.symbol === symbol; });
-  return same.filter(function (t) { return !t.viaRouter; })[0] || same[0] || null;
+function samePayToken(a, b) {
+  return !!(a && b && String(a.address).toLowerCase() === String(b.address).toLowerCase() && !!a.viaRouter === !!b.viaRouter);
+}
+
+// Digits typed for a token stay with that ASSET across a chain switch, matched by verified identity
+// (equivalentTokenAddress: native, or canonical USDC) and never by ticker, which any token can share. Returns
+// the new chain's entry for it on the same route, or null when that chain
+// does not take it and the amount must clear.
+export function payTokenCarriedAcrossChains(list, token, fromChainId, toChainId) {
+  var wanted = token && equivalentTokenAddress(token.address, fromChainId, toChainId);
+  return (list || []).find(function (t) { return wanted && String(t.address).toLowerCase() === wanted && !!t.viaRouter === !!token.viaRouter; }) || null;
+}
+
+// One label per offered token. Tokens that share a ticker are told apart by address, and by route when they
+// are the same token offered both directly and through a swap.
+export function payTokenLabels(tokens) {
+  var names = (tokens || []).map(function (t) { return currencyLabel(t.symbol); });
+  return (tokens || []).map(function (t, i) {
+    var twins = tokens.filter(function (other, j) { return j !== i && names[j].toLowerCase() === names[i].toLowerCase(); });
+    if (!twins.length) return names[i];
+    var sameAddress = twins.some(function (other) { return String(other.address).toLowerCase() === String(t.address).toLowerCase(); });
+    return names[i] + ' ' + truncAddr(t.address) + (sameAddress ? (t.viaRouter ? ' via swap' : ' direct') : '');
+  });
 }
 
 function isZeroishAddress(address) {
@@ -978,17 +994,6 @@ function fetchProjectTiers(project) {
   return (_tiersCache[k] = fetchProjectTiersUncached(project));
 }
 function bustTiersCache(project) { clearProjectNftIdentity({ chainId: project.chainId, projectId: pidOn(project, project.chainId), isRevnet: !!project.isRevnet }); delete _tiersCache[project.chainId + ':' + pidOn(project, project.chainId).toString()]; }
-
-// A tier's effective (discounted) price. Mirrors JB721TiersHookStore: effective = price - mulDiv(price,
-// discountPercent, 200), where DISCOUNT_DENOMINATOR = 200 (so discountPercent 200 = 100% off). Integer-floor
-// division matches the onchain mulDiv, so the displayed/charged amount equals what the store charges at mint.
-export function tierEffectivePrice(price, discountPercent) {
-  var p = BigInt(price || 0);
-  var d = BigInt(discountPercent || 0);
-  if (d <= 0n) return p;
-  if (d > 200n) d = 200n;
-  return p - (p * d) / 200n;
-}
 
 // Apply a wallet's 721-shop pay credits exactly as JB721TiersHook does. Credit-restricted items must be paid
 // entirely with fresh funds, so only the rest of the subtotal is credit-eligible.
@@ -2845,7 +2850,7 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
     var name = (form.name || '').trim();
     if (!name) { throw new Error(label + 'enter a name'); }
     var price;
-    try { price = parseAmount(form.price, form.priceDecimals); } catch (_) { throw new Error(label + 'enter a valid price'); }
+    try { price = parseAmount(form.price, form.priceDecimals); } catch (e) { throw new Error(label + amountErrorText(e, 'enter a valid price')); }
     if (price < 0n || price > (1n << 104n) - 1n) { throw new Error(label + 'price must fit uint104'); }
     var supplyStr = (form.supply || '').trim();
     if (supplyStr !== '' && !/^\d+$/.test(supplyStr)) { throw new Error(label + 'supply must be a whole number'); }
@@ -2861,9 +2866,8 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
     var discountPercent = 0;
     var discountStr = (form.discountPct || '').trim();
     if (discountStr !== '') {
-      var dpct = parseFloat(discountStr);
-      if (!(dpct >= 0) || dpct > 100) { throw new Error(label + 'discount must be between 0 and 100%'); }
-      discountPercent = tierDiscountPercentFromPct(dpct);
+      // The typed text, not parseFloat of it: "12.5x" must not be read as 12.5.
+      try { discountPercent = tierDiscountPercentFromPct(discountStr); } catch (e) { throw new Error(label + e.message); }
     }
     if (reserveFreq > 0) {
       if (supply === 1) { throw new Error(label + 'a reserved item needs a supply of at least 2 (or unlimited)'); }
@@ -2884,7 +2888,8 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
         splitTotalPct += sp;
         for (var sbi = 0; sbi < selectedChains.length; sbi++) {
           var sb = materializeChainValue(parsedS.beneficiary, selectedChains[sbi].id);
-          if (!isAddr(sb)) { throw new Error(label + 'recipient ' + (si + 1) + ': enter a valid beneficiary on ' + (selectedChains[sbi].name || selectedChains[sbi].id)); }
+          // A shop split has no "distribution caller": only a hook or an add-to-balance row may name no one.
+          if (!isAddr(sb) || (!parsedS.hook && !parsedS.addToBalance && isZeroishAddress(sb))) { throw new Error(label + 'recipient ' + (si + 1) + ': enter a valid beneficiary on ' + (selectedChains[sbi].name || selectedChains[sbi].id)); }
         }
         splitDefs.push({ pct: sp, projectId: parsedS.projectId, beneficiary: parsedS.beneficiary, hook: parsedS.hook, hookProjectId: parsedS.hookProjectId, addToBalance: parsedS.addToBalance });
       }
@@ -2933,6 +2938,8 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
       },
       category: category,
       splitOn: form.splitOn, splitTotalPct: splitTotalPct, splitDefs: splitDefs,
+      // What a buyer pays, from the encoded price and discount, for the confirmation.
+      review: ['Item: ' + name, tierPriceText(price, discountPercent, form.priceDecimals, currencyUnitLabel(targets[0].pricing.currency, project))],
     });
   }
 
@@ -2958,7 +2965,7 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
 
   var n = built.length;
   return { gas: 400000n + BigInt(n) * 400000n,
-    summary: { rows: [['Adds', n + ' item' + (n === 1 ? '' : 's') + ' for sale']] },
+    summary: { rows: [['Adds', n + ' item' + (n === 1 ? '' : 's') + ' for sale']].concat(built.map(function (b) { return b.review; })) },
     calls: selectedChains.map(function (chain) {
       var cid = chain.id, tx = buildAdjustTiersArgs({ chainId: cid, hookAddr: hookMap[cid], tiersToAdd: tiersFor(cid), tierIdsToRemove: [] });
       return Object.assign(reviewableContractCall(tx.address, tx.abi, tx.functionName, tx.args), {
@@ -3361,7 +3368,7 @@ function openTierDetail(project, shop, tier, cart, refreshers) {
     var dField = el('div', 'create-field tier-detail-discount-field');
     var dLab = el('label', 'create-label'); dLab.textContent = 'Discount (% off)'; dField.appendChild(dLab);
     var dRow = el('div', 'tier-detail-op-row');
-    var dInput = document.createElement('input'); dInput.type = 'number'; dInput.min = '0'; dInput.max = '100'; dInput.step = '1';
+    var dInput = document.createElement('input'); dInput.type = 'number'; dInput.min = '0'; dInput.max = '100'; dInput.step = '0.5';
     dInput.id = 'tier-discount-' + project.chainId + '-' + tier.id;
     dLab.htmlFor = dInput.id;
     dInput.value = String(Number(tier.discountPercent || 0) / 2); dInput.className = 'field create-input tier-detail-discount-input'; dRow.appendChild(dInput);
@@ -3369,7 +3376,10 @@ function openTierDetail(project, shop, tier, cart, refreshers) {
     if (fl.cantIncreaseDiscountPercent) dBtn.title = 'This item is discount-capped: you can only lower it.';
     dBtn.addEventListener('click', function () {
       busyWhile(dBtn, null, function () {
-        return submitSetTierDiscount(project, tier, Number(dInput.value), opStatus, selectedEditChains())
+        // The typed text goes through as is, so 12.5 stays 12.5 and a step the store cannot hold is refused, not rounded.
+        return submitSetTierDiscount(project, tier, dInput.value.trim(), opStatus, selectedEditChains(), function (discountPercent) {
+          return formatShopPrice(shop, tierEffectivePrice(tier.price, discountPercent), project.chainId) + ' (' + formatShopPrice(shop, tier.price, project.chainId) + ' before the discount)';
+        })
           .catch(function (error) { shopOpSetStatus(opStatus)(errMessage(error, 'Could not safely update the discount.'), 'error'); });
       });
     });
@@ -3835,15 +3845,17 @@ async function reverifyShopTierMutation(project, chains, tier, reviewed, account
   if (!allowed.every(Boolean)) throw new Error('This wallet no longer has permission to change the item on every selected chain.');
 }
 // Operator: set a tier's discount on every chain (JB721TiersHook.setDiscountPercentsOf), via relayr.
-async function submitSetTierDiscount(project, tier, pctOff, statusEl, selectedChains) {
+async function submitSetTierDiscount(project, tier, pctOff, statusEl, selectedChains, paidText) {
   var setStatus = shopOpSetStatus(statusEl);
-  if (!Number.isFinite(Number(pctOff)) || Number(pctOff) < 0 || Number(pctOff) > 100) { setStatus('Discount must be between 0 and 100%.', 'error'); return; }
+  // Checked before any read: an empty field is not "no discount", and a step the store cannot hold is never rounded.
+  if (String(pctOff).trim() === '') { setStatus('Enter a discount between 0 and 100%.', 'error'); return; }
+  var cfg;
+  try { cfg = buildSetDiscountConfig(tier.id, pctOff); } catch (error) { setStatus(errMessage(error), 'error'); return; }
   setStatus('Reading the live item…', 'pending');
   var avail = selectedChains || shopChainsOf(project), resolved = await resolveHookMap(project, avail, tier.id, true), hookMap = resolved.hooks;
   assertShopTierIdentity(tier, Number(project.chainId), avail, resolved);
   var account = await ensureShopManagerAccount(project, avail, hookMap, projectAuthorityAddress(project), setStatus, 27n);
   if (!account) return;
-  var cfg = buildSetDiscountConfig(tier.id, pctOff);
   avail.forEach(function (chain) {
     var live = resolved.tiers[chain.id];
     if (live.flags && live.flags.cantIncreaseDiscountPercent && Number(cfg.discountPercent) > Number(live.discountPercent || 0)) {
@@ -3861,7 +3873,7 @@ async function submitSetTierDiscount(project, tier, pctOff, statusEl, selectedCh
     };
   }, 300000n, setStatus, { label: 'Set discount', title: 'Confirm discount', pendingScope: relayrActionScope(project, 'set-discount', tier.id),
     reverify: function (chainId) { return reverifyShopTierMutation(project, chainId == null ? avail : avail.filter(function (chain) { return Number(chain.id) === Number(chainId); }), tier, resolved, account, cfg.discountPercent); },
-    summary: { rows: [['Item', '#' + String(tier.id)], ['Discount', String(pctOff) + '% off']] } });
+    summary: { rows: [['Item', '#' + String(tier.id)], ['Discount', String(cfg.discountPercent / 2) + '% off']].concat(paidText ? [['Buyers pay', paidText(cfg.discountPercent)]] : []) } });
   bustTiersCache(project);
   if (relaySession && relaySession.resumed) { setStatus(relayrRecoveredMessage(relaySession), 'success'); return; }
   setStatus('Discount set on ' + avail.length + ' chain' + (avail.length > 1 ? 's' : '') + '.', 'success');
@@ -6245,15 +6257,15 @@ export function accountingTokenUsdValueAtPrice(balance, decimals, unitUsd, price
 // Resolve USD-per-token through JBPrices so the aggregate honors protocol defaults, L2 sequencer-aware feeds,
 // and project-specific custom-token feeds. Canonical USDC and the direct ETH wrapper remain safe fallbacks.
 // Caches the in-flight promise so concurrent mounts (header + Funds card + grid in one render pass) share
-// one RPC read per (chain, project, currency). A null resolution is evicted so transient failures stay
+// one RPC read per (chain, project, currency, token), including its address-specific fallback. A null resolution is evicted so transient failures stay
 // retryable on the next render, matching the old cache-successes-only behavior.
 var ACCOUNTING_USD_PRICE_CACHE = {};
-function fetchAccountingTokenUsdPrice(chainId, pid, token) {
+export function fetchAccountingTokenUsdPrice(chainId, pid, token) {
   var address = String(token && token.token || '').toLowerCase();
   var currency;
   try { currency = BigInt(token.currency); } catch (_) { return Promise.resolve(null); }
   if (currency === 2n) return Promise.resolve(1000000000000000000n);
-  var key = [chainId, String(pid), String(currency)].join(':');
+  var key = [chainId, String(pid), String(currency), address].join(':');
   if (ACCOUNTING_USD_PRICE_CACHE[key]) return ACCOUNTING_USD_PRICE_CACHE[key];
 
   var fromPrices = getAddress('JBPrices', chainId)
@@ -6978,7 +6990,8 @@ function projectOwnerRecipientLabel(project) {
 //                      set on the split is only context passed to the hook, NOT a recipient.
 //   projectId > 0    → the split pays that project (the beneficiary receives the destination's tokens)
 //   beneficiary != 0 → funds/tokens go directly to that address
-//   otherwise        → the project owner / REVOwner fallback
+//   otherwise        → the account that sends the distribution (both contracts fall back to the message
+//                      sender). The owner only receives what no split takes.
 // The hook check MUST come first: classifying projectId before hook would label a split whose funds go
 // entirely to arbitrary hook code as a benign "Pay project #N". Shared by splitAccountNode (read/audit
 // surface) and recFromSplit (queue form) so the two can't diverge.
@@ -6986,7 +6999,7 @@ function splitRoutingKind(sp) {
   if (!isZeroishAddress(sp.hook)) return 'hook';
   if (Number(sp.projectId) > 0) return 'project';
   if (!isZeroishAddress(sp.beneficiary)) return 'beneficiary';
-  return 'owner';
+  return 'caller';
 }
 
 // A Sticky split's recipient, "Sticky holders stuck 4 to 52 weeks → STICKY": the group from the split's projectId,
@@ -7060,7 +7073,8 @@ function splitAccountNode(sp, project, chainId, opts) {
     return node;
   }
   if (kind === 'beneficiary') { node.appendChild(addressNode(sp.beneficiary, chainId)); return node; }
-  node.textContent = projectOwnerRecipientLabel(project);
+  node.textContent = DISTRIBUTION_CALLER_LABEL;
+  node.title = opts.kind === 'payout' ? 'No recipient is set. The account that sends the payouts receives this share.' : 'No recipient is set. The account that distributes the reserved tokens receives this share.';
   return node;
 }
 
@@ -9466,10 +9480,20 @@ export function renderPayCard(project, cart) {
     return base;
   }
   function tokensForChain(chainId) { return _tokenCache[chainId] || defaultTokensForChain(chainId); }
+  // Shown whenever the form, not the payer, moved off a token: nothing changes silently.
+  function requireTokenChoice(token) {
+    state.droppedToken = currencyLabel(token.symbol) + ' (' + truncAddr(token.address) + ') isn’t offered on this route. Choose a payment token.';
+    state.token = null;
+    state.carry = null;
+    state.amount = '';
+    amtInput.value = '';
+  }
 
   // Read the project's accounting contexts and rebuild the currency list: accepted tokens are direct,
   // native ETH + USDC that aren't accepted directly are added as swap-via-router options.
+  var contextGeneration = 0;
   function loadAcceptedTokens(chainId) {
+    var gen = ++contextGeneration;
     var term = getAddress('JBMultiTerminal', chainId);
     state.contextsReady = false;
     state.contextsError = false;
@@ -9479,7 +9503,7 @@ export function renderPayCard(project, cart) {
       readProjectPaymentSurface(project, chainId).catch(function () { return null; }),
     ]).then(function (loaded) {
         var ctxs = loaded[0], surface = loaded[1];
-        if (state.chainId !== chainId) return;
+        if (state.chainId !== chainId || gen !== contextGeneration) return;
         if (!ctxs || !ctxs.length) { state.contextsError = true; renderTerminalNotice(); return; }
         var usdc = USDC_BY_CHAIN[chainId];
         var list = ctxs.map(function (ctx) {
@@ -9499,7 +9523,7 @@ export function renderPayCard(project, cart) {
         return Promise.all(routerCandidates.map(function (cand) {
           return routerPayRouteWorks(chainId, pidOn(project, chainId), cand.address, cand.decimals).then(function (ok) { return ok ? cand : null; });
         })).then(function (routable) {
-          if (state.chainId !== chainId) return;
+          if (state.chainId !== chainId || gen !== contextGeneration) return;
           routable.filter(Boolean).forEach(function (cand) { list.push(cand); });
           _tokenCache[chainId] = list;
           state.contextsReady = true;
@@ -9507,18 +9531,23 @@ export function renderPayCard(project, cart) {
           state.tokens = list;
           // Preserve the selection ONLY if the USER picked it — otherwise the initial sync-default (native ETH)
           // would shadow the project's real accounting token (would pay 1 ETH instead of 1 USDC). See chooseRefinedPayToken.
-          state.token = chooseRefinedPayToken(list, state.token, state.tokenTouched);
-          if (state.carrySymbol) {
-            var carried = payTokenCarriedAcrossChains(list, state.carrySymbol);
-            if (carried) { state.token = carried; state.tokenTouched = true; }
-            else { state.droppedToken = state.carrySymbol; state.amount = ''; amtInput.value = ''; }
-            state.carrySymbol = null;
-          }
+          // A typed amount belongs to the token it was typed for. It stays only with that exact token on this
+          // chain (address and route), or, after a chain switch, with its verified twin. Otherwise it clears and
+          // says so: the list never moves digits onto another token. An NFT checkout computes its own amount.
+          var typed = !!state.amount && !checkoutTierIds().length;
+          var intended = state.carry ? state.carry.token : state.token;
+          var next = state.droppedToken ? null : state.carry
+            ? payTokenCarriedAcrossChains(list, state.carry.token, state.carry.from, chainId)
+            : chooseRefinedPayToken(list, state.token, state.tokenTouched || typed);
+          if (next && (state.carry || typed)) state.tokenTouched = true;
+          if (!next && intended && (state.carry || state.tokenTouched || typed)) requireTokenChoice(intended);
+          state.token = next;
+          state.carry = null;
           renderTerminalNotice();
           if (selectedTierIds().length) refreshNftCheckoutRoutes();
           else { rebuildCurrency(); schedulePreview(); }
         });
-      }).catch(function () { if (state.chainId === chainId) { state.contextsError = true; renderTerminalNotice(); } });
+      }).catch(function () { if (state.chainId === chainId && gen === contextGeneration) { state.contextsError = true; renderTerminalNotice(); } });
   }
 
   // Read once with the card; a review opened before it lands treats the notice as still loading, not failed.
@@ -9654,7 +9683,8 @@ export function renderPayCard(project, cart) {
   }
   var nftRouteGeneration = 0;
   function refreshNftCheckoutRoutes() {
-    var tierIds = selectedTierIds();
+    var tierIds = checkoutTierIds();
+    var gen = ++nftRouteGeneration;
     if (isNativeInventory(state.shop) || !tierIds.length || !state.shop) {
       state.nftRoutes = {};
       state.nftRoutesLoading = false;
@@ -9665,7 +9695,6 @@ export function renderPayCard(project, cart) {
     var shop = state.shop;
     var pricing = nftPricing();
     var tokens = (state.tokens || []).slice();
-    var gen = ++nftRouteGeneration;
     state.nftRoutesLoading = true;
     rebuildCurrency();
     renderFeedback();
@@ -9688,15 +9717,16 @@ export function renderPayCard(project, cart) {
         })
         .catch(function () { return [key, { supported: false, reason: 'Could not verify this token’s price in ' + pricing.symbol + '.' }]; });
     })).then(function (entries) {
-      if (gen !== nftRouteGeneration || state.chainId !== chainId || state.shop !== shop) return;
+      if (gen !== nftRouteGeneration || state.chainId !== chainId || state.shop !== shop || !checkoutTierIds().length) return;
       var routes = {};
       entries.forEach(function (entry) { routes[entry[0]] = entry[1]; });
       state.nftRoutes = routes;
       state.nftRoutesLoading = false;
       var supported = nftCheckoutTokens();
-      if (!supported.some(function (t) { return t === state.token; })) {
-        state.token = preferredNftPayToken(supported);
-        state.tokenTouched = false;
+      if (!state.droppedToken && !state.carry && !supported.includes(state.token)) {
+        if (state.tokenTouched && state.token) requireTokenChoice(state.token);
+        else state.token = preferredNftPayToken(supported);
+        renderTerminalNotice();
       }
       rebuildCurrency();
       syncNftAmountForSelection();
@@ -9787,6 +9817,7 @@ export function renderPayCard(project, cart) {
     }).then(done);
   }
   function syncNftAmountForSelection() {
+    if (!checkoutTierIds().length || state.droppedToken || state.carry) return;
     var floor = nftFloorForToken(state.token);
     if (floor != null) {
       amtInput.value = formatAmount(floor, state.token && state.token.decimals != null ? state.token.decimals : 18);
@@ -9931,17 +9962,23 @@ export function renderPayCard(project, cart) {
       chainSel.appendChild(o);
     });
     chainSel.addEventListener('change', function () {
+      var fromChainId = state.chainId;
       state.chainId = Number(chainSel.value);
       state.contextsReady = false; state.contextsError = false;
       state.nftRoutes = {}; state.nftRoutesLoading = false;
       state.nftCredits = 0n;
-      // An amount typed for one token never becomes the same digits of another: the token is kept by symbol
-      // once this chain's accepted list is read, or the amount is cleared.
-      state.carrySymbol = state.amount && state.token ? state.token.symbol : null;
-      state.droppedToken = null;
+      // An amount typed for one token never becomes the same digits of another: it follows its asset's verified
+      // twin on this chain (native, canonical USDC) once the accepted list is read, or it is cleared. A token
+      // with no verified twin clears now, before anything is quoted for the new chain's default.
+      if (!state.carry && state.token && (state.tokenTouched || state.amount)) state.carry = { token: state.token, from: fromChainId };
+      if (state.carry && !equivalentTokenAddress(state.carry.token.address, state.carry.from, state.chainId)) {
+        requireTokenChoice(state.carry.token);
+      }
       state.tokenTouched = false; // a new chain re-defaults to that chain's accounting token
       state.tokens = tokensForChain(state.chainId);
-      state.token = payTokenCarriedAcrossChains(state.tokens, state.carrySymbol) || state.tokens[0] || null;
+      state.token = state.droppedToken ? null : state.carry
+        ? payTokenCarriedAcrossChains(state.tokens, state.carry.token, state.carry.from, state.chainId)
+        : state.tokens[0] || null;
       sizeSelectToText(
         chainSel,
         applyPayChainFontSize(chainSel, chainSel.options[chainSel.selectedIndex] && chainSel.options[chainSel.selectedIndex].textContent),
@@ -9975,6 +10012,12 @@ export function renderPayCard(project, cart) {
   function rebuildCurrency() {
     currWrap.innerHTML = '';
     var shownTokens = nftCheckoutTokens();
+    if (amtInput) amtInput.disabled = !!state.droppedToken || !!state.carry;
+    if (state.carry && !state.contextsReady) {
+      var pending = el('span', 'paybox-curr-static'); pending.textContent = 'Checking…'; currWrap.appendChild(pending);
+      if (payBtn) payBtn.disabled = true;
+      return;
+    }
     if (checkoutTierIds().length && state.nftRoutesLoading) {
       var checking = el('span', 'paybox-curr-static'); checking.textContent = 'Checking…'; currWrap.appendChild(checking);
       if (payBtn) payBtn.disabled = true;
@@ -9985,15 +10028,21 @@ export function renderPayCard(project, cart) {
       if (payBtn) payBtn.disabled = true;
       return;
     }
-    if (payBtn && (state.mode === 'addbalance' || startsAt <= Math.floor(Date.now() / 1000)) && !nftCheckoutBlock()) payBtn.disabled = false;
-    if (shownTokens.length > 1) {
+    if (payBtn && (state.mode === 'addbalance' || startsAt <= Math.floor(Date.now() / 1000)) && !nftCheckoutBlock()) payBtn.disabled = !!state.droppedToken;
+    if (shownTokens.length > 1 || (state.droppedToken && shownTokens.length)) {
       var sel = el('select', 'paybox-select');
+      if (state.droppedToken) {
+        var placeholder = document.createElement('option');
+        placeholder.value = ''; placeholder.textContent = 'Choose token'; placeholder.disabled = true; placeholder.selected = true;
+        sel.appendChild(placeholder);
+      }
       // Value by INDEX (not address) — a project can offer the same address both directly and via-router, and
       // we must keep the displayed option in lock-step with state.token (else the user sees USDC but pays ETH).
+      var tokenLabels = payTokenLabels(shownTokens);
       shownTokens.forEach(function (t, i) {
         var o = document.createElement('option');
         o.value = String(i);
-        o.textContent = currencyLabel(t.symbol);
+        o.textContent = tokenLabels[i];
         o.title = (t.name ? t.name + ' | ' : '') + t.address;
         sel.appendChild(o);
       });
@@ -10001,7 +10050,10 @@ export function renderPayCard(project, cart) {
       if (curIdx >= 0) sel.value = String(curIdx); // sync the shown option to the actual selected token
       sel.addEventListener('change', function () {
         var t = shownTokens[Number(sel.value)];
-        if (t) { state.token = t; state.tokenTouched = true; }
+        if (t) {
+          state.token = t; state.tokenTouched = true; state.droppedToken = null; state.carry = null;
+          rebuildCurrency();
+        }
         sizeSelectToText(sel, 13);
         renderTerminalNotice();
         if (checkoutTierIds().length) syncNftAmountForSelection();
@@ -10011,7 +10063,6 @@ export function renderPayCard(project, cart) {
       sizeSelectToText(sel, 13);
     } else {
       var s = el('span', 'paybox-curr-static');
-      if (shownTokens.length === 1 && state.token !== shownTokens[0]) state.token = shownTokens[0];
       s.textContent = state.token ? currencyLabel(state.token.symbol) : 'ETH';
       if (state.token && state.token.address) s.title = (state.token.name ? state.token.name + ' | ' : '') + state.token.address;
       currWrap.appendChild(s);
@@ -10027,7 +10078,6 @@ export function renderPayCard(project, cart) {
   amtInput.placeholder = '0.00';
   amtInput.addEventListener('input', function () {
     state.amount = amtInput.value.trim();
-    if (state.droppedToken) { state.droppedToken = null; renderTerminalNotice(); }
     schedulePreview();
   });
   field.appendChild(amtInput);
@@ -10149,7 +10199,7 @@ export function renderPayCard(project, cart) {
     if (state.droppedToken) {
       terminalNotice.style.display = '';
       terminalNotice.className = 'paybox-contract-warning';
-      terminalNotice.textContent = state.droppedToken + ' isn’t accepted on ' + chainNameOf(state.chainId) + '.';
+      terminalNotice.textContent = state.droppedToken;
     }
   }
 
@@ -10247,7 +10297,7 @@ export function renderPayCard(project, cart) {
 
   function renderFeedback() {
     feedback.innerHTML = '';
-    if (payBtn && nftCheckoutBlock()) payBtn.disabled = true;
+    if (payBtn && (state.droppedToken || state.carry || nftCheckoutBlock())) payBtn.disabled = true;
     var p = state.preview;
 
     // Add-to-balance mints nothing — describe the balance effect rather than a meaningless "You get 0 tokens".
@@ -10495,6 +10545,7 @@ export function renderPayCard(project, cart) {
   async function doPay() {
     status.className = 'paybox-status';
     status.textContent = '';
+    if (state.droppedToken) { status.textContent = 'Choose a payment token.'; return; }
     if (state.mode !== 'pay' && state.mode !== 'addbalance') { status.textContent = 'Choose Pay or Add to balance.'; return; }
     if (state.mode === 'pay' && !state.inventoryKnown) { status.textContent = 'NFT protocol identification is unavailable. Retry to verify NFT minting.'; return; }
     var checkoutBlock = nftCheckoutBlock();
@@ -10508,7 +10559,7 @@ export function renderPayCard(project, cart) {
     if (!state.contextsReady) { status.textContent = state.contextsError ? 'Could not verify the project’s accepted tokens.' : 'Accepted tokens are still loading…'; return; }
     if (state.amount === '' || !state.token) { status.textContent = selectedTierIds().length ? 'No supported payment currency is available for these items.' : 'Enter an amount'; return; }
     var amt;
-    try { amt = parseAmount(state.amount, state.token.decimals == null ? 18 : state.token.decimals); } catch (_) { status.textContent = 'Invalid amount'; return; }
+    try { amt = parseAmount(state.amount, state.token.decimals == null ? 18 : state.token.decimals); } catch (error) { status.textContent = amountErrorText(error, 'Invalid amount'); return; }
 
     var addBalance = state.mode === 'addbalance';
 
@@ -15951,7 +16002,8 @@ function draftRecipientFromSplit(split, percent, amount) {
   } else if (projectId > 0) {
     rec.type = 'project'; rec.address = split.beneficiary || ZERO_ADDRESS;
   } else {
-    rec.type = 'wallet'; rec.address = (split && split.beneficiary) || ZERO_ADDRESS;
+    rec.type = split && sameAddr(split.beneficiary, ZERO_ADDRESS) ? 'caller' : 'wallet';
+    rec.address = rec.type === 'caller' ? '' : (split && split.beneficiary) || '';
   }
   return rec;
 }
@@ -18056,6 +18108,15 @@ function shortAddr6(a) { return a.slice(0, 6) + '…' + a.slice(-4); }
 function chainValue(fn) { fn._chainValue = true; return fn; }
 function materializeChainValue(value, chainId) {
   return (typeof value === 'function' && value._chainValue) ? value(chainId) : value;
+}
+// An address row never names the zero address: the contracts read that as the distribution caller.
+function nonzeroRecipient(value, chains) {
+  var check = function (address, chain) {
+    if (isZeroishAddress(address)) throw new Error('Enter a recipient address' + (chain ? ' on ' + (chain.name || chainNameOf(chain.id)) : '') + ', or choose “' + DISTRIBUTION_CALLER_LABEL + '”');
+  };
+  if (typeof value === 'function' && value._chainValue) (chains || []).forEach(function (chain) { check(value(chain.id), chain); });
+  else check(value);
+  return value;
 }
 export function materializeChainValues(values, chainId) {
   var out = {};
@@ -24531,10 +24592,16 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
   var col = el('div', 'create-split-picker');
   var head = el('div', 'create-split-pickerhead');
   var typeSel = el('select', 'field create-input create-split-typesel');
-  [['address', 'Address'], ['project', 'Project'], ['hook', 'Hook']].forEach(function (o) {
+  // "Distribution caller" is the split with no project, hook or beneficiary: JBMultiTerminal and JBController pay
+  // whoever sends the distribution. It is a named choice here, never what a blank address means.
+  [['address', 'Address'], ['project', 'Project'], ['hook', 'Hook'], ['caller', DISTRIBUTION_CALLER_LABEL]].forEach(function (o) {
     var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; typeSel.appendChild(op);
   });
   head.appendChild(typeSel);
+  var callerHint = el('div', 'splits-edit-hint splits-edit-hint--prose'); callerHint.style.display = 'none';
+  callerHint.textContent = opts.allowProjectBalanceMode
+    ? 'Pays whichever account sends the payouts. Anyone can send them, unless the ruleset requires the owner to.'
+    : 'Sends this share to whichever account distributes the reserved tokens. Anyone can distribute them.';
   // Project ID: inline beside the dropdown for a Project split, or under a "with project" label for a
   // custom-hook split — the same two placements the create flow uses. The node MOVES between them so its
   // value and per-chain state survive a type switch.
@@ -24542,6 +24609,7 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
   var pid = el('input', 'field create-split-idnum'); pid.type = 'number'; pid.min = '1'; pid.placeholder = 'ID';
   pidBox.appendChild(pid);
   col.appendChild(head);
+  col.appendChild(callerHint);
 
   function sub(node) { var d = el('div', 'create-split-sub'); d.appendChild(node); col.appendChild(d); return d; }
 
@@ -24711,6 +24779,7 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
     var hookCustom = t === 'hook' && !isFundMarket() && !isSticky();
     stickySub.style.display = isSticky() ? '' : 'none';
     rec.sticky = isSticky();
+    callerHint.style.display = t === 'caller' ? '' : 'none';
     if (rec.sticky) refreshSticky();
     // Park the shared ID field where this type wants it: inline for Project, under "with project" for Hook.
     if (t === 'project') { if (pidBox.parentNode !== head) head.appendChild(pidBox); }
@@ -24759,6 +24828,7 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
     type: 'address', lpHook: false, sticky: false, _lockTs: 0, _lockedRow: false, fixedShare: null,
     isEmpty: function () {
       if (rec.lpHook) return false;
+      if (rec.type === 'caller') return !(pct.value || '').trim();
       var main = rec.sticky ? (stickyToken.value || '').trim() : rec.type === 'project' ? (pid.value || '').trim() : (recip.value || '').trim();
       return !main && !(pct.value || '').trim();
     },
@@ -24794,7 +24864,9 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
         var addToBalance = !!opts.allowProjectBalanceMode && routeSel.value === 'balance';
         return { projectId: BigInt(p), beneficiary: addToBalance ? ZERO_ADDRESS : benefPerChain.snapshot(), preferAddToBalance: addToBalance };
       }
-      return { projectId: 0n, beneficiary: recipPerChain.snapshot() };
+      // The explicit caller choice is the only row that names no one.
+      if (rec.type === 'caller') return { projectId: 0n, beneficiary: ZERO_ADDRESS, preferAddToBalance: false };
+      return { projectId: 0n, beneficiary: nonzeroRecipient(recipPerChain.snapshot(), opts.chains) };
     },
   };
 
@@ -24845,9 +24917,13 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
       pid.value = String(pf.projectId);
       benef.value = pf.beneficiary && pf.beneficiary !== ZERO_ADDRESS ? pf.beneficiary : '';
       routeSel.value = pf.orig && pf.orig.preferAddToBalance ? 'balance' : 'pay';
-    } else if (pf.beneficiary && pf.beneficiary !== ZERO_ADDRESS) {
+    } else if (pf.beneficiary && !isZeroishAddress(pf.beneficiary)) {
       rec.type = 'address'; typeSel.value = 'address';
       recip.value = pf.beneficiary;
+    } else {
+      // A saved split with no project, hook or beneficiary pays the distribution caller: show it as that
+      // choice, so it saves back unchanged (a locked one must) and never reads as an unfinished address row.
+      rec.type = 'caller'; typeSel.value = 'caller';
     }
     if (pf.pct != null) pct.value = pf.pct;
     // An actively locked split must be resubmitted byte-identical (the contract enforces it) — freeze the
@@ -25719,6 +25795,8 @@ function renderQueueRulesetModal(project, preferredQueueAction) {
       base.type = 'customhook'; base.hookAddress = sp.hook; base.address = sp.beneficiary || ''; base.projectId = splitProjectId; return base;
     }
     if (kind === 'project') { base.type = 'project'; base.projectId = splitProjectId; base.address = sp.beneficiary || ''; return base; }
+    // A split with no beneficiary is the distribution caller's: it loads as that choice and queues back unchanged.
+    if (kind === 'caller') { base.type = 'caller'; base.address = ''; base.projectId = 0; return base; }
     base.type = 'wallet'; base.address = sp.beneficiary || ''; base.projectId = 0; return base;
   }
 
@@ -29238,7 +29316,7 @@ function buildLoanModal(project, requestClose) {
     var seq = ++acctSeq;
     var cid = state.chainId;
     var pid = pidOn(project, cid);
-    var previous = state.acct;
+    var previous = state.acct, previousChainId = state.acctChainId;
     state.accts = [];
     state.acct = null;
     state.acctLoading = true;
@@ -29257,8 +29335,10 @@ function buildLoanModal(project, requestClose) {
       state.acct = state.accts.filter(function (candidate) {
         return previous && candidate.address.toLowerCase() === previous.address.toLowerCase();
       })[0] || state.accts.filter(function (candidate) {
-        return previous && candidate.symbol === previous.symbol;
+        // Across chains the source follows its verified twin (native, canonical USDC), never a matching ticker.
+        return previous && candidate.address.toLowerCase() === equivalentTokenAddress(previous.address, previousChainId, cid);
       })[0] || state.accts[0] || null;
+      state.acctChainId = cid;
       state.acctLoading = false;
       sourceSel.innerHTML = '';
       state.accts.forEach(function (candidate) {

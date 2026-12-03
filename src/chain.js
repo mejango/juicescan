@@ -126,6 +126,19 @@ export function usdcByChain() {
   return _usdcByChain;
 }
 
+// The address on `toChainId` of the asset `address` is on `fromChainId`, or null when no twin is verified.
+// Identity is by address, never by ticker: the native token (ETH on every supported chain) and each chain's
+// canonical USDC are the only assets known to be the same thing across chains. A typed amount follows only these.
+export function equivalentTokenAddress(address, fromChainId, toChainId) {
+  const wanted = String(address || '').toLowerCase();
+  if (!wanted) return null;
+  if (Number(fromChainId) === Number(toChainId)) return wanted;
+  if (!CHAINS[fromChainId] || !CHAINS[toChainId] || isTestnetChain(fromChainId) !== isTestnetChain(toChainId)) return null;
+  if (wanted === '0x000000000000000000000000000000000000eeee') return wanted;
+  const usdc = usdcByChain();
+  return usdc[Number(fromChainId)] === wanted && usdc[Number(toChainId)] ? usdc[Number(toChainId)] : null;
+}
+
 // Reverse map: lowercased address → contractName, across every chain in the manifest.
 // JB contracts are mostly deterministic (same address on every chain), so a global map is safe.
 let _addrToName = null;

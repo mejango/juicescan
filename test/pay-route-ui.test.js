@@ -21,9 +21,10 @@ vi.mock('../src/component-base.js', () => ({
   },
   parseHashDefaults: () => ({ projectId: '7', chain: '1', amount: '1' }),
   discoverChains: (_projectId, callback) => callback([1]),
-  createProjectAndChainInput: () => {
+  createProjectAndChainInput: (_state, _onProject, onChain) => {
     const node = document.createElement('div');
     node.className = 'project-chain-input';
+    node.addEventListener('click', () => onChain(8453));
     return node;
   },
   createComponentWrapper: title => {
@@ -87,6 +88,28 @@ describe('pay route trust boundary', () => {
       font: '',
       measureText: text => ({ width: String(text).length * 8 }),
     });
+  });
+
+  it('clears a custom token across chains and waits for a new explicit selection', async () => {
+    const custom = '0x5555555555555555555555555555555555555555';
+    payState.readContract.mockResolvedValue([{ token: custom, decimals: 6 }]);
+    const component = renderPayComponent();
+    document.body.appendChild(component);
+    const picker = () => component.querySelector('select.pay-currency-btn');
+    await vi.waitFor(() => expect([...picker().options].some(o => o.value === custom)).toBe(true));
+    picker().value = custom; picker().dispatchEvent(new Event('change'));
+    const input = component.querySelector('.pay-amount-input');
+    input.value = '5'; input.dispatchEvent(new Event('input'));
+    component.querySelector('.project-chain-input').click();
+    await vi.waitFor(() => expect(picker()?.selectedOptions[0].textContent).toBe('Choose token'));
+    expect(component.querySelector('.pay-amount-input').value).toBe('');
+    expect(component.querySelector('.pay-amount-input').disabled).toBe(true);
+    expect(component.querySelector('.pay-btn').disabled).toBe(true);
+    // The same contract address is available on the new chain, but the payer must choose it anew.
+    picker().value = custom; picker().dispatchEvent(new Event('change'));
+    expect(component.querySelector('.pay-amount-input').disabled).toBe(false);
+    expect(component.querySelector('.pay-amount-input').value).toBe('');
+    expect(payState.execute).not.toHaveBeenCalled();
   });
 
   it('selects the best verified route and prefers direct when quotes tie', async () => {

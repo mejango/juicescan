@@ -45,7 +45,8 @@ export function metadataChangeRows(entries, chainNameOf) {
 
 function pct(billionths) { return String(Number((Number(billionths) / 1e7).toFixed(7))); }
 
-function recipientText(split, now) {
+// One split as a review reads it: who is paid, the share, and a lock. Also the launch review's wording.
+export function recipientText(split, now) {
   var beneficiary = String(split.beneficiary || '');
   var hook = String(split.hook || '');
   var none = /^0x0*$/.test(beneficiary) || !beneficiary;
@@ -54,7 +55,7 @@ function recipientText(split, now) {
   var who = isStickySplit(split) ? describeStickySplit(split.projectId || 0) + ' → Sticky token ' + beneficiary
     : /^0x0*$/.test(hook) || !hook
     ? (BigInt(split.projectId || 0) > 0n ? 'Project #' + BigInt(split.projectId) + (split.preferAddToBalance ? ' (added to its balance)' : none ? '' : ' (tokens to ' + beneficiary + ')')
-      : none ? 'Whoever sends the distribution' : beneficiary)
+      : none ? 'Distribution caller (whoever sends the distribution)' : beneficiary)
     : 'Hook ' + hook;
   return who + ' ' + pct(split.percent) + '%' + (Number(split.lockedUntil || 0) > now ? ' (locked)' : '');
 }

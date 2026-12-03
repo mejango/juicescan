@@ -180,6 +180,13 @@ describe('permissions and splits decoding', () => {
     expect(rowsOf(steps)).toEqual([`Split 1: 100%=hook ${BOB}`, 'Total=100%']);
   });
 
+  it('never describes a zero recipient in a shop split group as the distribution caller', () => {
+    const steps = describeSplitGroups([{ groupId: 1n << 160n, splits: [{
+      percent: 1000000000, projectId: 0n, beneficiary: ZERO, preferAddToBalance: false, lockedUntil: 0, hook: ZERO,
+    }] }]);
+    expect(rowsOf(steps)).toEqual([`Split 1: 100%=${ZERO}`, 'Total=100%']);
+  });
+
   it('renders split percents with an honest total', () => {
     const steps = describeSplitGroups([
       {

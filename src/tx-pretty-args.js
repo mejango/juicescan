@@ -213,7 +213,9 @@ export function describeSplitGroups(value) {
       var parts = sticky ? [describeStickySplit(split.projectId) + ' → Sticky token ' + split.beneficiary, 'via StickyDistributor ' + split.hook] : [
         split.projectId !== 0n
           ? 'project #' + split.projectId + ' (beneficiary ' + split.beneficiary + ')'
-          : hookOnly ? 'hook ' + split.hook : split.beneficiary,
+          : hookOnly ? 'hook ' + split.hook
+          // No project, hook or beneficiary: the contracts pay whoever sends the distribution.
+          : !hooked && group.groupId < (1n << 160n) && split.beneficiary.toLowerCase() === ZERO_ADDR ? 'distribution caller (no beneficiary set)' : split.beneficiary,
       ];
       if (hooked && !hookOnly && !sticky) parts.push('via hook ' + split.hook);
       if (split.preferAddToBalance === true) parts.push('prefers add-to-balance');
