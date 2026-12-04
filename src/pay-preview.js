@@ -255,6 +255,8 @@ export function prepareCardPay(opts) {
   // `explained`: the reason is a plain sentence for the payer (a decoded revert), not a raw error.
   function unavailable(reason, explained) { return { received: null, reserved: null, unavailable: true, reason: reason, explained: !!explained }; }
   if (!opts.terminal) return Promise.resolve(unavailable('No payment contract on this chain'));
+  // Selected items with no shop to mint them from are never quoted as a plain payment.
+  if (tierIds.length && !opts.shop) return Promise.resolve(unavailable('These items cannot be bought here.', true));
   return prepareUserPay(createPublicClientForChain(opts.chainId), {
     chainId: opts.chainId,
     terminal: opts.terminal,

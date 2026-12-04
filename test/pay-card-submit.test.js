@@ -12,7 +12,7 @@ import { getAddress } from '../src/abi-registry.js';
 import { buildUserPayMetadata, PAY_QUOTE_FAILED_MESSAGE, PAY_SWAP_QUOTE_FAILED_MESSAGE } from '../src/pay-prepare.js';
 import { hookMetadataId } from '../src/hook-metadata.js';
 import { decodeAbiParameters, encodeErrorResult } from 'viem';
-import { makeNftCart, renderPayCard } from '../src/discover.js';
+import { makeNftCart, readActiveShopHook, renderPayCard, renderShopSection } from '../src/discover.js';
 
 const NATIVE = '0x000000000000000000000000000000000000EEEe';
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -696,10 +696,31 @@ async function twoChainCard(id) {
   chain.value = '10'; chain.dispatchEvent(new Event('change'));
 }
 
-it('checks out on another chain with that chain’s own shop hook', async () => {
+const feedbackText = () => document.querySelector('.paybox-feedback').textContent;
+const clearCartButton = () => [...document.querySelectorAll('.paybox-feedback button')].find(b => b.textContent === 'Clear cart and pay project');
+
+// Tier ids repeat on every chain. A cart chosen in Base's shop is Base's items: Optimism's item #1 is another item
+// at another price, so the cart is kept and blocked there, and Optimism's own items are chosen from its own strip.
+it('never maps a cart onto another chain’s items by tier id, and sells that chain’s own items at their own price', async () => {
   const creditReads = twoChainShop({ opInventory: inventory => inventory });
   await twoChainCard(650);
   const onOptimism = ([, args]) => args.chainId === 10 && args.projectId === 651n && args.tiers;
+  await vi.waitFor(() => expect(feedbackText()).toContain('Your cart is from Base. Use the chain picker to return'), { timeout: 5000 });
+  await settle(600); // past the quote debounce
+  expect(runtime.prepare.mock.calls.some(([, args]) => args.chainId === 10)).toBe(false);
+  expect(payButton().disabled).toBe(true);
+  expect(document.querySelectorAll('.paybox-nft-row')).toHaveLength(1); // the cart is still listed as chosen
+  expect(document.querySelector('.paybox-amount-row input').value).toBe('');
+  expect([...document.querySelectorAll('.paybox-feedback button')].some(button => button.textContent.startsWith('Switch to'))).toBe(false);
+  // Optimism's shop is browsed with Optimism's prices, and nothing in it is preselected by id.
+  await vi.waitFor(() => expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(2));
+  expect(document.querySelectorAll('.paybox-shop-item.selected')).toHaveLength(0);
+  expect(document.querySelector('.paybox-shop-item .paybox-shop-price').textContent).toContain('0.02');
+  document.querySelector('.paybox-shop-item .paybox-shop-thumb').click(); // no adding while another chain's cart is held
+  expect(document.querySelectorAll('.paybox-shop-item.selected')).toHaveLength(0);
+  clearCartButton().click();
+  expect(document.querySelectorAll('.paybox-nft-row')).toHaveLength(0);
+  document.querySelector('.paybox-shop-item .paybox-shop-thumb').click();
   await vi.waitFor(() => expect(runtime.prepare.mock.calls.some(onOptimism)).toBe(true), { timeout: 5000 });
   const opCalls = runtime.prepare.mock.calls.filter(onOptimism);
   expect(opCalls.every(([, args]) => args.tiers.metadataIdTarget === ID_TARGET_OP)).toBe(true);
@@ -721,8 +742,11 @@ it('blocks checkout on a chain whose shop cannot be read, and Retry reads it aga
   expect(confirmButton()).toBeFalsy();
   fail = false;
   [...document.querySelectorAll('.paybox-feedback button')].find(b => b.textContent === 'Retry').click();
-  await vi.waitFor(() => expect(runtime.prepare.mock.calls.some(call => onOptimism(call) && call[1].tiers.metadataIdTarget === ID_TARGET_OP)).toBe(true), { timeout: 5000 });
-  expect(payButton().disabled).toBe(false);
+  // The shop is read now: the cart is Base's, so it stays blocked here rather than becoming Optimism's item #1.
+  await vi.waitFor(() => expect(feedbackText()).toContain('Your cart is from Base. Use the chain picker to return'), { timeout: 5000 });
+  expect(runtime.prepare.mock.calls.some(onOptimism)).toBe(false);
+  expect(payButton().disabled).toBe(true);
+  expect(clearCartButton()).toBeTruthy();
 });
 
 it('reads the selected chain’s shop even when the home chain’s items cannot be read', async () => {
@@ -732,11 +756,24 @@ it('reads the selected chain’s shop even when the home chain’s items cannot 
     if (call.functionName === 'tiersOf' && call.fixtureChainId === 8453) throw new Error('RPC unavailable');
     return base(call);
   });
-  const cart = makeNftCart(); cart.set(1, 1); // chosen in the Shop tab
   document.body.append(renderPayCard({ id: 654, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
-    idByChain: { 8453: 654, 10: 655 }, chains: [{ id: 10, name: 'Optimism' }, { id: 8453, name: 'Base' }] }, cart));
+    idByChain: { 8453: 654, 10: 655 }, chains: [{ id: 10, name: 'Optimism' }, { id: 8453, name: 'Base' }] }));
+  await vi.waitFor(() => expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(2), { timeout: 5000 });
+  document.querySelector('.paybox-shop-item .paybox-shop-thumb').click(); // Optimism's own item, from Optimism's strip
   await vi.waitFor(() => expect(runtime.prepare.mock.calls.some(([, args]) => args.chainId === 10 && args.projectId === 655n
     && args.tiers?.metadataIdTarget === ID_TARGET_OP)).toBe(true), { timeout: 5000 });
+});
+
+it('keeps a cart of unknown origin out of every checkout', async () => {
+  twoChainShop({ opInventory: inventory => inventory });
+  const cart = makeNftCart(); cart.set(1, 1); // an id with no collection behind it
+  document.body.append(renderPayCard({ id: 656, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
+    idByChain: { 8453: 656, 10: 657 }, chains: [{ id: 8453, name: 'Base' }, { id: 10, name: 'Optimism' }] }, cart));
+  await vi.waitFor(() => expect(feedbackText()).toContain('Your cart is from a different collection.'), { timeout: 5000 });
+  await settle(600);
+  expect(runtime.prepare.mock.calls.some(([, args]) => args.tiers)).toBe(false);
+  expect(payButton().disabled).toBe(true);
+  expect(cart.entries()).toEqual({ 1: 1 });
 });
 
 it('keeps an ordinary payment’s open review when the shop finishes loading', async () => {
@@ -790,7 +827,7 @@ it('keeps an open review on another chain when the home chain’s items finish l
   const inventoryOf = runtime.inventory.getMockImplementation();
   runtime.inventory.mockImplementation(async (client, args) => (Number(args.chainId) === 8453 && args.tierLimit !== 1
     ? homeItems.promise.then(() => inventoryOf(client, args)) : inventoryOf(client, args)));
-  const cart = makeNftCart(); cart.set(1, 1);
+  const cart = makeNftCart(); cart.set(1, 1, { chainId: 10, hook: HOOK_OP });
   document.body.append(renderPayCard({ id: 660, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
     idByChain: { 8453: 660, 10: 661 }, chains: [{ id: 10, name: 'Optimism' }, { id: 8453, name: 'Base' }] }, cart));
   await vi.waitFor(() => expect(runtime.prepare.mock.calls.some(([, args]) => args.projectId === 661n && args.tiers?.metadataIdTarget === ID_TARGET_OP)).toBe(true), { timeout: 5000 });
@@ -802,4 +839,248 @@ it('keeps an open review on another chain when the home chain’s items finish l
   confirmButton().click();
   await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
   expect(() => runtime.execute.mock.lastCall[0].assertWriteState()).not.toThrow();
+});
+
+// A collection stays configured (and listed) whatever the current ruleset does. It is sold only while the chain's
+// current ruleset pays through it. `live` is what the chain says now: a test changes it while the page is open.
+const OMNI = getAddress('JBOmnichainDeployer', 8453), REVO = getAddress('REVOwner', 8453);
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+function liveShop() {
+  vi.stubGlobal('fetch', noIndexer);
+  const live = { useDataHookForPay: true, dataHook: HOOK, hook: HOOK, idTarget: ID_TARGET, omniHook: HOOK, revHook: HOOK, credits: 0n,
+    pricing: { currency: 61166, decimals: 18 }, tiers: TIERS, ruleset: { metadata: { useDataHookForCashOut: false } }, rulesetReads: 0 };
+  runtime.inventory.mockImplementation(async () => ({ protocol: 'jb721', hook: live.hook, store: STORE, metadataIdTarget: live.idTarget, blockNumber: 1n, nextStartingId: null,
+    pricing: live.pricing, ruleset: live.ruleset, capabilities: { genericPay: true, genericCashOut: true, manageTiers: true }, tiers: [] }));
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(async call => {
+    switch (call.functionName) {
+      case 'controllerOf': return '0x' + '75'.repeat(20);
+      case 'currentRulesetOf': live.rulesetReads++; return [{ id: 7n }, { useDataHookForPay: live.useDataHookForPay, dataHook: live.dataHook, useDataHookForCashOut: false, metadata: 0 }];
+      case 'tiered721HookOf': return same(call.address, REVO) ? live.revHook : [call.args[1] === 7n ? live.omniHook : '0x' + '00'.repeat(20), false];
+      case 'tokenUriResolverOf': return '0x' + '00'.repeat(20);
+      case 'maxTierIdOf': return BigInt(live.tiers.length);
+      case 'tiersOf': return live.tiers;
+      case 'payCreditsOf': return live.credits;
+      case 'pricePerUnitOf': return 10n ** BigInt(call.args[3]);
+      default: return base(call);
+    }
+  });
+  runtime.prepare.mockImplementation(async (_, args) => (args.tiers
+    ? prepared(buildUserPayMetadata({ chainId: 8453, tiers: args.tiers, minimumSwapAmountOut: 0n }), 1n) : prepared('0xaa', 900n * 10n ** 18n)));
+  return live;
+}
+async function shopCard(id, cart) {
+  document.body.append(renderPayCard({ id, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false }, cart));
+  await vi.waitFor(() => expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(2), { timeout: 5000 });
+  await vi.waitFor(() => expect(runtime.contractRead.mock.calls.some(([c]) => c.functionName === 'accountingContextsOf')).toBe(true));
+  await settle(0);
+}
+const dialogStatus = () => [...document.querySelectorAll('.tx-confirm-status')].at(-1)?.textContent || '';
+// The review with its terminal, balance and sale checks passed: Confirm is unlocked.
+async function reviewed() { await review(); await vi.waitFor(() => expect(confirmButton().disabled).toBe(false), { timeout: 5000 }); }
+async function addFirstItem() {
+  document.querySelector('.paybox-shop-item .paybox-shop-thumb').click();
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1].tiers?.tierIdsToMint).toEqual([1n]), { timeout: 5000 });
+  await settle(50); // the quote lands
+}
+const UNAVAILABLE = 'NFT purchases are unavailable on Base.';
+
+it.each([
+  ['the ruleset’s own data hook', { dataHook: HOOK }, false, HOOK],
+  ['the omnichain deployer’s collection for the current ruleset', { dataHook: OMNI, omniHook: HOOK_OP }, false, HOOK_OP],
+  ['REVOwner’s collection for a revnet', { dataHook: REVO, revHook: HOOK_OP }, true, HOOK_OP],
+  ['none when the ruleset does not use its data hook for payments', { useDataHookForPay: false }, false, null],
+  ['none when the omnichain deployer is not used for payments', { dataHook: OMNI, useDataHookForPay: false }, false, null],
+  ['none when the omnichain deployer names no collection', { dataHook: OMNI, omniHook: '0x' + '00'.repeat(20) }, false, null],
+  ['none for a revnet whose ruleset does not pay through REVOwner', { dataHook: HOOK }, true, null],
+  ['none for a revnet whose ruleset skips its data hook on payments', { dataHook: REVO, useDataHookForPay: false }, true, null],
+])('resolves the collection a payment mints from as %s, from chain on every call', async (_, chain, isRevnet, expected) => {
+  const live = Object.assign(liveShop(), chain);
+  const project = { id: 690, chainId: 8453, isRevnet };
+  const active = await readActiveShopHook(project);
+  expect(active ? active.hook : null).toBe(expected);
+  const reads = live.rulesetReads;
+  expect(reads).toBeGreaterThan(0);
+  await readActiveShopHook(project);
+  expect(live.rulesetReads).toBeGreaterThan(reads); // never answered from a cache
+});
+
+it('does not turn an unreadable ruleset into a collection that is or is not sold', async () => {
+  liveShop();
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(async call => { if (call.functionName === 'currentRulesetOf') throw new Error('RPC unavailable'); return base(call); });
+  await expect(readActiveShopHook({ id: 691, chainId: 8453, isRevnet: false })).rejects.toThrow();
+  await expect(readActiveShopHook({ id: 691, chainId: 8453, isRevnet: true })).rejects.toThrow();
+});
+
+it('lists a configured collection in the Shop tab with adding off, and keeps a quantity already chosen', async () => {
+  const live = liveShop(); live.useDataHookForPay = false;
+  const cart = makeNftCart(); cart.set(1, 2, { chainId: 8453, hook: HOOK }); // chosen while it was sold
+  document.body.append(renderShopSection({ id: 671, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false }, null, cart));
+  await vi.waitFor(() => expect(document.querySelectorAll('.shop-tier')).toHaveLength(2), { timeout: 5000 });
+  expect(document.querySelector('.shop-unavailable').textContent).toBe(UNAVAILABLE);
+  const [first, second] = document.querySelectorAll('.shop-tier');
+  const [minus, plus] = first.querySelectorAll('.shop-tier-stepbtn'), plusSecond = second.querySelectorAll('.shop-tier-stepbtn')[1];
+  expect(first.querySelector('.shop-tier-qty').textContent).toBe('2');
+  expect([plus.disabled, plusSecond.disabled]).toEqual([true, true]);
+  plus.disabled = false; plus.click(); plusSecond.disabled = false; plusSecond.click(); // forced clicks add nothing
+  expect(cart.entries()).toEqual({ 1: 2 });
+  minus.click(); // only the payer reduces the selection
+  expect(cart.entries()).toEqual({ 1: 1 });
+});
+
+it('reads a revnet’s collection, whose inventory has no ruleset, and sells it only while the ruleset pays through REVOwner', async () => {
+  const live = liveShop(); live.ruleset = null; live.dataHook = REVO;
+  document.body.append(renderShopSection({ id: 680, chainId: 8453, isRevnet: true }, null, makeNftCart()));
+  await vi.waitFor(() => expect(document.querySelectorAll('.shop-tier')).toHaveLength(2), { timeout: 5000 });
+  expect(document.querySelector('.shop-unavailable')).toBeNull();
+  expect(document.querySelector('.shop-tier .shop-tier-stepbtn:last-child').disabled).toBe(false);
+  document.body.innerHTML = '';
+  live.dataHook = HOOK; // the stage's data hook is no longer REVOwner
+  document.body.append(renderShopSection({ id: 681, chainId: 8453, isRevnet: true }, null, makeNftCart()));
+  await vi.waitFor(() => expect(document.querySelectorAll('.shop-tier')).toHaveLength(2), { timeout: 5000 });
+  expect(document.querySelector('.shop-unavailable').textContent).toBe(UNAVAILABLE);
+  expect(document.querySelector('.shop-tier .shop-tier-stepbtn:last-child').disabled).toBe(true);
+});
+
+it('shows a configured collection the ruleset does not pay through, sells none of it, and still takes an ordinary payment', async () => {
+  const live = liveShop(); live.useDataHookForPay = false;
+  const cart = makeNftCart();
+  await shopCard(670, cart);
+  document.querySelector('.paybox-shop-item .paybox-shop-thumb').click();
+  document.querySelectorAll('.paybox-shop-item')[1].querySelector('.paybox-shop-thumb').click();
+  expect(cart.entries()).toEqual({});
+  expect(document.querySelectorAll('.paybox-shop-item.selected')).toHaveLength(0);
+  await vi.waitFor(() => expect(feedbackText()).toContain(UNAVAILABLE + ' This payment won’t mint an NFT.'));
+  expect(payButton().textContent).toBe('Pay project');
+  type('1'); await quoted('9');
+  expect(runtime.prepare.mock.calls.every(([, args]) => !args.tiers)).toBe(true);
+  await reviewed(); confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const tx = runtime.execute.mock.lastCall[0];
+  expect(tx.args.slice(0, 5)).toEqual([670n, NATIVE, 10n ** 18n, runtime.account, 900n * 10n ** 18n]);
+  expect(tx.args[6]).toBe('0xaa'); // no tier ids ride along
+  expect(tx.reverify).toBeUndefined();
+});
+
+it('keeps the cart and blocks checkout once the chain stops selling it, until the payer clears it', async () => {
+  const live = liveShop();
+  const cart = makeNftCart();
+  await shopCard(672, cart);
+  const first = document.querySelector('.paybox-shop-item');
+  first.querySelector('.paybox-shop-thumb').click();
+  first.querySelectorAll('.paybox-shop-stepbtn')[1].click(); // two of tier 1
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1].tiers?.tierIdsToMint).toEqual([1n, 1n]));
+  await quoted('1');
+  const amount = document.querySelector('.paybox-amount-row input');
+  expect(amount.value).toBe('0.02');
+  live.useDataHookForPay = false; // the ruleset now in effect no longer pays through the collection
+  payButton().click();
+  await vi.waitFor(() => expect(dialogStatus()).toContain(UNAVAILABLE + ' Your cart is unchanged.'), { timeout: 5000 });
+  expect(runtime.execute).not.toHaveBeenCalled();
+  [...document.querySelectorAll('button')].find(b => b.textContent === 'Close')?.click();
+  // The card reads the shop again: the cart is listed as chosen, with the one explicit way out.
+  await vi.waitFor(() => expect(clearCartButton()).toBeTruthy(), { timeout: 5000 });
+  expect(feedbackText()).toContain(UNAVAILABLE);
+  expect(cart.entries()).toEqual({ 1: 2 });
+  expect(document.querySelector('.paybox-nft-label').textContent).toContain('×2');
+  expect(amount.value).toBe('');
+  expect(payButton().disabled).toBe(true);
+  payButton().disabled = false; payButton().click(); // a forced click stops at the same line
+  await vi.waitFor(() => expect(document.querySelector('.paybox-status').textContent).toBe(UNAVAILABLE + ' Clear the cart to pay the project without NFTs.'));
+  const quotes = runtime.prepare.mock.calls.length;
+  await settle(600); // past the quote debounce: a held cart is never quoted as a plain payment
+  expect(runtime.prepare.mock.calls.length).toBe(quotes);
+  expect(runtime.execute).not.toHaveBeenCalled();
+  clearCartButton().click();
+  expect(cart.entries()).toEqual({});
+  expect(amount.value).toBe(''); // the items' price does not stay behind as a donation
+  await settle(600);
+  expect(runtime.prepare.mock.calls.length).toBe(quotes);
+  expect(clearCartButton()).toBeFalsy();
+  expect(feedbackText()).toContain('This payment won’t mint an NFT.');
+});
+
+it('does not send a reviewed cart to a replacement collection that reuses its tier ids', async () => {
+  const live = liveShop();
+  const cart = makeNftCart();
+  await shopCard(674, cart);
+  await addFirstItem();
+  await reviewed();
+  const NEW_TARGET = '0x' + '94'.repeat(20);
+  live.dataHook = live.hook = '0x' + '92'.repeat(20); live.idTarget = NEW_TARGET; // same tier ids, another collection
+  confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const tx = runtime.execute.mock.lastCall[0];
+  // executeTransaction awaits these before an approval, a Safe proposal and the wallet send.
+  await expect(tx.reverify()).rejects.toThrow('The shop on Base now sells another collection. Your cart is unchanged.');
+  await expect(tx.onSending()).rejects.toThrow('now sells another collection');
+  await vi.waitFor(() => expect(feedbackText()).toContain('Your cart is from a different collection.'), { timeout: 5000 });
+  expect(cart.entries()).toEqual({ 1: 1 });
+  expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(2);
+  expect(document.querySelectorAll('.paybox-shop-item.selected')).toHaveLength(0); // the new item #1 is not the chosen one
+  expect(payButton().disabled).toBe(true);
+  expect(() => tx.assertWriteState()).toThrow();
+  await settle(600);
+  expect(runtime.prepare.mock.calls.some(([, args]) => args.tiers?.metadataIdTarget === NEW_TARGET)).toBe(false);
+});
+
+it('lets a reviewed cart through while the chain still sells its collection', async () => {
+  liveShop();
+  await shopCard(675, makeNftCart());
+  await addFirstItem();
+  await reviewed(); confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const tx = runtime.execute.mock.lastCall[0];
+  await expect(tx.reverify()).resolves.toBeUndefined();
+  await expect(tx.onSending()).resolves.toBeUndefined();
+  expect(() => tx.assertWriteState()).not.toThrow();
+  expect(mintedTierIds(tx.args[6])).toEqual([1]);
+});
+
+it('says so, and keeps the cart, when the sale cannot be verified before sending', async () => {
+  liveShop();
+  const cart = makeNftCart();
+  await shopCard(676, cart);
+  await addFirstItem();
+  await reviewed(); confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(async call => { if (call.functionName === 'currentRulesetOf') throw new Error('RPC unavailable'); return base(call); });
+  await expect(runtime.execute.mock.lastCall[0].reverify()).rejects.toThrow('Could not verify NFT purchases on Base. Try again.');
+  expect(cart.entries()).toEqual({ 1: 1 });
+});
+
+it('checks the sale again for a cart that shop credit covers in full', async () => {
+  const live = liveShop(); live.credits = 10n ** 18n;
+  const cart = makeNftCart();
+  await shopCard(677, cart);
+  await addFirstItem();
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall[1].amount).toBe(0n)); // nothing is due
+  await settle(50);
+  await reviewed(); confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const tx = runtime.execute.mock.lastCall[0];
+  expect([tx.args[2], tx.value]).toEqual([0n, 0n]);
+  live.useDataHookForPay = false;
+  await expect(tx.reverify()).rejects.toThrow(UNAVAILABLE + ' Your cart is unchanged.');
+  await expect(tx.onSending()).rejects.toThrow(UNAVAILABLE);
+  expect(cart.entries()).toEqual({ 1: 1 });
+});
+
+it('asks for no Permit2 signature for items the chain stopped selling after the review', async () => {
+  contexts = [{ token: USDC, decimals: 6, currency: 2 }];
+  const live = liveShop();
+  live.pricing = { currency: 2, decimals: 6 }; live.tiers = TIERS.map(t => ({ ...t, price: 5_000_000n * t.id }));
+  const cart = makeNftCart();
+  await shopCard(678, cart);
+  await addFirstItem();
+  expect(runtime.prepare.mock.lastCall[1]).toMatchObject({ token: USDC, amount: 5_000_000n });
+  await reviewed();
+  live.useDataHookForPay = false;
+  confirmButton().click();
+  await vi.waitFor(() => expect(dialogStatus()).toContain(UNAVAILABLE + ' Your cart is unchanged.'), { timeout: 5000 });
+  expect(runtime.sign).not.toHaveBeenCalled();
+  expect(runtime.execute).not.toHaveBeenCalled();
+  expect(cart.entries()).toEqual({ 1: 1 });
 });

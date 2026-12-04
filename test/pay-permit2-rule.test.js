@@ -15,8 +15,7 @@ const TOKEN = '0x2222222222222222222222222222222222222222';
 const ENTRY = '0x3333333333333333333333333333333333333333';
 const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 
-function run({ entryAllowance = 0n, permit2Allowance = 0n, hasCode = false, multisig = false } = {}) {
-  const sent = [], signed = [];
+function run({ entryAllowance = 0n, permit2Allowance = 0n, hasCode = false, multisig = false, beforeAuthorization, sent = [], signed = [] } = {}) {
   const client = {
     readContract: async ({ address, args }) => {
       if (address === PERMIT2) return [0n, 0, 7];
@@ -35,7 +34,7 @@ function run({ entryAllowance = 0n, permit2Allowance = 0n, hasCode = false, mult
     addToHookMetadata: (metadata, id, data) => ({ metadata, id, data }),
   });
   vm.runInContext(permit, context);
-  return context.buildPayPermit2Metadata(1, TOKEN, OWNER, ENTRY, 500n, null, '0x').then(result => ({ result, sent, signed }));
+  return context.buildPayPermit2Metadata(1, TOKEN, OWNER, ENTRY, 500n, null, '0x', beforeAuthorization).then(result => ({ result, sent, signed }));
 }
 
 describe('buildPayPermit2Metadata', () => {
@@ -69,10 +68,21 @@ describe('buildPayPermit2Metadata', () => {
     }
   });
 
+  it('checks the NFT sale again before signing even after an approval has settled', async () => {
+    const sent = [], signed = [];
+    let checks = 0;
+    await expect(run({ sent, signed, beforeAuthorization: async () => {
+      if (++checks === 2) throw new Error('Collection changed');
+    } })).rejects.toThrow('Collection changed');
+    expect(checks).toBe(2);
+    expect(sent).toHaveLength(1);
+    expect(signed).toEqual([]);
+  });
+
   it('authorizes every ERC-20 payment this way, direct or routed: an account with code approves with the payment', () => {
     expect(discover).toContain("if (isNative) { sendPay(txParams");
     expect(discover).toContain('(isSafeConnected() ? Promise.resolve(true) : accountHasCode(reviewedChainId, beneficiary))');
     expect(discover).toContain('sendPay(Object.assign({}, txParams, { tokenAddr: reviewedToken.address, spenderAddr: terminal, approvalAmount: amt })');
-    expect(discover).toContain('buildPayPermit2Metadata(reviewedChainId, reviewedToken.address, beneficiary, terminal, amt, statusCb, metadata).then(payAuthorized)');
+    expect(discover).toContain('buildPayPermit2Metadata(reviewedChainId, reviewedToken.address, beneficiary, terminal, amt, statusCb, metadata, beforeAuthorization).then(payAuthorized)');
   });
 });
