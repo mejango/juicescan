@@ -43,3 +43,5 @@
 - **Keep the payer’s entered amount separate from a cart-generated amount.** Cart edits consume the entered budget and leave other affordable items available. Revalidate the selected basket’s terms before accepting an Add or reviewing a payment, and retain the displayed rows and artwork while that check runs.
 
 - **Keep checkout actions close to the selection they change.** Each suggestion has its own Add. Select items from inventory into the shared pay card and verify the mobile layout after removing duplicate controls.
+
+- **Bind confirmed project outcomes to the executed payment.** A terminal’s Pay event can precede buyback issuance, and a partial router fill can refund the input. Use matching receipt events for amounts, items and credits. Preserve the current cart when a previous payment is recovered.

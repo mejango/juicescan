@@ -2,6 +2,9 @@ import { walletInvocationFor } from './wallet-invocation-fixture.js';
 import { beforeEach, expect, it, vi } from 'vitest';
 const runtime = vi.hoisted(() => ({ prepare: vi.fn(), execute: vi.fn(), contractRead: vi.fn(), sign: vi.fn(), inventory: vi.fn(), account: '0x1111111111111111111111111111111111111111' }));
 vi.mock('../src/pay-prepare.js', async original => ({ ...await original(), prepareUserPay: runtime.prepare }));
+// The receipt reader is the real one unless a test supplies a reading (runtime.parse).
+vi.mock('../src/project-pay-receipt.js', async original => { const real = await original(); return { ...real,
+  confirmedProjectPayment: (...args) => (runtime.parse || real.confirmedProjectPayment)(...args) }; });
 vi.mock('../src/nft-inventory-read.js', async original => ({ ...await original(), getProjectNftInventory: (...args) => runtime.inventory(...args) }));
 vi.mock('../src/component-base.js', async original => ({ ...await original(),
   getAccount: () => runtime.account, getEffectiveAccount: () => runtime.account, getViewAs: () => null, isSafeConnected: () => false,
@@ -11,6 +14,7 @@ vi.mock('../src/component-base.js', async original => ({ ...await original(),
 import { getAddress } from '../src/abi-registry.js';
 import { buildUserPayMetadata, PAY_QUOTE_FAILED_MESSAGE, PAY_SWAP_QUOTE_FAILED_MESSAGE } from '../src/pay-prepare.js';
 import { hookMetadataId } from '../src/hook-metadata.js';
+import { formatTokenCount } from '../src/pay-preview.js';
 import { decodeAbiParameters, encodeErrorResult } from 'viem';
 import { makeNftCart, suggestNftCart, readActiveShopHook, renderPayCard, renderShopSection } from '../src/discover.js';
 
@@ -30,6 +34,7 @@ beforeEach(() => {
   document.body.innerHTML = ''; vi.unstubAllGlobals();
   runtime.wallet = { getChainId: async () => 8453, signTypedData: runtime.sign };
   contexts = [{ token: NATIVE, decimals: 18, currency: 61166 }]; terminals = [terminal];
+  runtime.parse = null;
   runtime.code = '0x'; runtime.entryAllowance = 0n; // a plain wallet that has approved Permit2, and no pay entry
   runtime.prepare.mockReset(); runtime.execute.mockReset(); runtime.sign.mockReset(); runtime.inventory.mockReset().mockResolvedValue(null);
   runtime.contractRead.mockReset().mockImplementation(async call => {
@@ -1894,4 +1899,175 @@ it('drops a late USD price after the payer changes to a direct quote', async () 
   price.resolve(3_000n * 10n ** 18n);
   await quoted('1 tokens');
   expect(document.querySelector('.paybox-amount-hint').textContent).toMatch(/^Balance:/);
+});
+
+// ── The confirmed payment receipt ──
+const PAID = '0x' + 'ab'.repeat(32);
+const done = receipt => ({ phase: 'done', hash: PAID, chainId: 8453, blockNumber: 5n, receipt });
+const mined = logs => ({ status: 'success', transactionHash: PAID, blockNumber: 5n, logs });
+const openDialogEl = () => document.querySelector('dialog[open]');
+const receiptBox = () => document.querySelector('dialog[open] .pay-receipt');
+const receiptRows = () => [...receiptBox().querySelectorAll('.pay-receipt-row')].map(row => [row.querySelector('dt').textContent, row.querySelector('dd').textContent]);
+const receiptLink = () => openDialogEl().querySelector('.pay-receipt-actions a');
+const reviewGone = () => !openDialogEl().querySelector('.pay-confirm-sequence, .pay-confirm-current-action, .tx-confirm-status') && confirmButton().style.display === 'none';
+async function sentPay(id) {
+  runtime.prepare.mockResolvedValue(prepared('0xaa', 900n * 10n ** 18n));
+  await card(id); type('1'); await quoted('900');
+  await reviewed(); confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  return runtime.execute.mock.lastCall[0];
+}
+
+it('never shows a receipt for a pending, untracked, proposed or failed payment, or for an add to balance', async () => {
+  runtime.parse = vi.fn(() => ({ paidAmount: 10n ** 18n, tokenCount: 1n, tiers: [], credit: 0n, beneficiary: runtime.account }));
+  const tx = await sentPay(950);
+  tx.onStatus('Confirming onchain | 0xabab', 'pending', { phase: 'receipt', hash: PAID, chainId: 8453 });
+  tx.onStatus('Transaction submitted; confirmation tracking is temporarily unavailable.', 'pending', { phase: 'receipt', hash: PAID, chainId: 8453, trackingError: true });
+  tx.onProposed('Proposed to your Safe.', { phase: 'proposed', safeTxHash: PAID, chainId: 8453 });
+  tx.onError('Transaction reverted onchain. No state changes were applied.', { error: Object.assign(new Error('reverted'), { onchainRevert: true }), receipt: mined([]) });
+  expect(receiptBox()).toBeNull();
+  expect(openDialogEl().querySelector('.modal-title').textContent).toBe('Confirm payment');
+  expect(openDialogEl().querySelector('.pay-confirm-current-action')).toBeTruthy();
+  openDialogEl().querySelector('.modal-close').click();
+
+  const mode = document.querySelector('.paybox-mode'); mode.value = 'addbalance'; mode.dispatchEvent(new Event('change'));
+  type('1');
+  const add = () => [...document.querySelectorAll('button')].find(b => b.textContent === 'Confirm & Add to balance');
+  await vi.waitFor(() => { if (!add()) payButton().click(); expect(add()?.disabled).toBe(false); }, { timeout: 5000 });
+  add().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(2));
+  runtime.execute.mock.lastCall[0].onSuccess('Confirmed in block 5', done(mined([])));
+  expect(receiptBox()).toBeNull();
+  expect(dialogStatus()).toContain('Added to balance');
+  expect(runtime.parse).not.toHaveBeenCalled();
+});
+
+it('replaces the review with what the receipt proves, named from the reviewed chain after the cart is cleared', async () => {
+  liveShop(); const cart = makeNftCart();
+  await shopCard(951, cart);
+  cart.setName(1, 'Blue', COLLECTION); cart.setImage(1, 'https://example.com/blue.png', COLLECTION);
+  type('0.05');
+  await vi.waitFor(() => expect(newCredits()).toBe('0.05 ETH of shop credits'), { timeout: 5000 });
+  await addFirstItem();
+  await vi.waitFor(() => expect(newCredits()).toBe('0.04 ETH of shop credits'), { timeout: 5000 });
+  await reviewed(); confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const tx = runtime.execute.mock.lastCall[0], receipt = mined([]);
+  // The reading differs from the review on purpose: the receipt, not the cart or the quote, is what shows.
+  runtime.parse = vi.fn(() => ({ paidAmount: 5n * 10n ** 16n, tokenCount: 1234n * 10n ** 18n, tiers: [{ id: 1, qty: 2 }, { id: 9, qty: 1 }], credit: 3n * 10n ** 16n, beneficiary: runtime.account }));
+  tx.onSuccess('Confirmed in block 5', done(receipt));
+  expect(runtime.parse).toHaveBeenCalledTimes(1);
+  expect(runtime.parse.mock.lastCall[0]).toBe(receipt);
+  expect(runtime.parse.mock.lastCall[1]).toEqual({ chainId: 8453, hash: PAID, projectId: 951n, payer: runtime.account, beneficiary: runtime.account,
+    terminal, token: NATIVE, amount: 5n * 10n ** 16n, metadata: tx.args[6], shopHook: HOOK, projectToken: undefined });
+  expect(cart.entries()).toEqual({});
+  expect(openDialogEl().querySelector('.modal-title').textContent).toBe('Payment confirmed');
+  expect(reviewGone()).toBe(true);
+  const box = receiptBox();
+  expect(openDialogEl().querySelector('.modal-title').classList.contains('pay-receipt-confirmed')).toBe(true);
+  expect(box.querySelector('.pay-receipt-title').textContent).toBe('Project #951');
+  expect(box.querySelector('.pay-receipt-sub').textContent).toBe('Paid 0.05 ETH on Base');
+  expect(receiptRows()).toEqual([['Tokens received', formatTokenCount(1234n * 10n ** 18n) + ' tokens'], ['Shop credits earned', '0.03 ETH']]);
+  const [blue, unknown] = box.querySelectorAll('.pay-receipt-item');
+  expect([blue, unknown].map(item => item.querySelector('.pay-receipt-name').textContent)).toEqual(['Blue × 2', 'Item #9']);
+  expect(blue.querySelector('img').src).toBe('https://example.com/blue.png');
+  expect(unknown.querySelector('img')).toBeNull();
+  expect(unknown.querySelector('.pay-receipt-art')).toBeNull();
+  blue.querySelector('img').dispatchEvent(new Event('error'));
+  expect(blue.querySelector('img')).toBeNull();
+  expect(blue.querySelector('.pay-receipt-name').textContent).toBe('Blue × 2');
+  expect(box.textContent).not.toMatch(/Recipient|about|estimate/i);
+  expect(receiptLink().href).toContain('/tx/' + PAID);
+  expect(document.activeElement.textContent).toBe('Done');
+  document.activeElement.click();
+  expect(openDialogEl()).toBeNull();
+});
+
+it('reads the receipt against the metadata as sent, and leaves out what it cannot prove or name', async () => {
+  runtime.sign.mockResolvedValue('0x' + '11'.repeat(65));
+  const tx = await directUsdc(602);
+  expect(tx.args[6]).not.toBe('0xbb'); // the Permit2 signature changed the reviewed metadata
+  const other = '0x' + '77'.repeat(20);
+  runtime.parse = vi.fn(() => ({ paidAmount: 25_000_000n, tokenCount: null, tiers: [], credit: 10n ** 16n, beneficiary: other }));
+  tx.onSuccess('Confirmed in block 5', done(mined([])));
+  expect(runtime.parse.mock.lastCall[1]).toMatchObject({ token: USDC, amount: 25_000_000n, metadata: tx.args[6], shopHook: null });
+  const box = receiptBox();
+  expect(box.querySelector('.pay-receipt-sub').textContent).toBe('Paid 25 USDC on Base');
+  // No tokens were proven, and no shop this payment reaches prices the credit: neither is shown.
+  expect(box.querySelector('.pay-receipt-totals')).toBeNull();
+  expect(box.textContent).not.toMatch(/credits|tokens/);
+  expect(box.textContent).toContain('Beneficiary ' + other);
+});
+
+it('separates verified destination value from unproven input spend and expands exact amounts', async () => {
+  const tx = await sentPay(954);
+  runtime.parse = vi.fn(() => ({
+    paidAmount: null, delivered: { token: NATIVE, decimals: 18, amount: 614030443669543n },
+    tokenCount: null, tiers: Array.from({ length: 6 }, (_, i) => ({ id: i + 1, qty: 1 })), credit: 0n, beneficiary: runtime.account,
+  }));
+  tx.onSuccess('Confirmed', done(mined([])));
+  const box = receiptBox(), amount = box.querySelector('.pay-receipt-amount');
+  expect(box.querySelector('.pay-receipt-sub').textContent).toBe('Project received 0.0006140… ETH on Base');
+  expect(amount.getAttribute('aria-expanded')).toBe('false');
+  amount.click();
+  expect(amount.textContent).toBe('0.000614030443669543 ETH');
+  expect(amount.getAttribute('aria-expanded')).toBe('true');
+  amount.click();
+  expect(amount.textContent).toBe('0.0006140… ETH');
+  expect(box.querySelector('details summary').textContent).toBe('Show 2 more');
+  expect(box.querySelectorAll('details .pay-receipt-name')).toHaveLength(2);
+});
+
+it('shows only that the payment is confirmed when the receipt has no verified match or its reader fails', async () => {
+  // Raw events from another contract and transaction, through the real reader.
+  const foreign = { address: '0x' + '99'.repeat(20), topics: ['0x' + '13'.repeat(32), '0x' + '00'.repeat(31) + '01'], data: '0x' + '00'.repeat(64),
+    logIndex: 0, transactionHash: '0x' + 'cd'.repeat(32), blockNumber: 5n };
+  const tx = await sentPay(952);
+  tx.onSuccess('Confirmed in block 5', done(mined([foreign])));
+  const plain = () => {
+    expect(openDialogEl().querySelector('.modal-title').textContent).toBe('Payment confirmed');
+    expect(reviewGone()).toBe(true);
+    expect(receiptBox().querySelector('.pay-receipt-sub').textContent).toBe('Your payment went through.');
+    expect(receiptBox().querySelector('.pay-receipt-title, .pay-receipt-totals')).toBeNull();
+    expect(receiptLink().href).toContain('/tx/' + PAID);
+    expect(receiptBox().textContent).not.toMatch(/ETH|tokens|Base/);
+  };
+  plain();
+  // Escape (the dialog's cancel event) still closes it.
+  openDialogEl().dispatchEvent(new Event('cancel', { cancelable: true }));
+  expect(openDialogEl()).toBeNull();
+
+  let amount = 2;
+  for (const reading of [() => { throw new Error('bad log'); }, () => ({ paidAmount: 1n })]) { // a throw, then a malformed reading
+    runtime.execute.mockClear(); runtime.parse = vi.fn(reading);
+    const quotes = runtime.prepare.mock.calls.length;
+    type(String(amount++));
+    await vi.waitFor(() => expect(runtime.prepare.mock.calls.length).toBeGreaterThan(quotes));
+    await settle(50);
+    await reviewed(); confirmButton().click();
+    await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+    runtime.execute.mock.lastCall[0].onSuccess('Confirmed in block 5', done(mined([foreign])));
+    expect(runtime.parse).toHaveBeenCalledTimes(1);
+    plain();
+    [...openDialogEl().querySelectorAll('button')].find(b => b.textContent === 'Done').click();
+  }
+});
+
+it('says an earlier payment recovered by its hash went through, without reading it against the current review', async () => {
+  runtime.parse = vi.fn(() => ({ paidAmount: 10n ** 18n, tokenCount: 1n, tiers: [], credit: 0n, beneficiary: runtime.account }));
+  liveShop(); const cart = makeNftCart();
+  await shopCard(953, cart);
+  await addFirstItem();
+  type('0.05'); await vi.waitFor(() => expect(newCredits()).toBe('0.04 ETH of shop credits'));
+  await reviewed(); confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const tx = runtime.execute.mock.lastCall[0];
+  tx.onSuccess('Your earlier Pay on Base went through in block 4. It was not sent again.', { phase: 'done', hash: PAID, chainId: 8453, blockNumber: 4n, recovered: true });
+  expect(runtime.parse).not.toHaveBeenCalled();
+  expect(reviewGone()).toBe(true);
+  expect(receiptBox().querySelector('.pay-receipt-sub').textContent).toBe('Your earlier payment went through.');
+  expect(cart.entries()).toEqual({ 1: 1 });
+  expect(amountValue()).toBe('0.05');
+  expect(receiptLink().href).toContain('/tx/' + PAID);
+  expect([...openDialogEl().querySelectorAll('.create-modal-foot button')].filter(b => b.style.display !== 'none').map(b => b.textContent)).toEqual(['Done']);
 });

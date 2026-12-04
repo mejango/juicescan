@@ -521,3 +521,21 @@ Reproduced the amount falling from 0.0071 ETH to 0.005 ETH on removal, followed 
 ### Review
 
 126 mounted payment, cart and inventory tests passed. The final per-row cart update also passed 10 focused tests. Chromium at 320px and 1280px verified individual additions, exact quantities, retained payment, accurate credits and the refreshed confirmation. Four Playwright configurations verified that inventory changes update the pay card without a fixed Checkout banner. Source, transaction inventory and bundle checks passed.
+
+## Confirmed project payment receipt
+
+## Plan refinement
+
+- **Objective:** After a successful project pay, replace the review with a compact receipt identifying the project, paid amount and network, confirmed items, tokens and positive earned credits when the receipt proves them, recipient when distinct, explorer and Done.
+- **System fit:** The tracked transaction owner verifies receipt success. Pass its receipt to the existing pay completion callback, freeze display context at review, derive outcomes from matching events, then present them in the same dialog. Safe proposals, pending submissions and errors retain their existing states.
+- **Reuse and simplicity:** Reuse the existing modal, Done and dismiss behavior, chain explorer, exact unit formatting and safe media rendering. Add one pure evidence decoder with ABI-backed tests.
+- **Evidence and unknowns:** Terminal Pay is emitted before hooks and does not record a denomination. A partially filled router payment can refund its input. Display net input paid when proved, or independently verified destination units identified explicitly as received by the project. Routes and nested payments may have several emitters or projects. Bind evidence to this transaction, chain, project, terminal, token, beneficiary and hook, and omit uncertain outcome details. Recovery can return only an earlier payment hash, with a different draft.
+- **Verification:** Exercise normal payment, empty outcome, event-proven assets, different beneficiary, mismatched or ambiguous evidence, proposals and pending or reverted results. Render narrow and desktop against the accepted receipt layout: project name, larger minted item artwork, labeled outcome amounts, keyboard dismissal and explorer, then run repository release checks.
+- **Resource budget:** Read existing verified receipt logs in memory without another RPC or an indexer. Scope to project Pay, run focused tests first and use the hosted suite before merging.
+- [x] Decode trustworthy payment outcomes and capture receipt context.
+- [x] Render the confirmed payment receipt and exercise failure, pending and responsive states.
+- [x] Review the implementation and run the local verification. The pull request and its required check record the release result.
+
+### Review
+
+The narrow and desktop Chromium checks exercised the actual receipt decoder. One payment returned 123 project tokens after the quote showed 91, with the correct item artwork and 4.1 USD in earned credits. Submitted and Safe-proposed transactions stayed pending. Missing evidence showed a concise confirmation and the correct explorer link. A recovered historical payment preserved the current cart. The source, reviewed transaction inventory and production bundle passed their gates. All 107 ABI-backed decoder tests passed. Three archived Base payments bound to their direct terminal and two external wrappers correctly failed to match. Replaying a recorded buyback settlement with a matching router envelope produced 17.879809783858258549 project tokens and 0.000614030443669543 shop credit. No wallets were signed in this verification.
