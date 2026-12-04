@@ -1,5 +1,6 @@
 import { boundedResponseBytes } from './bounded-response.js';
-import sharp from 'sharp';
+import { projectShareUrl } from './juicescan-share.js';
+import { IPFS_PATH_GATEWAYS } from './ipfs-gateways.js';
 import { BENDYSTRAW_MAINNET_HOST as MAINNET_HOST, BENDYSTRAW_TESTNET_HOST as TESTNET_HOST } from './bendystraw-endpoints.js';
 import tokens from '../data/tokens.json' with { type: 'json' };
 
@@ -15,18 +16,11 @@ const CHAIN_IDS = Object.freeze({
 });
 const TESTNET_IDS = new Set([11155111, 421614, 84532, 11155420]);
 const DEFAULT_PUBLIC_KEY = '3ZNJpGtazh5fwYoSW59GWDEj';
-const QUERY_TIMEOUT_MS = 8000;
+const PREVIEW_TIME_BUDGET_MS = 3500;
 const MAX_JSON_BYTES = 512 * 1024;
-const MAX_LOGO_BYTES = 5 * 1024 * 1024;
-const IPFS_GATEWAYS = [
-  'https://gateway.pinata.cloud/ipfs/',
-  'https://dweb.link/ipfs/',
-  'https://ipfs.io/ipfs/',
-];
-
 const PROJECT_QUERY = `query ProjectPreview($projectId: Float!, $chainId: Float!, $version: Float!) {
   project(projectId: $projectId, chainId: $chainId, version: $version) {
-    chainId suckerGroupId paymentsCount name description projectTagline logoUri metadataUri metadata
+    projectId chainId suckerGroupId paymentsCount name description projectTagline metadataUri metadata
     projectTokenBalances { items { token balance balanceUsd tokenSymbol decimals } }
   }
 }`;
@@ -76,14 +70,15 @@ function ipfsPath(value) {
 }
 
 
-async function fetchIpfsJson(uri) {
+async function fetchIpfsJson(uri, signal) {
   const path = ipfsPath(uri);
   if (!path) return null;
-  for (const gateway of IPFS_GATEWAYS) {
+  for (const gateway of IPFS_PATH_GATEWAYS) {
+    if (signal.aborted) break;
     try {
       const response = await fetch(gateway + path, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
+        signal,
       });
       if (!response.ok) continue;
       const bytes = await boundedResponseBytes(response, MAX_JSON_BYTES);
@@ -96,7 +91,7 @@ async function fetchIpfsJson(uri) {
   return null;
 }
 
-async function bendystrawQuery(network, query, variables) {
+async function bendystrawQuery(network, query, variables, signal) {
   const host = network === 'testnet' ? TESTNET_HOST : MAINNET_HOST;
   const key = String(process.env.BENDYSTRAW_API_KEY || DEFAULT_PUBLIC_KEY).trim();
   const endpoint = key ? `${host}/${encodeURIComponent(key)}/graphql` : `${host}/graphql`;
@@ -108,7 +103,7 @@ async function bendystrawQuery(network, query, variables) {
     },
     body: JSON.stringify({ query, variables }),
     cache: 'no-store',
-    signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
+    signal,
   });
   if (!response.ok) throw new Error(`Bendystraw returned ${response.status}`);
   const bytes = await boundedResponseBytes(response, MAX_JSON_BYTES);
@@ -195,18 +190,20 @@ export function projectPreviewSlogan(...values) {
 }
 
 export async function loadProjectPreview(reference) {
+  // Keep long-running upstreams within one crawler request budget.
+  const signal = AbortSignal.timeout(PREVIEW_TIME_BUDGET_MS);
   const projectResult = await bendystrawQuery(reference.network, PROJECT_QUERY, {
     projectId: reference.projectId,
     chainId: reference.chainId,
     version: 6,
-  });
+  }, signal);
   const project = projectResult?.project;
-  if (!project) return null;
+  if (!project || project.chainId !== reference.chainId || project.projectId !== reference.projectId) return null;
 
   const [freshMetadata, groupResult] = await Promise.all([
-    fetchIpfsJson(project.metadataUri).catch(() => null),
+    fetchIpfsJson(project.metadataUri, signal).catch(() => null),
     project.suckerGroupId
-      ? bendystrawQuery(reference.network, GROUP_QUERY, { id: project.suckerGroupId }).catch(
+      ? bendystrawQuery(reference.network, GROUP_QUERY, { id: project.suckerGroupId }, signal).catch(
           () => null,
         )
       : Promise.resolve(null),
@@ -223,135 +220,13 @@ export async function loadProjectPreview(reference) {
     project.description,
   );
 
+  const payments = group?.paymentsCount ?? project.paymentsCount;
   return {
     name: name.slice(0, 120),
     tagline: tagline.slice(0, 240),
-    logoUri: metadata.logoUri || project.logoUri || null,
     balance: formatPreviewBalance(deployments),
-    paymentsCount: Number.isSafeInteger(Number(group?.paymentsCount))
-      ? Math.max(0, Number(group.paymentsCount))
-      : Math.max(0, Number(project.paymentsCount) || 0),
+    paymentsCount: payments != null && Number.isSafeInteger(Number(payments)) && Number(payments) >= 0 ? Number(payments) : null,
   };
-}
-
-function escapeXml(value) {
-  return String(value)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-function wrapText(value, width, lines) {
-  const words = String(value || '').trim().split(/\s+/).filter(Boolean);
-  const rows = [];
-  let row = '';
-  for (const word of words) {
-    const next = row ? `${row} ${word}` : word;
-    if (next.length <= width || !row) row = next;
-    else {
-      rows.push(row);
-      row = word;
-      if (rows.length === lines - 1) break;
-    }
-  }
-  if (row && rows.length < lines) rows.push(row);
-  if (words.join(' ').length > rows.join(' ').length && rows.length) {
-    rows[rows.length - 1] = `${rows[rows.length - 1].slice(0, Math.max(1, width - 1)).trim()}…`;
-  }
-  return rows;
-}
-
-async function safeLogoDataUrl(source) {
-  const input = typeof source === 'string' ? source.trim() : '';
-  if (!input) return null;
-  let bytes;
-  if (/^data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,/i.test(input)) {
-    try {
-      bytes = Buffer.from(input.slice(input.indexOf(',') + 1), 'base64');
-      if (!bytes.length || bytes.length > MAX_LOGO_BYTES) return null;
-    } catch {
-      return null;
-    }
-  } else {
-    const path = ipfsPath(input);
-    if (!path) return null;
-    for (const gateway of IPFS_GATEWAYS) {
-      try {
-        const response = await fetch(gateway + path, {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
-        });
-        if (!response.ok) continue;
-        bytes = Buffer.from(await boundedResponseBytes(response, MAX_LOGO_BYTES));
-        break;
-      } catch {
-        // Try the next gateway.
-      }
-    }
-  }
-  if (!bytes?.length) return null;
-  const textPrefix = bytes.subarray(0, Math.min(bytes.length, 32_768)).toString('utf8');
-  if (
-    /<svg(?:\s|>)/i.test(textPrefix) &&
-    /<(?:script|foreignObject|iframe|object|embed|image|use|style)\b|(?:href|src|on[a-z]+)\s*=|<!doctype|<\?xml-stylesheet/i.test(
-      textPrefix,
-    )
-  ) {
-    return null;
-  }
-  try {
-    const normalized = await sharp(bytes, { limitInputPixels: 16_000_000 })
-      // `contain` letterboxes a non-square logo; sharp's default fill is opaque black, which
-      // reads as a broken image on the card. Keep the padding transparent instead.
-      .resize(330, 330, {
-        background: { r: 0, g: 0, b: 0, alpha: 0 },
-        fit: 'contain',
-        withoutEnlargement: true,
-      })
-      .png()
-      .toBuffer();
-    return `data:image/png;base64,${normalized.toString('base64')}`;
-  } catch {
-    return null;
-  }
-}
-
-export async function renderProjectPreviewPng(preview, suppliedLogoDataUrl) {
-  const logoDataUrl = suppliedLogoDataUrl === undefined
-    ? await safeLogoDataUrl(preview.logoUri)
-    : suppliedLogoDataUrl;
-  const nameRows = wrapText(preview.name, 24, 2);
-  const taglineRows = wrapText(preview.tagline, 46, 2);
-  const nameSize = preview.name.length > 34 ? 48 : 58;
-  const nameMarkup = nameRows
-    .map((row, index) => `<tspan x="500" dy="${index ? nameSize * 1.05 : 0}">${escapeXml(row)}</tspan>`)
-    .join('');
-  const taglineMarkup = taglineRows
-    .map((row, index) => `<tspan x="500" dy="${index ? 36 : 0}">${escapeXml(row)}</tspan>`)
-    .join('');
-  const initial = escapeXml(String(preview.name || 'J').charAt(0).toUpperCase());
-  const logoMarkup = logoDataUrl
-    ? `<image href="${logoDataUrl}" x="82" y="88" width="330" height="330" preserveAspectRatio="xMidYMid meet"/>`
-    : `<rect x="82" y="88" width="330" height="330" rx="34" fill="#ef476f"/><text x="247" y="310" text-anchor="middle" font-size="170" font-weight="800" fill="#fffdf6">${initial}</text>`;
-
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
-    <rect width="1200" height="630" fill="#fffdf6"/>
-    <rect x="58" y="64" width="378" height="378" rx="42" fill="#ffffff" stroke="#172121" stroke-width="4"/>
-    ${logoMarkup}
-    <text x="500" y="130" font-family="Arial,Helvetica,sans-serif" font-size="${nameSize}" font-weight="800" fill="#172121">${nameMarkup}</text>
-    <text x="500" y="${nameRows.length > 1 ? 265 : 215}" font-family="Arial,Helvetica,sans-serif" font-size="27" fill="#536363">${taglineMarkup}</text>
-    <rect x="500" y="390" width="405" height="126" rx="20" fill="#dff7ef" stroke="#172121" stroke-width="3"/>
-    <text x="525" y="426" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="700" fill="#536363">BALANCE</text>
-    <text x="525" y="479" font-family="Arial,Helvetica,sans-serif" font-size="31" font-weight="800" fill="#172121">${escapeXml(preview.balance)}</text>
-    <rect x="927" y="390" width="215" height="126" rx="20" fill="#ffd9e2" stroke="#172121" stroke-width="3"/>
-    <text x="952" y="426" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="700" fill="#536363">PAYMENTS</text>
-    <text x="952" y="479" font-family="Arial,Helvetica,sans-serif" font-size="31" font-weight="800" fill="#172121">${escapeXml(Number(preview.paymentsCount || 0).toLocaleString('en-US'))}</text>
-    <circle cx="78" cy="574" r="10" fill="#36b5a8"/><circle cx="104" cy="574" r="10" fill="#ef476f"/><circle cx="130" cy="574" r="10" fill="#f4a261"/>
-    <text x="154" y="583" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="800" letter-spacing="2" fill="#172121">JUICE SCAN</text>
-  </svg>`;
-  return sharp(Buffer.from(svg)).png().toBuffer();
 }
 
 function escapeHtmlAttribute(value) {
@@ -362,9 +237,16 @@ function escapeHtmlAttribute(value) {
     .replace(/>/g, '&gt;');
 }
 
-export function injectProjectPreviewMeta(html, preview, { pageUrl, imageUrl }) {
-  const title = `${preview.name} | Juicescan`;
-  const description = preview.tagline || `View ${preview.name} on Juicescan.`;
+export function injectProjectPreviewMeta(html, reference, preview) {
+  const pageUrl = projectShareUrl(reference.chainId, reference.projectId);
+  const imageUrl = pageUrl + '/card.png';
+  const name = preview?.name || `Project #${reference.projectId} on chain ${reference.chainId}`;
+  const title = `${name} | Juicescan`;
+  const facts = [];
+  if (preview?.balance && preview.balance !== 'Unavailable') facts.push('Balance ' + preview.balance);
+  if (preview?.paymentsCount != null) facts.push(`${preview.paymentsCount.toLocaleString('en-US')} ${preview.paymentsCount === 1 ? 'payment' : 'payments'}`);
+  const description = [preview?.tagline, facts.join(', ')].filter(Boolean).join(' — ') || `View ${name} on Juicescan.`;
+  const imageAlt = `${name} on Juicescan`;
   const tags = [
     `<meta name="description" content="${escapeHtmlAttribute(description)}" data-project-preview>`,
     `<meta property="og:type" content="website" data-project-preview>`,
@@ -372,13 +254,17 @@ export function injectProjectPreviewMeta(html, preview, { pageUrl, imageUrl }) {
     `<meta property="og:description" content="${escapeHtmlAttribute(description)}" data-project-preview>`,
     `<meta property="og:url" content="${escapeHtmlAttribute(pageUrl)}" data-project-preview>`,
     `<meta property="og:image" content="${escapeHtmlAttribute(imageUrl)}" data-project-preview>`,
+    `<meta property="og:image:alt" content="${escapeHtmlAttribute(imageAlt)}" data-project-preview>`,
+    '<meta property="og:image:type" content="image/png" data-project-preview>',
     '<meta property="og:image:width" content="1200" data-project-preview>',
     '<meta property="og:image:height" content="630" data-project-preview>',
     '<meta name="twitter:card" content="summary_large_image" data-project-preview>',
     `<meta name="twitter:title" content="${escapeHtmlAttribute(title)}" data-project-preview>`,
     `<meta name="twitter:description" content="${escapeHtmlAttribute(description)}" data-project-preview>`,
+    `<meta name="twitter:image:alt" content="${escapeHtmlAttribute(imageAlt)}" data-project-preview>`,
     `<meta name="twitter:image" content="${escapeHtmlAttribute(imageUrl)}" data-project-preview>`,
   ].join('\n');
   const projectShell = html.replace(/<meta\b[^>]*\bdata-default-preview\b[^>]*>\s*/giu, '');
-  return projectShell.replace('<head>', `<head>\n${tags}`);
+  return projectShell.replace(/<title>[^<]*<\/title>/i, () => `<title>${escapeHtmlAttribute(title)}</title>`)
+    .replace('<head>', () => `<head>\n${tags}`);
 }

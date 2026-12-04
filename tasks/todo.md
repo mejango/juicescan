@@ -573,3 +573,20 @@ All 24 mounted inventory and mint tests passed, including the role headings, ord
 ### Review
 
 All four responsive Chromium projects passed with a signed-out viewer on an IPFS path, a stale handle, mismatched home and route IDs, a denied clipboard, a successful retry and a missing verified route ID. Verified the 44px target, 12px outlined label, top alignment, focus and narrow-screen fit. All 33 related tests passed, alongside source syntax, wallet-boundary inventory and the production bundle size gates. The public gateway served revision a59c62f at verification time.
+
+## Juicescan home and project share cards
+
+## Plan refinement
+
+- **Objective:** Give Juicescan a recognizable root card and generate useful, project-specific previews even when the visitor is on a static IPFS deployment. The shared link must resolve for a crawler without running JavaScript and for a person opening the project.
+- **System fit:** Juicebox Center owns the stable /inspect route and project PNG renderer. Juicescan supplies the root artwork and points home and project OG/Twitter metadata to Center’s absolute image routes. Its HTTP server still responds to legacy project query links. The project header copies the verified numeric route’s chain and local ID, while opening a wallet and copying an audit retain their own context.
+- **Reuse and simplicity:** Reuse pidOn, current route state, the existing clipboard and share-button patterns, and Juicescan’s actual brand assets. Keep the project-image endpoint compatible through a redirect to the single Center renderer. Remove duplicate image rendering and now-unused reads in the HTTP server. Replace the large default preview-only animation in dist with the new PNG.
+- **Evidence and unknowns:** In 32f0361 static home metadata references a relative animated logo; hashes do not reach crawlers, and the only system share affordance launches wallets. Center confirmed /inspect/card.png and /inspect/<chain>/<id>/card.png. Test image fit at chat widths, logo/long-name fallbacks, unknown project and unavailable-indexer behavior, and numeric identity when the visited deployment differs from its home.
+- **Verification:** Compare before/after full-size and 320–400px renders. Exercise crawler metadata, legacy image redirect, missing data and injection resistance. Check actual signed-out browser copy, preserved wallet/audit behavior, normal production gates and IPFS pin/retrieval for exact merged main. Check Center by fetching its public pages and PNGs when deployed.
+- **Resource budget:** Render a single reusable root asset. Use one project renderer across consumers and reuse locked dependencies. Coordinate the Center route release before exposing new share links, then give the directory maintainer the verified CID.
+- [x] Produce root and project card examples and implement the end-to-end share route.
+- [x] Verify the user-facing renders and prepare the implementation for independent pre-push review. The pull request and release record cover CI, merge, and IPFS publication.
+
+### Review
+
+At 320px and 360px, the root card keeps its wordmark, peach artwork and purpose in view. All four Chromium viewport tests copied the verified sibling deployment’s Center link and kept the audit prompt pointed at the actual IPFS deployment. The hosted HTTP harness returned Banny Network metadata and the canonical Base #4 image for a crawler, and its legacy PNG endpoint redirected to the same image. Forty related unit tests, source syntax, transaction inventory and bundle budgets passed. The default 37 KB PNG replaces the previous 204 KB animation in the published distribution.

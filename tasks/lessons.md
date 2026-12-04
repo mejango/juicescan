@@ -47,3 +47,5 @@
 - **Bind confirmed project outcomes to the executed payment.** A terminal’s Pay event can precede buyback issuance, and a partial router fill can refund the input. Use matching receipt events for amounts, items and credits. Preserve the current cart when a previous payment is recovered.
 
 - **Keep a copied project audit bound to the deployment the supporter opened.** Use the verified numeric chain-local route and preserve the Juicescan deployment path. A mutable handle, a home-chain ID on a sibling chain, or unrelated URL parameters can send an auditor to the wrong context. Exercise the signed-out header on a gateway path with distinct local IDs.
+
+- **Share the verified deployment through a crawler-readable project page.** A static IPFS fragment works in a browser but never reaches a link crawler. Copy the resolved numeric chain and local project ID into the stable Center inspect route, keep wallet links separate, and verify the HTML and actual PNG from the URL that users will paste.
