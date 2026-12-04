@@ -50,7 +50,7 @@ import { splitHookProblem } from './split-hook-check.js';
 import {
   SPLIT_SALES_TOKEN_CREDIT_TITLE, SPLIT_SALES_TOKEN_CREDIT_ON, SPLIT_SALES_TOKEN_CREDIT_OFF, SPLITS_TOTAL, SPLIT_COMPONENTS,
   METADATA_FULL, PAY_DATA_HOOK_RULESET_COMPONENTS, rulesetConfigComponents, TERMINAL_CONFIG_COMPONENTS, TIER_COMPONENTS,
-  DEPLOY_721_COMPONENTS, toggleRow, deploySalt, fillSplits, CALLER_RECIPIENT_LABEL,
+  DEPLOY_721_COMPONENTS, toggleRow, deploySalt, fillSplits, CALLER_RECIPIENT_LABEL, callerRecipientHint,
 } from './create-shared.js';
 
 // ---------------------------------------------------------------------------
@@ -2416,12 +2416,12 @@ function payoutRow(stage, rec, idx, mode, render, state) {
   var stageIdx = state ? state.stages.indexOf(stage) : 0;
   if (mode !== 'percent' && state) {
     // Fixed amounts can differ per chain — one combined control covers amount + recipient per chain.
-    appendRecipientPicker(toField, rec, render, { state: state, isPayout: true, allowFundMarket: true });
+    appendRecipientPicker(toField, rec, render, { state: state, isPayout: true, allowFundMarket: true, ownerMustSendPayouts: !!stage.ownerMustSendPayouts });
     wrap.appendChild(perChainPayoutRowControl(state, render, rec,
       { amt: 'pamt:' + stageIdx + ':' + idx, addr: 'p:' + stageIdx + ':' + idx, pid: 'ppid:' + stageIdx + ':' + idx },
       { amt: rec.amountEth || '', addr: pickResolved(rec.address, rec), pid: rec.projectId || '' }));
   } else {
-    appendRecipientPicker(toField, rec, render, { state: state, perChainKey: 'p:' + stageIdx + ':' + idx, pidKey: 'ppid:' + stageIdx + ':' + idx, isPayout: true, allowFundMarket: true });
+    appendRecipientPicker(toField, rec, render, { state: state, perChainKey: 'p:' + stageIdx + ':' + idx, pidKey: 'ppid:' + stageIdx + ':' + idx, isPayout: true, allowFundMarket: true, ownerMustSendPayouts: !!stage.ownerMustSendPayouts });
   }
   var plk = splitLockRow(stage, rec, render); if (plk) wrap.appendChild(plk);
   return wrap;
@@ -2459,12 +2459,12 @@ function payoutKindRow(pk, kind, rec, idx, render, state, stage) {
   wrap.appendChild(row);
   if (mode !== 'percent' && state) {
     // Fixed amounts can differ per chain — one combined control covers amount + recipient per chain.
-    appendRecipientPicker(toField, rec, render, { state: state, isPayout: true, allowFundMarket: true });
+    appendRecipientPicker(toField, rec, render, { state: state, isPayout: true, allowFundMarket: true, ownerMustSendPayouts: !!stage.ownerMustSendPayouts });
     wrap.appendChild(perChainPayoutRowControl(state, render, rec,
       { amt: 'pkamt:' + kind.key + ':' + idx, addr: 'pk:' + kind.key + ':' + idx, pid: 'pkpid:' + kind.key + ':' + idx },
       { amt: rec.amountEth || '', addr: pickResolved(rec.address, rec), pid: rec.projectId || '' }));
   } else {
-    appendRecipientPicker(toField, rec, render, { state: state, perChainKey: 'pk:' + kind.key + ':' + idx, pidKey: 'pkpid:' + kind.key + ':' + idx, isPayout: true, allowFundMarket: true });
+    appendRecipientPicker(toField, rec, render, { state: state, perChainKey: 'pk:' + kind.key + ':' + idx, pidKey: 'pkpid:' + kind.key + ':' + idx, isPayout: true, allowFundMarket: true, ownerMustSendPayouts: !!stage.ownerMustSendPayouts });
   }
   var klk = splitLockRow(stage, rec, render); if (klk) wrap.appendChild(klk);
   return wrap;
@@ -2729,9 +2729,7 @@ function appendRecipientPicker(toFieldNode, rec, render, opts) {
   } else if (rec.type === 'caller') {
     col.appendChild(head);
     var callerHint = el('div', 'create-split-lphint');
-    callerHint.textContent = opts.isPayout
-      ? 'Pays whichever account sends the payouts. Anyone can send them, unless the ruleset requires the owner to.'
-      : 'Sends this share to whichever account distributes the reserved tokens. Anyone can distribute them.';
+    callerHint.textContent = callerRecipientHint(!!opts.isPayout, opts.ownerMustSendPayouts);
     col.appendChild(callerHint);
     if (opts.state && opts.perChainKey) col.appendChild(perChainControl(opts.state, render, opts.perChainKey, true, pcSplitWalletField));
   } else { // wallet (address)
@@ -6692,7 +6690,7 @@ export const __test = {
   deploySalt, storeUnit, splitLockAllowed, tsToDateInput, FOREVER_SECONDS, pcAddrSet, approvalIssue,
   recomputeCustomDuration, durationIssue, stageSummaryRaw,
   verifyLaunchFeedCoverage, launchBaseCurrencies, revnetBaseCurrencyId,
-  lpHookIssue, deadlinePresetIssue, appendRecipientPicker, itemSplits, mergeDraft, noticeClashIssue, stageStarts, stepsFor,
+  lpHookIssue, deadlinePresetIssue, appendRecipientPicker, payoutRow, payoutKindRow, itemSplits, mergeDraft, noticeClashIssue, stageStarts, stepsFor,
   surplusTokenLabel, itemCashOutOn, anyTokenCashOut, buildMetadata, storeCategoryName, itemDraft, renderRevnetStages,
   // Hand-written ABI fragments, exposed so the ABI-parity suite can diff them against data/abis/*.json.
   revDeployAbi, revDeploy721Abi, deployer721Abi, omnichainAbi, omnichain721Abi,

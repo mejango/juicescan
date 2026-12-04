@@ -43,7 +43,7 @@ import { proposeSafeTx, getSafeNextNonce, listPendingSafeTxs, confirmSafeTx, exe
 import { buildStep, loadTray, saveTray, upsertStep, registerPowerKinds, multiSendBatchCalls, simulateBatchCalls } from './safe-batch.js';
 import { proposeSafeTransactions, txHashForSafeTx } from './safe-app.js';
 import { pinJson, pinFile, encodeIpfsUriToBytes32, base58Decode } from './ipfs-pin.js';
-import { toggleRow, deploySalt, DEPLOY_721_COMPONENTS, PAY_DATA_HOOK_RULESET_COMPONENTS, fillSplits, SPLIT_SALES_TOKEN_CREDIT_TITLE, CALLER_RECIPIENT_LABEL as DISTRIBUTION_CALLER_LABEL } from './create-shared.js';
+import { toggleRow, deploySalt, DEPLOY_721_COMPONENTS, PAY_DATA_HOOK_RULESET_COMPONENTS, fillSplits, SPLIT_SALES_TOKEN_CREDIT_TITLE, CALLER_RECIPIENT_LABEL as DISTRIBUTION_CALLER_LABEL, callerRecipientHint } from './create-shared.js';
 import { isEnsName } from './ens.js';
 import { CHUNK_FAILED_TEXT, chunkFailure, chunkReloadButton } from './chunk-failure.js';
 import { launchProjectAbi } from './launch-component.js';
@@ -24851,9 +24851,7 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
   });
   head.appendChild(typeSel);
   var callerHint = el('div', 'splits-edit-hint splits-edit-hint--prose'); callerHint.style.display = 'none';
-  callerHint.textContent = opts.allowProjectBalanceMode
-    ? 'Pays whichever account sends the payouts. Anyone can send them, unless the ruleset requires the owner to.'
-    : 'Sends this share to whichever account distributes the reserved tokens. Anyone can distribute them.';
+  callerHint.textContent = callerRecipientHint(!!opts.allowProjectBalanceMode, opts.ownerMustSendPayouts);
   // Project ID: inline beside the dropdown for a Project split, or under a "with project" label for a
   // custom-hook split — the same two placements the create flow uses. The node MOVES between them so its
   // value and per-chain state survive a type switch.
@@ -26415,7 +26413,7 @@ function openEditSplitsModal(project, opts) {
           prefill: r[0] || [],
           fallback: r[1],
           reservedRatePct: String(groupId) === String(RESERVED_TOKEN_SPLIT_GROUP) ? Number(current[1].reservedPercent) / 100 : null,
-          verifiedRuleset: { id: String(current[0].id), cycleNumber: Number(current[0].cycleNumber || 0), duration: Number(current[0].duration || 0) },
+          verifiedRuleset: { id: String(current[0].id), cycleNumber: Number(current[0].cycleNumber || 0), duration: Number(current[0].duration || 0), ownerMustSendPayouts: current[1].ownerMustSendPayouts },
         }));
       });
     }).catch(function () { loadingBody.textContent = 'Could not verify the current ruleset and splits. Nothing can be changed from this editor.'; });
@@ -26497,6 +26495,8 @@ function openEditSplitsModal(project, opts) {
   var rowOpts = {
     allowLpHook: !!lpHookAddr,
     allowProjectBalanceMode: String(groupId) !== String(RESERVED_TOKEN_SPLIT_GROUP),
+    // The verified ruleset's flag on the edited chain; unread, the caller hint claims nothing about permission.
+    ownerMustSendPayouts: opts.verifiedRuleset ? opts.verifiedRuleset.ownerMustSendPayouts : undefined,
     lpHookAddr: lpHookAddr,
     lpHookAddrForChain: function (cid) { return getAddress('JBP6FeeLPSplitHook', cid) || ZERO_ADDRESS; },
     ownerAddr: project.owner,
