@@ -453,3 +453,19 @@ The mounted cart tests verify the label, action, quantities, per-collection artw
 ### Review
 
 The 77 mounted payment tests and 154 NFT tests passed. Independent mounted probes verified mixed credit, disappearing credit, and opposing discount changes during a stale individual Add. Chromium verified all eight rows, quantity-two acceptance, exact-payment completion, original amounts, fallback artwork, keyboard controls and overflow at 320px and 1280px. Deployment parity, transaction inventory, source syntax, production bundling and size checks passed.
+
+## Larger checkout item artwork
+
+## Plan refinement
+
+- **Objective:** Give selected and suggested pay-card items 56px square thumbnails on phones and 64px from 640px, with a subtle 1px neutral frame around artwork and its fallback.
+- **System fit:** Both 721 checkout row types and the equivalent Defifa cart use the same thumbnail class. Overview and Shop tiles have separate selectors.
+- **Reuse and simplicity:** Adjust the shared checkout thumbnail rule and reuse the existing responsive breakpoint and theme border color.
+- **Evidence and unknowns:** The present frame is 34px. Check border-box dimensions and the space available for item names and actions at 320px wide.
+- **Verification:** Measure suggested and selected thumbnails at 320px and desktop width, verify the frame with good and missing art, and exercise Add and Add all.
+- **Resource budget:** Use the current browser fixtures and PR checks for this small CSS change.
+- [x] Update checkout thumbnails and verify both row types.
+
+### Review
+
+Chromium measured eight selected and eight suggested frames at 56px square on a 320px viewport and 64px at 640px and 1280px. All four sides of loaded, missing and recovered artwork had the 1px theme border. Long names wrapped, Add stayed aligned and Overview tiles kept their existing dimensions. All four viewport projects passed the focused Playwright regression. The production bundle passed its size checks.
