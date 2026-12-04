@@ -1673,8 +1673,12 @@ export function makeNftCart() {
     sourceChainId: function () { return source ? Number(source.split(':')[0]) : null; },
     setName: function (id, n, shop) { names[nftCollectionKey(shop) + '|' + id] = n; nameSubs.forEach(function (f) { try { f(id); } catch (_) {} }); },
     name: function (id, shop) { return names[(shop ? nftCollectionKey(shop) : source) + '|' + id]; },
-    setImage: function (id, url, shop) { if (url) imgs[nftCollectionKey(shop) + '|' + id] = url; },
-    image: function (id) { return imgs[source + '|' + id]; },
+    setImage: function (id, url, shop) {
+      var key = nftCollectionKey(shop) + '|' + id;
+      // A decoded metadata record can explicitly have no image. A failed lookup leaves it unknown.
+      if (url || (url === '' && imgs[key] === undefined)) imgs[key] = url;
+    },
+    image: function (id, shop) { return imgs[(shop ? nftCollectionKey(shop) : source) + '|' + id]; },
     subscribe: function (fn) { subs.push(fn); },
     onName: function (fn) { nameSubs.push(fn); },
     clear: function () {
@@ -10480,25 +10484,44 @@ export function renderPayCard(project, cart) {
       if (slot.parentNode !== feedback) return;
       if (!quote) { pendingSuggestion = null; return; }
       var suggestion = quote.cartPlan;
-      if (!quote.loadingNames) {
-        quote.loadingNames = true;
+      if (!quote.loadingMedia) {
+        quote.loadingMedia = true;
         suggestion.entries.forEach(function (entry) {
-          if (cart.name(entry.id, shop)) return;
+          if (cart.name(entry.id, shop) && cart.image(entry.id, shop) !== undefined) return;
           resolveTierMedia(shop, nftTierById(entry.id), chainId).then(function (media) {
-            cart.setName(entry.id, media.name || ('Item ' + entry.id), shop);
+            var name = cart.name(entry.id, shop);
+            var newImage = media.image && media.image !== cart.image(entry.id, shop);
+            var newName = media.name && media.name !== name;
+            cart.setImage(entry.id, media.image, shop);
+            if (newImage || newName) cart.setName(entry.id, media.name || name || ('Item ' + entry.id), shop);
           }).catch(function () {});
         });
       }
-      var items = el('div');
-      items.textContent = suggestion.entries.map(function (entry) {
-        var name = cart.name(entry.id, shop) || ('Item ' + entry.id);
-        return entry.qty + ' × ' + name;
-      }).join(', ');
+      var heading = el('div', 'paybox-yg-label'); heading.textContent = 'Paying this could get you';
+      slot.appendChild(heading);
+      var items = el('div', 'paybox-nft-list');
+      slot.appendChild(items);
+      var more;
       if (suggestion.entries.length > 3) {
-        var details = el('details'), title = el('summary');
-        title.textContent = suggestion.count + ' suggested items';
-        details.append(title, items); slot.appendChild(details);
-      } else slot.appendChild(items);
+        more = el('details');
+        more.open = !!quote.expanded;
+        more.addEventListener('toggle', function () { if (slot.parentNode === feedback) quote.expanded = more.open; });
+        var title = el('summary'); title.textContent = 'Show ' + (suggestion.entries.length - 3) + ' more';
+        more.appendChild(title); slot.appendChild(more);
+      }
+      suggestion.entries.forEach(function (entry, index) {
+        var row = el('div', 'paybox-suggestion-item');
+        var thumb = el('span', 'paybox-nft-thumb');
+        thumb.setAttribute('aria-hidden', 'true');
+        var fallback = el('span', 'shop-tier-ph'); fallback.textContent = '#' + entry.id;
+        thumb.appendChild(fallback);
+        var name = cart.name(entry.id, shop) || ('Item ' + entry.id);
+        var label = el('span'); label.textContent = entry.qty + ' × ' + name;
+        row.append(thumb, label);
+        (index < 3 ? items : more).appendChild(row);
+        var image = cart.image(entry.id, shop);
+        if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');
+      });
       var extra = additionalNftPayment(amount, quote.value, suggestion.due, quote.pricePerUnit);
       if (extra) {
         var remainder = el('div');
@@ -10524,7 +10547,7 @@ export function renderPayCard(project, cart) {
         if (matches) { accept(); return; }
       }
       var button = el('button', 'paybox-shop-all paybox-nft-suggestion'); button.type = 'button';
-      button.textContent = 'Add suggested items';
+      button.textContent = 'Add';
       button.addEventListener('click', accept);
       slot.appendChild(button); slot.hidden = false;
     });

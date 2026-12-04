@@ -919,9 +919,9 @@ function liveShop() {
     ? prepared(buildUserPayMetadata({ chainId: 8453, tiers: args.tiers, minimumSwapAmountOut: 0n }), 1n) : prepared('0xaa', 900n * 10n ** 18n)));
   return live;
 }
-async function shopCard(id, cart) {
+async function shopCard(id, cart, tierCount = 2) {
   mountPayCard(renderPayCard({ id, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false }, cart));
-  await vi.waitFor(() => expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(2), { timeout: 5000 });
+  await vi.waitFor(() => expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(tierCount), { timeout: 5000 });
   await vi.waitFor(() => expect(runtime.contractRead.mock.calls.some(([c]) => c.functionName === 'accountingContextsOf')).toBe(true));
   await settle(0);
 }
@@ -938,10 +938,32 @@ it('adds suggested items only on click and reviews the original payment includin
   shop.tiers = TIERS.map(t => ({ ...t, remainingSupply: 1 }));
   shop.credits = 2n * 10n ** 15n;
   await shopCard(851, cart);
+  const collection = { chainId: 8453, hook: HOOK };
+  const art = 'https://example.com/orange.png';
+  cart.setImage(2, art, collection);
+  cart.setName(2, 'Orange', collection);
+  cart.setImage(1, 'https://example.com/wrong-collection.png', { ...collection, chainId: 10 });
   type('0.052');
   const suggestion = () => document.querySelector('.paybox-nft-suggestion');
-  await vi.waitFor(() => expect(suggestion()?.textContent).toBe('Add suggested items'));
-  expect(suggestion().parentElement.textContent).toMatch(/1 × .+, 1 × .+/);
+  await vi.waitFor(() => expect(suggestion()?.textContent).toBe('Add'));
+  const preview = suggestion().parentElement;
+  expect(preview.querySelector('.paybox-yg-label').textContent).toBe('Paying this could get you');
+  const [orange, other] = preview.querySelectorAll('.paybox-suggestion-item');
+  expect(orange.textContent).toContain('1 × Orange');
+  expect(orange.querySelector('img').src).toBe(art);
+  expect(other.textContent).toContain('1 × Item 1');
+  expect(other.querySelector('img')).toBeNull();
+  expect(other.querySelector('.shop-tier-ph').textContent).toBe('#1');
+  orange.querySelector('img').dispatchEvent(new Event('error'));
+  expect(orange.querySelector('.shop-tier-ph').textContent).toBe('#2');
+  expect(orange.textContent).toContain('1 × Orange');
+  cart.setImage(1, 'https://example.com/blue.png', collection);
+  cart.setName(1, 'Blue', collection);
+  await vi.waitFor(() => {
+    const blue = suggestion().parentElement.querySelectorAll('.paybox-suggestion-item')[1];
+    expect(blue.textContent).toContain('1 × Blue');
+    expect(blue.querySelector('img').src).toBe('https://example.com/blue.png');
+  });
   expect(suggestion().parentElement.textContent).toContain('0.014 ETH additional project payment (earns shop credit)');
   expect(cart.entries()).toEqual({});
   expect(runtime.execute).not.toHaveBeenCalled();
@@ -968,6 +990,23 @@ it('adds suggested items only on click and reviews the original payment includin
   await vi.waitFor(() => expect(runtime.contractRead.mock.calls.filter(([call]) => call.functionName === 'tiersOf').length).toBeGreaterThan(readsBeforeReceipt));
   await quoted('900');
   expect(suggestion()).toBeNull();
+});
+
+it('keeps the first three suggested tiers visible and the remaining quantities in an expandable list', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.tiers = Array.from({ length: 5 }, (_, i) => ({ ...TIERS[0], id: BigInt(i + 1), remainingSupply: 1 }));
+  await shopCard(858, cart, 5);
+  type('0.06');
+  const add = () => document.querySelector('.paybox-nft-suggestion');
+  await vi.waitFor(() => expect(add()?.textContent).toBe('Add'));
+  const preview = add().parentElement;
+  expect(preview.querySelectorAll('.paybox-nft-list > .paybox-suggestion-item')).toHaveLength(3);
+  const more = preview.querySelector('details');
+  expect(more.open).toBe(false);
+  expect(more.querySelector('summary').textContent).toBe('Show 2 more');
+  more.open = true;
+  expect([...more.querySelectorAll('.paybox-suggestion-item')].map(row => row.lastChild.textContent)).toEqual(['1 × Item 4', '1 × Item 5']);
+  expect(cart.entries()).toEqual({});
 });
 
 it.each([false, true])('rechecks an expired suggestion on click, changed stock %s', async changed => {

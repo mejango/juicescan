@@ -17,3 +17,17 @@ it('keeps the selected collection when another storefront displays, removes, or 
   cart.clear();
   expect(cart.entries()).toEqual({});
 });
+
+it('distinguishes unresolved and absent suggestion artwork before a cart is selected', () => {
+  const cart = makeNftCart();
+  const shop = { chainId: 1, hook: '0x1111111111111111111111111111111111111111' };
+  cart.setName(3, 'Item', shop);
+  cart.setImage(3, undefined, shop);
+  expect(cart.image(3, shop)).toBeUndefined();
+  cart.setImage(3, '', shop);
+  expect(cart.image(3, shop)).toBe('');
+  cart.setImage(3, '/art.png', shop);
+  cart.setImage(3, '', shop);
+  expect(cart.image(3, shop)).toBe('/art.png');
+  expect(cart.image(3, { ...shop, chainId: 10 })).toBeUndefined();
+});
