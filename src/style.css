@@ -5107,9 +5107,6 @@ dialog[data-covered], dialog[data-covered]::backdrop { visibility: hidden; }
 /* Shop tab: items grouped under category headings (juicy-vision), 3 per row, larger cards */
 .shop-cat-group { margin: 0 0 26px; }
 .shop-cat-heading { font-size: 14px; font-weight: bold; color: var(--text); margin: 6px 0 12px; }
-/* Checkout bar is mobile-only (desktop keeps the Pay card visible in the left column). */
-.shop-checkout-bar { display: none; }
-
 /* Category filter chips leading the shop — multi-select, "All" is the default (active = teal). */
 .shop-cat-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px; }
 .shop-cat-chip {
@@ -5234,7 +5231,6 @@ a.tier-media-badge:hover .tier-media-badge-ext { color: var(--c-teal); border-co
 .paybox-shop-qty { font-size: 12px; font-weight: bold; color: var(--text); min-width: 14px; text-align: center; }
 .paybox-suggestion-item { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 12px; overflow-wrap: anywhere; }
 .paybox-suggestion-add { flex: 0 0 auto; margin-left: auto; padding: 6px 0 6px 8px; font-size: 12px; font-weight: bold; }
-.paybox-nft-suggestion { display: block; margin: 4px 0 0 auto; padding: 6px 0 6px 8px; font-size: 12px; font-weight: bold; }
 .paybox-nft-list { margin: 4px 0 2px; }
 .paybox-nft-row { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: bold; color: var(--c-teal); margin: 2px 0; overflow-wrap: anywhere; }
 /* A checkout row's name with its unit price below (selected and suggested rows, Defifa cart). */
@@ -6346,15 +6342,6 @@ select.create-input-auto { width: auto; max-width: 100%; }
   .shop-cat-chips::-webkit-scrollbar { display: none; }
   .shop-cat-chip { flex: 0 0 auto; }
 
-  /* Checkout bar — fixed to the bottom while shopping; jumps up to the Pay card (above the tabs). */
-  .shop-checkout-bar.shown {
-    display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
-    margin: 0; border: none; border-top: 2px solid var(--c-black);
-    background: var(--c-green); color: var(--card-bg);
-    font-family: inherit; font-size: 15px; font-weight: bold; letter-spacing: 0.5px;
-    padding: 15px; cursor: pointer; text-align: center;
-  }
-  .shop-checkout-bar.shown:active { background: var(--c-green-light); color: var(--c-black); }
 }
 
 /* Split lock row (create-flow parity): checkbox + date under the split row. */

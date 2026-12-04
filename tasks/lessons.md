@@ -41,3 +41,5 @@
 - **Compute earned shop credits from the actual payment and selected basket.** Existing credits lower the amount due at checkout. The net credit receipt uses the full fresh funds delivered minus full selected item costs, and requires evidence that the selected terminal will call the shop hook.
 
 - **Keep the payer’s entered amount separate from a cart-generated amount.** Cart edits consume the entered budget and leave other affordable items available. Revalidate the selected basket’s terms before accepting an Add or reviewing a payment, and retain the displayed rows and artwork while that check runs.
+
+- **Keep checkout actions close to the selection they change.** Each suggestion has its own Add. Select items from inventory into the shared pay card and verify the mobile layout after removing duplicate controls.
