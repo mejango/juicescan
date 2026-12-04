@@ -485,3 +485,18 @@ Chromium measured eight selected and eight suggested frames at 56px square on a 
 ### Review
 
 All 166 mounted payment, cart and Defifa tests passed. Four Playwright viewport projects passed, and Chromium showed “3 USD” for one item and “2 USD each” for two discounted items paid in ETH. The amount field stayed at 0.0191 ETH through Add and Add all. Independent review verified that unknown pricing and other collections omit the subtitle and a verified currency ID 0 keeps its own display identity. The source, transaction inventory and production bundle checks passed.
+
+## Additional suggestions for a retained checkout cart
+
+## Plan refinement
+
+- **Objective:** After adding, removing, or manually selecting items, use the payer's entered amount to suggest only additional affordable quantities under “Paying could also get you”. Preserve the amount through cart-only edits and keep existing choices visible while refreshed quotes settle.
+- **System fit:** The cart owns selected quantities and collection identity. The hook's pricing, credits and remaining stock determine a valid combined selection. Checkout owns the quote bound to the exact payment inputs.
+- **Reuse and simplicity:** Seed the existing highest-price-first suggestion calculation with selected quantities, consuming stock, quantity cap, funds and eligible credits once. Reuse the existing route, metadata, UI and stale-click checks.
+- **Evidence and unknowns:** Cart and account changes can invalidate old terms. Exact-payment collections need the combined set to satisfy the hook. An explicit pricing currency ID 0 requires a verified conversion for a currency 1 payment. Check which transient renders replace stable selection rows.
+- **Verification:** Exercise add, remove and amount-edit on a retained cart, manual selections, same-tier top-ups, exact payments, split credit eligibility, stock changes, quantity cap and missing price feed. Observe stable checkout feedback through a cart-only edit and verify fresh quote identity before review.
+- **Resource budget:** Reuse mounted checkout and browser fixtures, compare behavior from the starting commit, and run the standard release checks before merge.
+- **Credit receipt:** Replace the pay card's projected and selected remainder copy with a positive net increase in shop credits for the current selection, including a verified empty-cart payment. In shop pricing units this is fresh value the hook receives less the full discounted selected subtotal. Preserve the confirmation's entered amount and checks.
+- [ ] Fix retained cart pricing, suggestions and quote transitions.
+- [ ] Verify credit receipts against selected and empty carts, with success and failure cases.
+- [ ] Review and verify the behavior.
