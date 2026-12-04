@@ -15,6 +15,13 @@ export var SPLIT_SALES_TOKEN_CREDIT_OFF = 'Tokens are only issued for what stays
 // A payout or reserved split with no project, hook or beneficiary pays whoever sends the distribution:
 // JBMultiTerminal and JBController both fall back to the message sender. Every form and list names it this way.
 export var CALLER_RECIPIENT_LABEL = 'Distribution caller';
+// The line under that choice. Reserved tokens can be distributed by anyone; JBMultiTerminal checks SEND_PAYOUTS
+// when the ruleset's ownerMustSendPayouts is set. A payout whose flag was not read (not a boolean) claims neither.
+export function callerRecipientHint(isPayout, ownerMustSendPayouts) {
+  var base = 'Goes to whoever sends this distribution';
+  if (!isPayout || ownerMustSendPayouts === false) return base + ' permissionlessly';
+  return ownerMustSendPayouts === true ? base + ' with payout permission' : base;
+}
 
 export var SPLITS_TOTAL = 1000000000; // 1e9
 

@@ -43,6 +43,20 @@ describe('Sticky in the split editor', () => {
     expect(buildSplitsEditPayload(rows).splits[0]).toMatchObject({ projectId: 7n, preferAddToBalance: true });
   });
 
+  it('lists Distribution caller last and says who can send the distribution', () => {
+    const SENDER = 'Goes to whoever sends this distribution';
+    const hint = (extra) => {
+      const { box } = editor(extra);
+      expect([...box.querySelector('.create-split-typesel').options].map((o) => o.textContent)).toEqual(['Address', 'Project', 'Hook', 'Distribution caller']);
+      choose(box.querySelector('.create-split-typesel'), 'caller');
+      return [...box.querySelectorAll('.splits-edit-hint')].find((node) => node.style.display !== 'none' && node.textContent.startsWith(SENDER)).textContent;
+    };
+    expect(hint()).toBe(SENDER + ' permissionlessly'); // reserved group
+    expect(hint({ allowProjectBalanceMode: true, ownerMustSendPayouts: false })).toBe(SENDER + ' permissionlessly');
+    expect(hint({ allowProjectBalanceMode: true, ownerMustSendPayouts: true })).toBe(SENDER + ' with payout permission');
+    expect(hint({ allowProjectBalanceMode: true })).toBe(SENDER); // payout rule not read
+  });
+
   it('sends the distributor, the Sticky token and the group', () => {
     const { box, rows } = editor();
     choose(box.querySelector('select'), 'hook');

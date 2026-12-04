@@ -118,6 +118,30 @@ describe('Sticky launch checks', () => {
   });
 });
 
+describe('Distribution caller in the recipient picker', () => {
+  const SENDER = 'Goes to whoever sends this distribution';
+  const hint = (host) => host.querySelector('.create-split-lphint').textContent;
+  it('comes last and says who can send the distribution', () => {
+    const reserved = picker({ type: 'caller' }, { isReserved: true });
+    expect([...reserved.querySelector('.create-split-typesel').options].map((o) => o.textContent)).toEqual(['Address', 'Project', 'Hook', 'Distribution caller']);
+    expect(hint(reserved)).toBe(SENDER + ' permissionlessly');
+    expect(hint(picker({ type: 'caller' }, { isPayout: true, ownerMustSendPayouts: false }))).toBe(SENDER + ' permissionlessly');
+    expect(hint(picker({ type: 'caller' }, { isPayout: true, ownerMustSendPayouts: true }))).toBe(SENDER + ' with payout permission');
+    // A payout whose rule is not known claims neither.
+    expect(hint(picker({ type: 'caller' }, { isPayout: true }))).toBe(SENDER);
+  });
+  it('reads the payout rule from the stage, for percent, fixed and per-token payouts', () => {
+    const { payoutRow, payoutKindRow } = __test;
+    const rec = () => ({ type: 'caller', address: '', percent: 100, amountEth: '1' });
+    const stage = (owner) => ({ ownerMustSendPayouts: owner, payoutRecipients: [], payoutByKind: {} });
+    const kind = { key: 'eth', symbol: 'ETH' };
+    [[false, SENDER + ' permissionlessly'], [true, SENDER + ' with payout permission']].forEach(([owner, text]) => {
+      expect(hint(payoutRow(stage(owner), rec(), 0, 'percent', () => {}, null))).toBe(text);
+      expect(hint(payoutKindRow({ mode: 'unlimited', recipients: [] }, kind, rec(), 0, () => {}, null, stage(owner)))).toBe(text);
+      expect(hint(payoutKindRow({ mode: 'limited', recipients: [] }, kind, rec(), 0, () => {}, null, stage(owner)))).toBe(text);
+    });
+  });
+});
 
 it('requires an address when a per-chain caller override is switched to a wallet', () => {
   const rec = { type: 'caller', address: '', percent: 100 };

@@ -336,3 +336,19 @@ jango, 2026-11-15: "1. add to juicescan. 2. lets add to juicescan."
 The project and account feeds use the indexed terminal caller, transaction sender, token beneficiary and source project markers. A direct payment identifies the payer. Intermediated payments identify the route. Zero issuance uses neutral beneficiary wording unless a matched buyback remint establishes delivery. Unknown roles stay unattributed. Multiple payments only share attribution and memo when those agree. All roles derive from fields already available in Bendystraw without requesting transaction receipts.
 
 Independent review covered historical activity records, transaction grouping and address navigation. Regression tests exercise direct, gifted, routed, fee-funded, zero-issuance, mixed-memo and legacy rows. Browser coverage checks both account links and responsive layout at four widths.
+
+## Distribution caller selection copy
+
+## Plan refinement
+
+- **Objective:** Match the requested caller explanation on create and edit and confirm the option appears last.
+- **System fit:** The current stage or verified onchain payout rules determine whether anyone can send a payout. Reserved distributions are permissionless.
+- **Reuse and simplicity:** Use one help-text owner next to the shared caller label for both existing forms.
+- **Evidence and unknowns:** Both source menus already place the caller last. The core terminal checks SEND_PAYOUTS when ownerMustSendPayouts is set.
+- **Verification:** Check both menu orders, exact help text, the payout restriction and existing split tests; inspect the diff before merging after CI.
+- **Resource budget:** Focus on the two existing hints and their current stage and ruleset inputs.
+- [x] Verify both forms against their menu order and ruleset-specific copy.
+
+### Review
+
+The create and edit menus both list the caller last. The two focused UI suites passed all 22 tests. They cover reserved splits, permissionless payouts, restricted payouts and an unknown rule. Reviewed the draft flag and the edit chain’s existing ruleset read.
