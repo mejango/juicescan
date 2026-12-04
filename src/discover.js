@@ -1663,14 +1663,6 @@ export function makeNftCart() {
       if (!Object.keys(sel).length) source = '';
       changed(id, added);
     },
-    // Suggested quantities, added to what the cart already holds with one notification that carries no item id.
-    // Another collection's cart is left alone.
-    addSuggested: function (entries, shop) {
-      if (!entries.length || !matches(shop)) return;
-      source = nftCollectionKey(shop);
-      entries.forEach(function (entry) { sel[entry.id] = (sel[entry.id] || 0) + entry.qty; });
-      changed();
-    },
     entries: function () { return sel; },
     matches: matches,
     sourceChainId: function () { return source ? Number(source.split(':')[0]) : null; },
@@ -1968,24 +1960,6 @@ export function renderShopSection(project, shop, cart) {
     if (_activeDetail) _activeDetail.shopFocus = focusTier;
   }).catch(function (error) { if (wrap.isConnected) { body.className = 'detail-card-body owners-empty'; if (error && error.chunkFailed) { body.textContent = CHUNK_FAILED_TEXT + ' '; body.appendChild(chunkReloadButton()); } else body.textContent = errMessage(error, 'Could not verify NFT inventory.') + ' Reload to try again.'; } });
 
-  // Mobile checkout bar — on phones the Pay card (where the purchase is completed) is a separate stacked
-  // section above the tabs, so once items are in the cart show a bar that scrolls up to it. Hidden on
-  // desktop, where the Pay card sits in the always-visible left column beside the shop.
-  var checkoutBar = el('button', 'shop-checkout-bar');
-  checkoutBar.addEventListener('click', function () {
-    var pay = document.querySelector('.project-detail-left .paybox') || document.querySelector('.paybox');
-    if (pay) pay.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
-  function updateCheckout() {
-    if (!wrap.isConnected) return;
-    var entries = cart ? cart.entries() : {};
-    var n = 0; for (var k in entries) n += entries[k];
-    checkoutBar.textContent = 'Checkout | ' + n + ' item' + (n === 1 ? '' : 's');
-    checkoutBar.classList.toggle('shown', n > 0);
-  }
-  if (cart) cart.subscribe(updateCheckout);
-  updateCheckout();
-  wrap.appendChild(checkoutBar);
   onEffectiveAccountChange(function () { if (wrap.isConnected) showCredits(resolvedShop); });
   return wrap;
 }
@@ -10669,13 +10643,13 @@ export function renderPayCard(project, cart) {
           .concat(suggestion.entries.map(function (entry) { return terms(entry.id, entry.qty); }));
         return [pricing.currency, pricing.decimals, quote.pricePerUnit, shop.configFlags?.preventOverspending, ...rows].join('|');
       }
-      // Adds one row (its tier id) or every remaining row to the cart the offer was worked out for. Any cart change
-      // redraws the feedback, so a second click or a click on an older row finds its slot detached.
+      // Adds one row (its tier id) to the cart the offer was worked out for. Any cart change redraws the feedback,
+      // so a second click or a click on an older row finds its slot detached.
       var checkingTerms = !!(state.nftCreditsLoading || state.nftRoutesLoading);
       function accept(id) {
         if (state.nftCreditsLoading || state.nftRoutesLoading) return;
-        var adding = id == null ? remaining : remaining.filter(function (entry) { return entry.id === id; });
-        if (slot.parentNode !== feedback || !card.isConnected || !adding.length || JSON.stringify(cart.entries()) !== heldKey) return;
+        var entry = remaining.find(function (row) { return row.id === id; });
+        if (slot.parentNode !== feedback || !card.isConnected || !entry || JSON.stringify(cart.entries()) !== heldKey) return;
         if (Date.now() - shop.stockCheckedAt > 30000) {
           pendingSuggestion = { key: key, terms: offerTerms(), id: id, at: Date.now() };
           slot.textContent = 'Refreshing shop availability…';
@@ -10683,19 +10657,12 @@ export function renderPayCard(project, cart) {
           return;
         }
         state.tokenTouched = true;
-        cart.addSuggested(adding, shop);
+        cart.set(id, cart.get(id, shop) + entry.qty, shop);
       }
       if (pendingSuggestion && !checkingTerms) {
         var pending = pendingSuggestion;
         pendingSuggestion = null;
         if (Date.now() - pending.at <= 30000 && pending.key === key && pending.terms === offerTerms()) { accept(pending.id); return; }
-      }
-      function addButton(cls, text, id) {
-        var button = el('button', 'paybox-shop-all ' + cls); button.type = 'button';
-        button.disabled = checkingTerms;
-        button.textContent = text;
-        button.addEventListener('click', function () { accept(id); });
-        return button;
       }
       slot.className = 'paybox-nft-summary';
       var heading = el('div', 'paybox-yg-label'); heading.textContent = 'Paying could also get you';
@@ -10709,14 +10676,16 @@ export function renderPayCard(project, cart) {
         var fallback = el('span', 'shop-tier-ph'); fallback.textContent = '#' + entry.id;
         thumb.appendChild(fallback);
         var title = entry.qty + ' × ' + (cart.name(entry.id, shop) || ('Item ' + entry.id));
-        var add = addButton('paybox-suggestion-add', 'Add', entry.id);
+        var add = el('button', 'paybox-shop-all paybox-suggestion-add'); add.type = 'button';
+        add.disabled = checkingTerms;
+        add.textContent = 'Add';
+        add.addEventListener('click', function () { accept(entry.id); });
         add.setAttribute('aria-label', 'Add ' + title);
         row.append(thumb, checkoutTierText(title, entry.qty, shop, entry.id, chainId), add);
         items.appendChild(row);
         var image = cart.image(entry.id, shop);
         if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');
       });
-      slot.appendChild(addButton('paybox-nft-suggestion', 'Add all'));
       slot.hidden = false;
     });
   }

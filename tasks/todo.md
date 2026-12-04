@@ -504,3 +504,20 @@ All 166 mounted payment, cart and Defifa tests passed. Four Playwright viewport 
 ### Review
 
 Reproduced the amount falling from 0.0071 ETH to 0.005 ETH on removal, followed by missing suggestions after editing it to 0.0091 ETH. Independent Chromium checks at 320px and 1280px verified the amount, retained artwork, per-row Add, Add all and the correct signed minimum after refresh. The receipt showed 4.1, 2.1 and 0.1 USD of new credit as items were added, and disappeared at exact cost. Independent economics and mounted checks covered reserves owed to the collection, missing and custom price oracles, pending credit changes, amount edits and repricing of a held tier. The production bundle, source checks and transaction inventory passed.
+
+## Individual Add for suggested checkout items
+
+## Plan refinement
+
+- **Objective:** Remove the Add all control and the fixed inventory Checkout banner. Each row still adds that item's displayed quantity and preserves the payer's amount.
+- **System fit:** The suggestion renderer owns its buttons. The inventory banner only scrolls to the pay card, which remains reachable in the normal page flow. The existing cart, hook checks and wallet review continue to own payment state and authority.
+- **Reuse and simplicity:** Reuse each row’s Add and remove presentation and selection branches used solely by the bulk action.
+- **Evidence and unknowns:** Today the renderer creates an extra button even for a single tier. Several mounted regression tests use it to build baskets.
+- **Verification:** Exercise multiple rows and a final single row, a stale click, and the refreshed minimum and credits using individual additions. Select inventory and confirm the pay card shows it with no bottom banner at phone and desktop sizes. Run the mounted suite and release checks.
+- **Resource budget:** Limit source changes to suggestion controls and the inventory banner with its orphaned styling. Migrate existing tests, review the diff, and merge after CI.
+- [x] Remove the bulk action and verify individual Add.
+- [x] Delete the inventory checkout banner and verify the shared pay card at responsive sizes.
+
+### Review
+
+126 mounted payment, cart and inventory tests passed. The final per-row cart update also passed 10 focused tests. Chromium at 320px and 1280px verified individual additions, exact quantities, retained payment, accurate credits and the refreshed confirmation. Four Playwright configurations verified that inventory changes update the pay card without a fixed Checkout banner. Source, transaction inventory and bundle checks passed.

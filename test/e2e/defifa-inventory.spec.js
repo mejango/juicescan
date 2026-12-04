@@ -171,6 +171,7 @@ test('fixture native cart uses shared Pay preview, mixed prices, and balance fun
   await orange.getByRole('button', { name: '+', exact: true }).click();
   await expect(native.locator('input[aria-label="Selected NFT amount"]')).toHaveValue('0.0000060 ETH');
   await expect(native.locator('.paybox-nft-label')).toHaveText('Orange Team ×2');
+  await expect(page.getByRole('button', { name: /^Checkout\b/, includeHidden: true })).toHaveCount(0);
   await expect(page.locator('.paybox-shop-item').nth(1).locator('.paybox-shop-qty')).toHaveText('2');
   await page.locator('.paybox-shop-thumb').first().click();
   await expect(page.locator('.shop-tier[data-tier-id="1"] .shop-tier-qty')).toHaveText('1');
