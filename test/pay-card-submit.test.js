@@ -12,7 +12,7 @@ import { getAddress } from '../src/abi-registry.js';
 import { buildUserPayMetadata, PAY_QUOTE_FAILED_MESSAGE, PAY_SWAP_QUOTE_FAILED_MESSAGE } from '../src/pay-prepare.js';
 import { hookMetadataId } from '../src/hook-metadata.js';
 import { decodeAbiParameters, encodeErrorResult } from 'viem';
-import { makeNftCart, readActiveShopHook, renderPayCard, renderShopSection } from '../src/discover.js';
+import { makeNftCart, suggestNftCart, readActiveShopHook, renderPayCard, renderShopSection } from '../src/discover.js';
 
 const NATIVE = '0x000000000000000000000000000000000000EEEe';
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
@@ -43,8 +43,11 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ measureText: () => ({ width: 40 }) });
 });
 
+function mountPayCard(payCard) {
+  document.body.append(payCard, payCard.shopPreview);
+}
 async function card(id) {
-  document.body.append(renderPayCard({ id, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false }));
+  mountPayCard(renderPayCard({ id, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false }));
   await vi.waitFor(() => expect(document.querySelector('.paybox-amount-row').hidden).toBe(false));
   await vi.waitFor(() => expect(runtime.contractRead.mock.calls.some(([c]) => c.functionName === 'accountingContextsOf')).toBe(true));
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -73,22 +76,34 @@ it('requires an explicit replacement token even if the project accepts only one 
 });
 
 it('sends prepareUserPay metadata and minimum to the terminal for exactly the reviewed amount', async () => {
-  runtime.prepare.mockResolvedValue(prepared('0xaa', 900n));
+  const minimum = 135_723_699_999_999_999_999n;
+  runtime.prepare.mockResolvedValue({ metadata: '0xaa', minReturnedTokens: minimum,
+    preview: { beneficiaryTokenCount: 137_094_500_000_000_000_000n, reservedTokenCount: 84_025_700_000_000_000_000n } });
   await card(601); type('1');
   await vi.waitFor(() => expect(runtime.prepare).toHaveBeenCalledTimes(1));
   expect(runtime.prepare.mock.lastCall[1]).toMatchObject({ chainId: 8453, terminal, projectId: 601n, token: NATIVE, amount: 10n ** 18n, beneficiary: runtime.account, slippageBps: 100n, tiers: undefined });
   await vi.waitFor(() => expect(document.querySelector('.paybox-yg-val').textContent).not.toBe('…'));
+  expect(document.querySelector('.paybox-yg-label').textContent).toBe('You get at least');
+  expect(document.querySelector('.paybox-yg-val').textContent).toBe('135.7236 tokens');
+  expect(document.querySelector('.paybox-feedback .paybox-splits')).toBeNull();
   await review(); confirmButton().click();
   await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
   const tx = runtime.execute.mock.lastCall[0];
   expect(tx.address).toBe(terminal);
   expect(tx.functionName).toBe('pay');
-  expect(tx.args).toEqual([601n, NATIVE, 10n ** 18n, runtime.account, 900n, '', '0xaa']);
+  expect(tx.args).toEqual([601n, NATIVE, 10n ** 18n, runtime.account, minimum, '', '0xaa']);
   expect(tx.value).toBe(10n ** 18n);
   expect(tx.tokenAddr).toBeNull();
   // One hold per payment to the project, and the previous build's per-route holds still refuse a second send.
   expect(tx.holdScope).toBe('project-601');
   expect(tx.holdLegacyTargets).toEqual([terminal, registry]);
+});
+
+it('shows a zero floor when the quote previews tokens but the terminal guarantees zero', async () => {
+  runtime.prepare.mockResolvedValue(prepared('0xaa', 0n));
+  await card(797); type('1');
+  await quoted('0 tokens');
+  expect(document.querySelector('.paybox-yg-label').textContent).toBe('You get at least');
 });
 
 it('quotes the router the project lists too, and pays whichever gives the payer more', async () => {
@@ -97,6 +112,7 @@ it('quotes the router the project lists too, and pays whichever gives the payer 
   await card(603); type('1');
   await vi.waitFor(() => expect(runtime.prepare.mock.calls.map(([, args]) => args.terminal).sort()).toEqual([terminal, registry].sort()));
   await vi.waitFor(() => expect(document.querySelector('.paybox-yg-val').textContent).not.toBe('…'));
+  expect(document.querySelector('.paybox-amount-hint').textContent).not.toContain('About');
   await review(); confirmButton().click();
   await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
   const tx = runtime.execute.mock.lastCall[0];
@@ -122,6 +138,7 @@ async function directUsdc(id) {
   await card(id); type('25');
   await vi.waitFor(() => expect(runtime.prepare).toHaveBeenCalledTimes(1));
   expect(runtime.prepare.mock.lastCall[1]).toMatchObject({ token: USDC, amount: 25_000_000n, terminal });
+  expect(document.querySelector('.paybox-amount-hint').textContent).toMatch(/^Balance:/);
   await vi.waitFor(() => expect(document.querySelector('.paybox-yg-val').textContent).not.toBe('…'));
   await review(); confirmButton().click();
   await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
@@ -193,7 +210,7 @@ it('blocks a payment whose swap quote failed and offers one inline Retry', async
   quotable = true;
   retry().click();
   await vi.waitFor(() => expect(runtime.prepare.mock.calls.length).toBeGreaterThan(calls));
-  await quoted('7.00');
+  await quoted('7 tokens');
   expect(retry()).toBeFalsy();
   await review(); confirmButton().click();
   await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
@@ -203,7 +220,7 @@ it('blocks a payment whose swap quote failed and offers one inline Retry', async
 it('says inline, with Retry, when only the fallback minimum could be set, and still pays in one confirmation', async () => {
   runtime.prepare.mockResolvedValueOnce({ ...prepared('0x04', 6n * 10n ** 18n), quoteFailed: true }).mockResolvedValue(prepared('0x05', 7n * 10n ** 18n));
   await card(612); type('1');
-  await quoted('6.00');
+  await quoted('6 tokens');
   const line = () => [...document.querySelectorAll('.paybox-yg-row')].find(r => r.textContent.includes(PAY_QUOTE_FAILED_MESSAGE));
   const retry = () => line() && [...line().querySelectorAll('button')].find(b => b.textContent === 'Retry');
   expect(retry()).toBeTruthy();
@@ -224,10 +241,10 @@ it('says so even when the fallback-minimum payment issues no tokens', async () =
 it('drops the fallback-minimum line once Retry quotes the pool', async () => {
   runtime.prepare.mockResolvedValueOnce({ ...prepared('0x04', 6n * 10n ** 18n), quoteFailed: true }).mockResolvedValue(prepared('0x05', 7n * 10n ** 18n));
   await card(613); type('1');
-  await quoted('6.00');
+  await quoted('6 tokens');
   const retry = () => [...document.querySelectorAll('.paybox-yg-row button')].find(b => b.textContent === 'Retry');
   retry().click();
-  await quoted('7.00');
+  await quoted('7 tokens');
   expect(document.body.textContent).not.toContain(PAY_QUOTE_FAILED_MESSAGE);
   expect(retry()).toBeFalsy();
 });
@@ -260,7 +277,7 @@ it('does not send when the amount changes after review', async () => {
 
 async function routedUsdc(id, metadata) {
   terminals = [terminal, registry];
-  runtime.prepare.mockResolvedValue(prepared(metadata, 5n * 10n ** 18n));
+  runtime.prepare.mockResolvedValue({ ...prepared(metadata, 5n * 10n ** 18n), routerConvertsCurrency: true });
   await card(id);
   const usdcOption = () => [...document.querySelectorAll('select option')].find(o => o.textContent.includes('USDC'));
   await vi.waitFor(() => expect(usdcOption()).toBeTruthy());
@@ -269,6 +286,7 @@ async function routedUsdc(id, metadata) {
   select.dispatchEvent(new Event('change'));
   type('100'); await quoted('5');
   expect(runtime.prepare.mock.lastCall[1]).toMatchObject({ terminal: registry, token: USDC.toLowerCase(), amount: 100_000_000n });
+  expect(document.querySelector('.paybox-amount-hint').textContent).toContain('About $100.00');
 }
 
 it('adds the router Permit2 allowance to the prepared metadata of a routed payment', async () => {
@@ -306,7 +324,10 @@ it('does not send a routed payment whose inputs changed while the signature was 
   await review(); confirmButton().click();
   await vi.waitFor(() => expect(runtime.sign).toHaveBeenCalledTimes(1));
   runtime.prepare.mockRejectedValue(new Error('JBPrices_PriceFeedNotFound'));
-  type('1'); await quoted('preview unavailable');
+  type('1');
+  expect(document.querySelector('.paybox-amount-hint').textContent).not.toContain('About');
+  await quoted('preview unavailable');
+  expect(document.querySelector('.paybox-amount-hint').textContent).not.toContain('About');
   signature.resolve('0x' + '11'.repeat(65)); await settle(50);
   expect(runtime.execute).not.toHaveBeenCalled();
 });
@@ -657,6 +678,8 @@ it('credits read failure blocks checkout amount', async () => {
   expect(payButton().disabled).toBe(true);
   retry.resolve(0n);
   await vi.waitFor(() => expect(amount.value).toBe('0.01'));
+  expect(document.querySelector('.paybox-nft-summary').textContent).toContain('Items');
+  expect(document.querySelector('.paybox-nft-summary').textContent).not.toContain('Amount due');
   expect(document.querySelector('.paybox-feedback').textContent).not.toContain('Could not read your NFT credits');
   expect(payButton().disabled).toBe(false);
 });
@@ -687,7 +710,7 @@ function twoChainShop({ opInventory }) {
   return creditReads;
 }
 async function twoChainCard(id) {
-  document.body.append(renderPayCard({ id, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
+  mountPayCard(renderPayCard({ id, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
     idByChain: { 8453: id, 10: id + 1 }, chains: [{ id: 8453, name: 'Base' }, { id: 10, name: 'Optimism' }] }));
   await vi.waitFor(() => expect(document.querySelector('.paybox-amount-row').hidden).toBe(false));
   await vi.waitFor(() => expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(2));
@@ -756,7 +779,7 @@ it('reads the selected chain’s shop even when the home chain’s items cannot 
     if (call.functionName === 'tiersOf' && call.fixtureChainId === 8453) throw new Error('RPC unavailable');
     return base(call);
   });
-  document.body.append(renderPayCard({ id: 654, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
+  mountPayCard(renderPayCard({ id: 654, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
     idByChain: { 8453: 654, 10: 655 }, chains: [{ id: 10, name: 'Optimism' }, { id: 8453, name: 'Base' }] }));
   await vi.waitFor(() => expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(2), { timeout: 5000 });
   document.querySelector('.paybox-shop-item .paybox-shop-thumb').click(); // Optimism's own item, from Optimism's strip
@@ -767,7 +790,7 @@ it('reads the selected chain’s shop even when the home chain’s items cannot 
 it('keeps a cart of unknown origin out of every checkout', async () => {
   twoChainShop({ opInventory: inventory => inventory });
   const cart = makeNftCart(); cart.set(1, 1); // an id with no collection behind it
-  document.body.append(renderPayCard({ id: 656, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
+  mountPayCard(renderPayCard({ id: 656, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
     idByChain: { 8453: 656, 10: 657 }, chains: [{ id: 8453, name: 'Base' }, { id: 10, name: 'Optimism' }] }, cart));
   await vi.waitFor(() => expect(feedbackText()).toContain('Your cart is from a different collection.'), { timeout: 5000 });
   await settle(600);
@@ -808,6 +831,32 @@ it('keeps an ordinary payment’s open review when the shop finishes loading', a
   expect(() => runtime.execute.mock.lastCall[0].assertWriteState()).not.toThrow();
 });
 
+it('starts Pay with the verified cart price when an item is added while entering a separate top-up', async () => {
+  const shop = liveShop();
+  await shopCard(812, makeNftCart());
+  const mode = document.querySelector('.paybox-mode');
+  mode.value = 'addbalance'; mode.dispatchEvent(new Event('change'));
+  type('4');
+  const credits = deferred(); shop.credits = credits.promise;
+  const preview = document.querySelector('.paybox-shop');
+  expect(preview.style.display).not.toBe('none');
+  preview.querySelector('.paybox-shop-thumb').click();
+  expect(mode.value).toBe('pay');
+  const amount = document.querySelector('.paybox-amount');
+  expect(amount.value).toBe('');
+  credits.resolve(2n * 10n ** 15n);
+  await vi.waitFor(() => expect(amount.value).toBe('0.008'));
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
+    projectId: 812n, amount: 8n * 10n ** 15n, tiers: { tierIdsToMint: [1n] },
+  }));
+  mode.value = 'addbalance'; mode.dispatchEvent(new Event('change'));
+  type('2');
+  preview.querySelector('.paybox-shop-stepbtn').click();
+  expect(mode.value).toBe('addbalance');
+  expect(amount.value).toBe('2');
+  expect(runtime.execute).not.toHaveBeenCalled();
+});
+
 it('keeps Add to balance usable when another chain’s shop cannot be read', async () => {
   twoChainShop({ opInventory: () => { throw new Error('RPC unavailable'); } });
   await twoChainCard(658);
@@ -828,7 +877,7 @@ it('keeps an open review on another chain when the home chain’s items finish l
   runtime.inventory.mockImplementation(async (client, args) => (Number(args.chainId) === 8453 && args.tierLimit !== 1
     ? homeItems.promise.then(() => inventoryOf(client, args)) : inventoryOf(client, args)));
   const cart = makeNftCart(); cart.set(1, 1, { chainId: 10, hook: HOOK_OP });
-  document.body.append(renderPayCard({ id: 660, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
+  mountPayCard(renderPayCard({ id: 660, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false,
     idByChain: { 8453: 660, 10: 661 }, chains: [{ id: 10, name: 'Optimism' }, { id: 8453, name: 'Base' }] }, cart));
   await vi.waitFor(() => expect(runtime.prepare.mock.calls.some(([, args]) => args.projectId === 661n && args.tiers?.metadataIdTarget === ID_TARGET_OP)).toBe(true), { timeout: 5000 });
   await vi.waitFor(() => expect(payButton().disabled).toBe(false));
@@ -861,6 +910,7 @@ function liveShop() {
       case 'maxTierIdOf': return BigInt(live.tiers.length);
       case 'tiersOf': return live.tiers;
       case 'payCreditsOf': return live.credits;
+      case 'flagsOf': return { preventOverspending: !!live.preventOverspending };
       case 'pricePerUnitOf': return 10n ** BigInt(call.args[3]);
       default: return base(call);
     }
@@ -870,7 +920,7 @@ function liveShop() {
   return live;
 }
 async function shopCard(id, cart) {
-  document.body.append(renderPayCard({ id, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false }, cart));
+  mountPayCard(renderPayCard({ id, chainId: 8453, ruleset: { start: 0, weight: 10n ** 18n }, isRevnet: false }, cart));
   await vi.waitFor(() => expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(2), { timeout: 5000 });
   await vi.waitFor(() => expect(runtime.contractRead.mock.calls.some(([c]) => c.functionName === 'accountingContextsOf')).toBe(true));
   await settle(0);
@@ -883,6 +933,123 @@ async function addFirstItem() {
   await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1].tiers?.tierIdsToMint).toEqual([1n]), { timeout: 5000 });
   await settle(50); // the quote lands
 }
+it('adds suggested items only on click and reviews the original payment including the remaining shop credit', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.tiers = TIERS.map(t => ({ ...t, remainingSupply: 1 }));
+  shop.credits = 2n * 10n ** 15n;
+  await shopCard(851, cart);
+  type('0.052');
+  const suggestion = () => document.querySelector('.paybox-nft-suggestion');
+  await vi.waitFor(() => expect(suggestion()?.textContent).toBe('Add suggested items'));
+  expect(suggestion().parentElement.textContent).toMatch(/1 × .+, 1 × .+/);
+  expect(suggestion().parentElement.textContent).toContain('0.014 ETH additional project payment (earns shop credit)');
+  expect(cart.entries()).toEqual({});
+  expect(runtime.execute).not.toHaveBeenCalled();
+  suggestion().click();
+  expect(cart.entries()).toEqual({ 1: 1, 2: 1 });
+  expect(suggestion()).toBeNull();
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
+    amount: 52n * 10n ** 15n, tiers: { tierIdsToMint: [1n, 2n] },
+  }));
+  const summary = document.querySelector('.paybox-nft-summary');
+  expect(summary.textContent).toContain('Additional project payment (earns shop credit)0.014 ETH');
+  expect(document.querySelector('.paybox-amount').value).toBe('0.052');
+  await reviewed();
+  expect(runtime.execute).not.toHaveBeenCalled();
+  confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const tx = runtime.execute.mock.lastCall[0];
+  expect(tx.args[2]).toBe(52n * 10n ** 15n);
+  const readsBeforeReceipt = runtime.contractRead.mock.calls.filter(([call]) => call.functionName === 'tiersOf').length;
+  shop.tiers = shop.tiers.map(t => ({ ...t, remainingSupply: 0 }));
+  tx.onSuccess('Payment confirmed', { chainId: 8453 });
+  expect(cart.entries()).toEqual({});
+  type('0.052');
+  await vi.waitFor(() => expect(runtime.contractRead.mock.calls.filter(([call]) => call.functionName === 'tiersOf').length).toBeGreaterThan(readsBeforeReceipt));
+  await quoted('900');
+  expect(suggestion()).toBeNull();
+});
+
+it.each([false, true])('rechecks an expired suggestion on click, changed stock %s', async changed => {
+  const shop = liveShop(), cart = makeNftCart();
+  await shopCard(changed ? 854 : 855, cart);
+  type('0.075');
+  const suggestion = () => document.querySelector('.paybox-nft-suggestion');
+  await vi.waitFor(() => expect(suggestion()).toBeTruthy());
+  const old = suggestion();
+  if (changed) shop.tiers = [TIERS[0], { ...TIERS[1], remainingSupply: 0 }];
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 31000);
+  try {
+    old.click();
+    if (changed) {
+      await vi.waitFor(() => expect(suggestion()?.parentNode.textContent).toContain('7 × Item 1'));
+      expect(cart.entries()).toEqual({});
+      suggestion().click();
+      expect(cart.entries()).toEqual({ 1: 7 });
+    } else {
+      await vi.waitFor(() => expect(cart.entries()).toEqual({ 1: 1, 2: 2 }));
+      expect(document.querySelector('.paybox-amount').value).toBe('0.075');
+      document.querySelectorAll('.paybox-shop-item')[1].querySelector('.paybox-shop-stepbtn').click();
+      await vi.waitFor(() => expect(document.querySelector('.paybox-amount').value).toBe('0.04'));
+      expect(document.querySelector('.paybox-nft-summary').textContent).not.toContain('Additional project payment');
+    }
+    expect(runtime.execute).not.toHaveBeenCalled();
+    const stockReads = runtime.contractRead.mock.calls.map(([c]) => c).filter(c => c.functionName === 'tiersOf');
+    expect(stockReads.length).toBeGreaterThanOrEqual(2);
+    expect(stockReads.every(c => c.blockNumber === 1n)).toBe(true);
+  } finally { clock.mockRestore(); }
+});
+
+it('uses the verified currency conversion for item choice and the additional payment', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.pricing = { currency: 2, decimals: 6 };
+  shop.tiers = TIERS.map((t, i) => ({ ...t, price: BigInt(i + 1) * 1_000_000n, remainingSupply: 1 }));
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => call.functionName === 'pricePerUnitOf' ? Promise.resolve(2n * 10n ** 15n) : base(call));
+  await shopCard(856, cart);
+  type('0.009');
+  const button = () => document.querySelector('.paybox-nft-suggestion');
+  await vi.waitFor(() => expect(button()?.parentNode.textContent).toContain('0.003 ETH additional project payment'));
+  button().click();
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
+    amount: 9n * 10n ** 15n, tiers: { tierIdsToMint: [1n, 2n] },
+  }));
+  expect(document.querySelector('.paybox-nft-summary').textContent).toContain('Additional project payment (earns shop credit)0.003 ETH');
+});
+
+it('requires a verified direct payment price for the suggestion', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.pricing = { currency: 2, decimals: 6 };
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => call.functionName === 'pricePerUnitOf' ? Promise.reject(new Error('No feed')) : base(call));
+  await shopCard(853, cart);
+  type('0.09'); await quoted('900');
+  expect(document.querySelector('.paybox-nft-suggestion')).toBeNull();
+  expect(cart.entries()).toEqual({});
+  expect(runtime.execute).not.toHaveBeenCalled();
+});
+
+it('ranks effective prices and tier IDs, uses eligible credits, and respects inventory, exact payments and the batch bound', async () => {
+  const tier = (id, price, remaining, extra = {}) => ({ id, price, remaining, initial: remaining, flags: {}, ...extra });
+  const shop = { purchasable: true, configFlags: { preventOverspending: false }, tiers: [
+    tier(6, 99n, 1, { discountPercent: 200 }), tier(5, 8n, 4), tier(4, 8n, 2), tier(3, 10n, 1, { flags: { cantBuyWithCredits: true } }),
+    tier(2, 15n, 3, { discountPercent: 100 }), tier(1, 80n, 0),
+  ] };
+  expect((await suggestNftCart(shop, 5n, 16n)).entries).toEqual([{ id: 2, qty: 2 }]);
+  expect((await suggestNftCart(shop, 25n, 0n)).entries).toEqual([{ id: 3, qty: 1 }, { id: 2, qty: 1 }]);
+  shop.configFlags.preventOverspending = true;
+  expect(await suggestNftCart(shop, 25n, 0n)).toBeNull();
+  expect((await suggestNftCart(shop, 18n, 0n)).entries).toEqual([{ id: 3, qty: 1 }, { id: 2, qty: 1 }]);
+  shop.configFlags.preventOverspending = false;
+  shop.tiers = [tier(1, 2n, 50), tier(2, 1n, 1000)];
+  expect((await suggestNftCart(shop, 10000000000000000000000000n, 0n)).entries).toEqual([{ id: 1, qty: 50 }, { id: 2, qty: 49 }]);
+  shop.tiers = [tier(1, 2n, 4, { initial: 12, reserveFrequency: 2, reserveBeneficiary: HOOK })];
+  expect((await suggestNftCart(shop, 8n, 0n, async () => 2)).entries).toEqual([{ id: 1, qty: 2 }]);
+  shop.purchasable = false;
+  expect(await suggestNftCart(shop, 8n, 0n)).toBeNull();
+});
+
 const UNAVAILABLE = 'NFT purchases are unavailable on Base.';
 
 it.each([
@@ -1083,4 +1250,21 @@ it('asks for no Permit2 signature for items the chain stopped selling after the 
   expect(runtime.sign).not.toHaveBeenCalled();
   expect(runtime.execute).not.toHaveBeenCalled();
   expect(cart.entries()).toEqual({ 1: 1 });
+});
+
+it('drops a late USD price after the payer changes to a direct quote', async () => {
+  terminals = [terminal, registry];
+  const price = deferred();
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => call.functionName === 'currentUnitPrice' ? price.promise : base(call));
+  runtime.prepare.mockImplementation(async (_client, args) => {
+    const converting = args.terminal === registry && args.amount === 10n ** 18n;
+    return { ...prepared('0xaa', (converting ? 3n : 1n) * 10n ** 18n), routerConvertsCurrency: converting };
+  });
+  await card(798); type('1');
+  await vi.waitFor(() => expect(runtime.contractRead.mock.calls.some(([call]) => call.functionName === 'currentUnitPrice')).toBe(true));
+  type('2');
+  price.resolve(3_000n * 10n ** 18n);
+  await quoted('1 tokens');
+  expect(document.querySelector('.paybox-amount-hint').textContent).toMatch(/^Balance:/);
 });

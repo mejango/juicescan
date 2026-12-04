@@ -6,6 +6,7 @@
 // previews, minimums, errors and reads.
 
 import { BaseError, ContractFunctionRevertedError, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, getAddress as checksumAddress, keccak256, zeroAddress } from 'viem';
+import { usdcByChain } from './chain.js';
 import { generationAddresses, getABI } from './abi-registry.js';
 import { createHookMetadata, hookMetadataId } from './hook-metadata.js';
 import { v6Address } from './nft-inventory-read.js';
@@ -548,9 +549,9 @@ export async function prepareUserPay(client, { tiers, slippageBps = PAY_DEFAULT_
   };
   // The hook would swap: a failed read or a zero minimum refuses the payment instead of sending it unprotected.
   const swaps = !!buyback && !buyback.noop && buyback.amountToSwapWith !== 0n;
-  const mintPath = () => {
+  const mintPath = (routerConvertsCurrency = false) => {
     if (swaps && fallback.minReturnedTokens === 0n) throw new PaySwapQuoteFailedError();
-    return fallback;
+    return routerConvertsCurrency ? { ...fallback, routerConvertsCurrency: true } : fallback;
   };
   // Reads on a swap route go through a watched client, one per attempt, that records a read that fails, comes
   // back empty or resolves to nothing, so a lost read is told apart from a route that does not apply (no quoter,
@@ -616,10 +617,20 @@ export async function prepareUserPay(client, { tiers, slippageBps = PAY_DEFAULT_
       ]);
       const tokenOut = contexts.length === 1 ? contexts[0].token : null;
       const multiTerminal = v6Address('JBMultiTerminal', chainId).toLowerCase();
-      if (!router || !tokenOut || terminals.length !== 1 || terminals[0].toLowerCase() !== multiTerminal) return fallback;
+      if (!router) return fallback;
+      if (!tokenOut || terminals.length !== 1 || terminals[0].toLowerCase() !== multiTerminal) {
+        // Even when a single pool cannot be quoted, every possible destination can require a different
+        // currency. Exclude custom terminals and native/wrapped pairs unless a swap itself proves conversion.
+        const destinations = terminals.map(t => t.toLowerCase()).filter(t => t !== args.terminal.toLowerCase());
+        const input = token.toLowerCase();
+        const usdc = usdcByChain()[chainId];
+        const converts = destinations.length === 1 && destinations[0] === multiTerminal && contexts.length > 0
+          && contexts.every(c => c.token.toLowerCase() !== input && (input === usdc || c.token.toLowerCase() === usdc));
+        return converts ? { ...fallback, routerConvertsCurrency: true } : fallback;
+      }
       const routed = await quotedRoutePreviewOf(client, { chainId, router, projectId, tokenIn: token, tokenOut, amount: args.amount, beneficiary: args.beneficiary, metadata });
       if (!routed) return fallback;
-      return { metadata, preview: routed.preview, minReturnedTokens: slippageFloor(routed.preview.beneficiaryTokenCount, slippageBps) };
+      return { metadata, routerConvertsCurrency: true, preview: routed.preview, minReturnedTokens: slippageFloor(routed.preview.beneficiaryTokenCount, slippageBps) };
     });
   }
   if (!buyback || buyback.amountToSwapWith === 0n) return fallback;
@@ -651,17 +662,19 @@ export async function prepareUserPay(client, { tiers, slippageBps = PAY_DEFAULT_
       if (!routed || routed.floor < buyback.amountToSwapWith || routed.spec.poolId !== buyback.poolId) return mintPath();
       swap = routed.spec;
     }
+    // Both the fallback and quoted buyback route use the conversion proved by the original pool spec.
+    const routerConvertsCurrency = swap !== buyback;
     let quoted;
     try {
       quoted = await quoteUniswapV4ExactInputSingle(watched, { chainId, poolKey: pool.key, zeroForOne: !swap.projectTokenIs0, amountIn: swap.amountToSwapWith });
     } catch (error) {
       // The hook mints when its pool cannot fill, so the mint minimum holds.
-      if (poolCannotFill(error)) return mintPath();
+      if (poolCannotFill(error)) return mintPath(routerConvertsCurrency);
       throw error;
     }
     const minimumSwapAmountOut = slippageFloor(quoted, slippageBps);
     // The pool loses to minting: leave the payment on the mint path.
-    if (minimumSwapAmountOut <= swap.tokenCountWithoutHook) return mintPath();
+    if (minimumSwapAmountOut <= swap.tokenCountWithoutHook) return mintPath(routerConvertsCurrency);
     const quotedMetadata = buildUserPayMetadata({ chainId, tiers, minimumSwapAmountOut, skipSplits, ...(hook ? { hook } : {}) });
     // The hook rejects a minimum it cannot route, such as on a pool with no liquidity in range, and then the
     // payment stays on the mint path.
@@ -674,14 +687,14 @@ export async function prepareUserPay(client, { tiers, slippageBps = PAY_DEFAULT_
         args: [projectId, token, args.amount, args.beneficiary, quotedMetadata],
       });
     } catch (error) {
-      if (rejectsMinimum(error)) return mintPath();
+      if (rejectsMinimum(error)) return mintPath(routerConvertsCurrency);
       throw error;
     }
     const [, quotedBeneficiaryCount, quotedReservedCount, quotedSpecs] = quotedPreview;
     // It must still swap, and in the quoted pool: a router may pick another route.
     const quotedSpec = quotedSpecs.find((s) => s.hook.toLowerCase() === buyback.hook.toLowerCase());
     if (swaps && quotedSpec && !quotedSpec.noop && !decodeBuybackPaySpec(quotedSpec, buyback.reservedPercent)) throw new PaySwapQuoteFailedError();
-    if (!quotedSpec || quotedSpec.noop || decodeBuybackPaySpec(quotedSpec, buyback.reservedPercent)?.poolId !== buyback.poolId) return mintPath();
+    if (!quotedSpec || quotedSpec.noop || decodeBuybackPaySpec(quotedSpec, buyback.reservedPercent)?.poolId !== buyback.poolId) return mintPath(routerConvertsCurrency);
     // A router folds the hook's estimate into its counts, so only the multi-terminal's own counts are its issuance.
     const issuedByTerminal = isRouter
       ? { beneficiaryTokenCount: 0n, reservedTokenCount: 0n }
@@ -696,7 +709,7 @@ export async function prepareUserPay(client, { tiers, slippageBps = PAY_DEFAULT_
         reservedTokenCount: split.reservedTokenCount + issuedByTerminal.reservedTokenCount,
       };
     };
-    return { metadata: quotedMetadata, preview: settle(quoted), minReturnedTokens: settle(minimumSwapAmountOut).beneficiaryTokenCount };
+    return { ...(routerConvertsCurrency ? { routerConvertsCurrency } : {}), metadata: quotedMetadata, preview: settle(quoted), minReturnedTokens: settle(minimumSwapAmountOut).beneficiaryTokenCount };
   });
 }
 

@@ -352,3 +352,55 @@ Independent review covered historical activity records, transaction grouping and
 ### Review
 
 The create and edit menus both list the caller last. The two focused UI suites passed all 22 tests. They cover reserved splits, permissionless payouts, restricted payouts and an unknown rule. Reviewed the draft flag and the edit chain’s existing ruleset read.
+
+## Project pay card quote and amount
+
+## Plan refinement
+
+- **Objective:** Show the guaranteed project token amount once, show a USD hint only for verified router currency conversions, remove the redundant amount due row, and place the existing Shop preview immediately above About on Overview.
+- **System fit:** Render the minimum from the prepared payment and reuse the verified token choices and selected quote. Preserve checkout totals, failure feedback, wallet balance and transaction review. The permanently mounted pay card must continue to identify inventory when the Overview tab is detached.
+- **Reuse and simplicity:** Keep the existing pay card and amount hint owners. Remove the unused estimate predicate and retain distinct NFT quantity and credit information. Mount the existing preview in Overview using the same cart and browse actions.
+- **Evidence and unknowns:** Each settled quote identifies its terminal. Existing quote reads establish the reached router and the currency delivered to the project. Unknown destinations and wraps have no conversion hint. The prepared minimum is the value passed to the wallet.
+- **Verification:** Exercise mounted direct, routed and pass-through payments, precise minimum rounding, cart rows and the existing transaction review and error tests. Review the diff and passing hosted checks before merging.
+- **Resource budget:** Use the existing payment fixtures and local dependency cache, then validate the submitted release revision in CI.
+- [x] Update the receipt, hint and cart summary.
+- [x] Verify Overview placement, All navigation and shared cart selection, including a project initially opened outside Overview. The two inventory suites passed 20 tests. Desktop and mobile Chromium both passed the native checkout and shared cart scenario.
+- [x] Run payment regression checks and review the release diff.
+
+### Review
+
+The payment fixtures verify that the shown amount rounds down from the exact signed minimum, including zero and very small values. The selected quote controls the conversion hint, including when a buyback falls back to minting after a confirmed router conversion. Nine focused suites passed 136 tests on the combined checkout and media changes. Source syntax, transaction inventory and production bundle budgets passed.
+
+## Fill an NFT cart from the amount entered
+
+## Plan refinement
+
+- **Objective:** Offer a single explicit action to add the highest-priced available items a typed payment can cover and keep any additional payment visible.
+- **System fit:** Derive eligibility from the active checkout chain’s tier hook, direct price route, sale inventory, credit balance and collection overspending flag. Commit only to the shared cart and keep the ordinary quote and wallet review authoritative.
+- **Reuse and simplicity:** Share the existing route price reader and discount/credit arithmetic, reserve checkout’s entered currency and amount on acceptance, and notify the cart once per accepted suggestion. An explicit item selection while adding to balance switches checkout to Pay and recomputes the amount from the verified cart.
+- **Evidence and unknowns:** The hook accounts for restricted and eligible credits separately, reserves supply, and refuses overspending if any credit remains. Unknown prices, inventory and required flags cannot establish eligibility.
+- **Verification:** Exercise price priority, available and reserved supply, discount and ID tie breaks, credit and exact-payment constraints, the 99-unit bound and actual rendered selection through the payment quote.
+- **Resource budget:** Resolve the selected direct currency only, bound suggested quantities, share in-flight reads and use the existing checkout fixtures.
+- [x] Verify that adding a shop item during a top-up clears the top-up and starts Pay with the verified cart price after credits. Removing an item leaves the top-up intact.
+- [x] Build and verify the explicit cart suggestion for generic project payments.
+
+### Review
+
+The checkout ranks discounted prices descending, breaks ties by tier ID, and applies fresh funds and eligible credits to a maximum of 99 units. It pins stock, shop flags and reserve counts to the inventory block, refreshes expired offers, and invalidates stock after a confirmed purchase. One click uses the original payment amount. Manual cart edits restore ordinary checkout pricing. Both the suggestion and the filled cart show the additional payment and its shop credit. Six focused regressions passed, including a submitted-payment fixture and changed inventory after confirmation.
+
+## Resolver artwork in the NFT shop
+
+## Plan refinement
+
+- **Objective:** Render Banny backgrounds and vector bodies in the shared Shop and Overview thumbnail path using the artwork identified by the resolver.
+- **System fit:** Resolve artwork from the existing verified collection and route extracted media through the existing image loader and gateway fallback. Show a retry on the Shop card, detail and Overview preview when known artwork fails. Genuine absence keeps its placeholder, and retry must not select an item or open checkout.
+- **Reuse and simplicity:** Apply the current resolver metadata decoder and image renderer to sampled fixtures. Reuse the existing source and retry paths when they already handle these SVGs.
+- **Evidence and unknowns:** Base tier 5 and 6 supply single-image SVGs with IPFS asset CIDs, while the body has inline paths. The availability of the referenced files still needs verification.
+- **Verification:** Exercise the exact background wrapper and retained inline artwork from metadata to rendered source. Verify any new artwork source against immutable onchain evidence before using it.
+- **Resource budget:** Use local resolver captures and targeted rendering tests. Coordinate live file discovery across clients.
+- [x] Verify the rendered artwork sources and gateway behavior.
+- [x] Exercise image failure, retry and recovery in Shop and Overview while retaining compact checkout fallbacks.
+
+### Review
+
+Chromium displayed the Base resolver’s body, Work Station and Hay Field at 400 × 400 pixels when served the original files at their canonical gateway URLs. Both background files reproduced their onchain CID with `ipfs add --only-hash`. Juicescan already resolves the sampled wrappers and retries their image URLs. Public gateway delivery is tracked separately from this local rendering check. Shop cards, item details and Overview now offer Retry image when their image sources fail. Thirteen media tests and desktop/mobile Chromium checks passed, including recovery after an HTTP 503 and retry clicks that leave the cart alone.
