@@ -1401,7 +1401,12 @@ it('uses the verified currency conversion for item choice and the net shop credi
   shop.pricing = { currency: 2, decimals: 6 };
   shop.tiers = TIERS.map((t, i) => ({ ...t, price: BigInt(i + 1) * 1_000_000n, remainingSupply: 1 }));
   const base = runtime.contractRead.getMockImplementation();
-  runtime.contractRead.mockImplementation(call => call.functionName === 'pricePerUnitOf' ? Promise.resolve(2n * 10n ** 15n) : base(call));
+  const oracle = '0x' + 'bd'.repeat(20);
+  runtime.contractRead.mockImplementation(call => {
+    if (call.functionName === 'PRICES') return Promise.resolve(oracle);
+    if (call.functionName === 'pricePerUnitOf') return Promise.resolve(call.address === oracle ? 2n * 10n ** 15n : 0n);
+    return base(call);
+  });
   await shopCard(856, cart);
   type('0.009');
   const button = () => document.querySelector('.paybox-nft-suggestion');
@@ -1412,6 +1417,40 @@ it('uses the verified currency conversion for item choice and the net shop credi
     amount: 9n * 10n ** 15n, tiers: { tierIdsToMint: [1n, 2n] },
   }));
   await vi.waitFor(() => expect(newCredits()).toBe('1.5 USD of shop credits'), { timeout: 5000 });
+});
+
+it('refreshes an expired selected basket before quoting new shop credits for an edited amount', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  await shopCard(99608, cart);
+  await addFirstItem();
+  type('0.02');
+  await vi.waitFor(() => expect(newCredits()).toBe('0.01 ETH of shop credits'));
+  shop.tiers = TIERS.map(tier => tier.id === 1n ? { ...tier, price: 2n * 10n ** 16n } : tier);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 31000);
+  try {
+    type('0.03');
+    expect(newCredits()).toBeUndefined();
+    await vi.waitFor(() => expect(newCredits()).toBe('0.01 ETH of shop credits'), { timeout: 5000 });
+    expect(amountValue()).toBe('0.03');
+  } finally { clock.mockRestore(); }
+});
+
+it('offers no cross-currency items when the hook has no oracle, even if the project has a price', async () => {
+  const shop = liveShop();
+  shop.pricing = { currency: 2, decimals: 6 };
+  shop.tiers = TIERS.map(tier => ({ ...tier, price: 1_000_000n }));
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => {
+    if (call.functionName === 'PRICES') return Promise.resolve('0x' + '00'.repeat(20));
+    if (call.functionName === 'pricePerUnitOf') return Promise.resolve(10n ** 15n);
+    return base(call);
+  });
+  await shopCard(99606, makeNftCart());
+  type('0.004');
+  await quoted('900');
+  expect(suggestedLabels()).toEqual([]);
+  expect(newCredits()).toBeUndefined();
 });
 
 it('shows a credit-only receipt for a payment that issues no tokens, and drops it while a new quote is pending or for a top-up', async () => {
@@ -1598,6 +1637,27 @@ it('reprices top-ups from the verified route when the held basket changes', asyn
   addAll().click();
   expect(cart.entries()).toEqual({ 1: 2 });
   expect(document.querySelector('.paybox-amount').value).toBe('0.004');
+});
+
+it.each([
+  [5901, 2, undefined],                    // Two were paid for already; the two left are both owed to reserves.
+  [5902, 4, '0.18 ETH of shop credits'],    // Two paid units and their reserves still fit.
+])('checks purchasable supply for the retained cart credit receipt (%i)', async (projectId, remainingSupply, expected) => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.tiers = [{ ...TIERS[0], initialSupply: 4, remainingSupply, reserveFrequency: 1, reserveBeneficiary: HOOK }];
+  const read = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => call.functionName === 'numberOfReservesMintedFor' ? Promise.resolve(0n) : read(call));
+  cart.set(1, 2, { chainId: 8453, hook: HOOK });
+  await shopCard(projectId, cart, 1);
+  type('0.2');
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
+    amount: 2n * 10n ** 17n, tiers: { tierIdsToMint: [1n, 1n] },
+  }));
+  await quoted('1');
+  await settle(100);
+  expect(newCredits()).toBe(expected);
+  expect(cart.entries()).toEqual({ 1: 2 });
+  expect(runtime.execute).not.toHaveBeenCalled();
 });
 
 const UNAVAILABLE = 'NFT purchases are unavailable on Base.';

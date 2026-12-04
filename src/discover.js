@@ -1702,6 +1702,19 @@ export function nftCartSubtotal(shop, cart) {
   return total;
 }
 
+// A tier can have NFTs left that are all owed to reserves. Only read minted reserves when they can affect the answer.
+function sellableNftUnits(reservesMintedFor) {
+  const minted = new Map();
+  return async function availableUnits(tier, wanted) {
+    if (!tier.reserveFrequency || isZeroishAddress(tier.reserveBeneficiary)) return tier.remaining;
+    const paidLimit = Math.floor(tier.initial * tier.reserveFrequency / (tier.reserveFrequency + 1));
+    const issued = tier.initial - tier.remaining;
+    if (wanted <= paidLimit - issued || !issued) return Math.min(tier.remaining, paidLimit - issued);
+    if (!minted.has(tier.id)) minted.set(tier.id, await reservesMintedFor(tier.id));
+    return Math.min(tier.remaining, paidLimit - issued + minted.get(tier.id));
+  };
+}
+
 // Cap only the suggested batch: pay metadata contains an entry and the hook mints an NFT for each unit.
 const MAX_SUGGESTED_NFTS = 99;
 // `held` is what the cart already holds (tier id to quantity). It takes its stock, its fresh funds and eligible
@@ -1710,16 +1723,7 @@ const MAX_SUGGESTED_NFTS = 99;
 export async function suggestNftCart(shop, paymentValue, credits, reservesMintedFor, held = {}) {
   if (!shop || !shop.purchasable || paymentValue <= 0n) return null;
   const tierById = id => shop.tiers.find(tier => tier.id === id);
-  const reservesMinted = new Map();
-  // Use the same reserve-adjusted supply for units already in the basket and units about to be proposed.
-  async function availableUnits(tier, wanted) {
-    if (!tier.reserveFrequency || isZeroishAddress(tier.reserveBeneficiary)) return tier.remaining;
-    const paidLimit = Math.floor(tier.initial * tier.reserveFrequency / (tier.reserveFrequency + 1));
-    const issued = tier.initial - tier.remaining;
-    if (wanted <= paidLimit - issued || !issued) return Math.min(tier.remaining, paidLimit - issued);
-    if (!reservesMinted.has(tier.id)) reservesMinted.set(tier.id, await reservesMintedFor(tier.id));
-    return Math.min(tier.remaining, paidLimit - issued + reservesMinted.get(tier.id));
-  }
+  const availableUnits = sellableNftUnits(reservesMintedFor);
   let count = 0;
   for (const [id, qty] of Object.entries(held)) {
     const tier = tierById(Number(id));
@@ -9756,7 +9760,7 @@ export function renderPayCard(project, cart) {
   state.token = state.tokens[0] || null;
   // Generic payment reads start only after NFT protocol identification.
 
-  var previewTimer = null;
+  var previewTimer = null, waitingForPreviewText = '';
   var previewGen = 0;
 
   // The project's directly-accepted token (the swap target a router top-up lands in).
@@ -9853,6 +9857,7 @@ export function renderPayCard(project, cart) {
     var sel = cart.entries();
     return Object.keys(sel).map(function (id) { return { id: Number(id), qty: sel[id], name: cart.name(id) || ('Item ' + id) }; });
   }
+  var nftPriceOracles = new WeakMap();
   function readNftCheckoutRoute(chainId, token, pricing) {
     // The router's input token is swapped before the 721 hook sees the payment. Its exact destination context
     // is route-dependent, so this checkout only offers directly accepted currencies whose shop conversion can
@@ -9862,7 +9867,19 @@ export function renderPayCard(project, cart) {
     if (nftSameCurrency(token, pricing)) {
       return Promise.resolve({ supported: true, pricePerUnit: 10n ** BigInt(decimals) });
     }
-    return read(chainId, 'JBPrices', pricePerUnitAbi, 'pricePerUnitOf', [pidOn(project, chainId), BigInt(tokenCurrency(token)), BigInt(pricing.currency), BigInt(decimals)])
+    // The collection's own immutable PRICES contract determines whether this payment has any shop value.
+    var shop = state.shop;
+    var oracle = nftPriceOracles.get(shop);
+    if (!oracle) {
+      oracle = clientFor(chainId).readContract({ address: shop.hook, abi: getABI('JB721TiersHook', chainId), functionName: 'PRICES' })
+        .catch(function (error) { nftPriceOracles.delete(shop); throw error; });
+      nftPriceOracles.set(shop, oracle);
+    }
+    return oracle.then(function (prices) {
+      if (!isAddr(prices) || isZeroishAddress(prices)) return 0n;
+      return clientFor(chainId).readContract({ address: prices, abi: pricePerUnitAbi, functionName: 'pricePerUnitOf',
+        args: [pidOn(project, chainId), BigInt(tokenCurrency(token)), BigInt(pricing.currency), BigInt(decimals)] });
+    })
       .then(toBigInt)
       .then(function (price) {
         return price > 0n
@@ -10514,6 +10531,11 @@ export function renderPayCard(project, cart) {
     return box;
   }
 
+  function readMintedReserves(shop, id) {
+    return clientFor(shop.chainId).readContract({ address: shop.store, abi: getABI('JB721TiersHookStore', shop.chainId),
+      blockNumber: shop.blockNumber, functionName: 'numberOfReservesMintedFor', args: [shop.hook, BigInt(id)] }).then(Number);
+  }
+
   // The hook normalizes context.amount, charges the full discounted basket, then stores any excess for the
   // beneficiary. A positive net increase covers even credit-restricted items with fresh funds.
   function appendReceipt(labelled) {
@@ -10528,6 +10550,8 @@ export function renderPayCard(project, cart) {
     // The terminal measures ERC-20 funds received by balance delta. An arbitrary transfer-tax token could
     // deliver less than previewPayFor assumes, so only display exact credits for identified standard assets.
     if (!getChainTokens(chainId).some(function (t) { return sameAddr(t.address, token.address); })) return;
+    // A new quote cannot promise credit based on a stale basket price or collection flag.
+    if (state.previewAt - shop.stockCheckedAt > 30000) { refreshSuggestionShop(shop, chainId); return; }
     var ids = Object.keys(cart.entries());
     if (ids.length && (nftCheckoutBlock() || ids.some(function (id) {
       var tier = nftTierById(Number(id));
@@ -10543,11 +10567,15 @@ export function renderPayCard(project, cart) {
     if (!price || price.preview !== p || price.shop !== shop) {
       var route = ids.length ? nftRouteForToken(token) : readNftCheckoutRoute(chainId, token, pricing);
       var verified = Promise.resolve(route);
-      if (!nftSameCurrency(token, pricing)) {
-        // A hook without a PRICES contract ignores a cross-currency payment for shop-credit purposes.
-        verified = Promise.all([route, clientFor(chainId).readContract({
-          address: shop.hook, abi: getABI('JB721TiersHook', chainId), functionName: 'PRICES',
-        })]).then(function ([r, prices]) { return sameAddr(prices, getAddress('JBPrices', chainId)) ? r : null; }).catch(function () { return null; });
+      if (ids.length) {
+        var availableUnits = sellableNftUnits(function (id) { return readMintedReserves(shop, id); });
+        var stock = ids.map(function (id) {
+          var qty = cart.get(Number(id));
+          return availableUnits(nftTierById(Number(id)), qty).then(function (max) { return qty <= max; });
+        });
+        verified = Promise.all([verified, ...stock]).then(function ([r, ...available]) {
+          return available.every(Boolean) ? r : null;
+        }).catch(function () { return null; });
       }
       price = state.creditRoute = { preview: p, shop: shop, route: verified };
     }
@@ -10605,8 +10633,7 @@ export function renderPayCard(project, cart) {
         if (!route.supported) return null;
         var value = nftPricingValueFromPayment(amount, pricing.decimals, route.pricePerUnit);
         return suggestNftCart(shop, value, credits, function (id) {
-          return clientFor(chainId).readContract({ address: shop.store, abi: getABI('JB721TiersHookStore', chainId),
-            blockNumber: shop.blockNumber, functionName: 'numberOfReservesMintedFor', args: [shop.hook, BigInt(id)] }).then(Number);
+          return readMintedReserves(shop, id);
         }, held).then(function (cartPlan) { return cartPlan && { cartPlan: cartPlan, value: value, pricePerUnit: route.pricePerUnit }; });
       }).catch(function () { return null; });
       suggestionRead = { key: key, shop: shop, at: Date.now(), result: result };
@@ -10915,6 +10942,7 @@ export function renderPayCard(project, cart) {
   }
 
   function loadPreview() {
+    if (!card.isConnected) return;
     // A quote held as pending through a cart edit ends here unless a new one starts below.
     var held = state.phase === 'previewing';
     if (held) state.phase = 'idle';
@@ -10980,6 +11008,10 @@ export function renderPayCard(project, cart) {
       state.phase = 'ready';
       state.preview = p;
       state.previewAt = Date.now();
+      if (waitingForPreviewText && status.textContent === waitingForPreviewText && payPreviewCanSubmit(state.phase, p)) {
+        status.textContent = '';
+        waitingForPreviewText = '';
+      }
       state.conversion = null;
       if (p.viaRouter && p.routerConvertsCurrency && !p.quoteFailed && !p.unavailable) showConversionHint(amt, p);
       renderFeedback();
@@ -11110,9 +11142,10 @@ export function renderPayCard(project, cart) {
         status.className = 'paybox-status pending'; status.textContent = 'Refreshing the quote…';
         return;
       }
-      status.textContent = tierIds.length
+      waitingForPreviewText = tierIds.length
         ? 'A verified live quote is required before buying these items. Wait for the preview and try again.'
         : 'A verified live quote is required before paying. Wait for the preview and try again.';
+      status.textContent = waitingForPreviewText;
       if (state.phase !== 'previewing') schedulePreview();
       return;
     }
