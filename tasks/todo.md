@@ -404,3 +404,19 @@ The checkout ranks discounted prices descending, breaks ties by tier ID, and app
 ### Review
 
 Chromium displayed the Base resolver’s body, Work Station and Hay Field at 400 × 400 pixels when served the original files at their canonical gateway URLs. Both background files reproduced their onchain CID with `ipfs add --only-hash`. Juicescan already resolves the sampled wrappers and retries their image URLs. Public gateway delivery is tracked separately from this local rendering check. Shop cards, item details and Overview now offer Retry image when their image sources fail. Thirteen media tests and desktop/mobile Chromium checks passed, including recovery after an HTTP 503 and retry clicks that leave the cart alone.
+
+## Larger Shop items in Overview
+
+## Plan refinement
+
+- **Objective:** Enlarge Overview’s square Shop preview tiles to 128px on phones and 144px from 640px.
+- **System fit:** The existing Overview item owns its width, artwork scales with the square thumbnail and the strip already scrolls horizontally.
+- **Reuse and simplicity:** Change the one item selector and reuse the existing 640px layout breakpoint.
+- **Evidence and unknowns:** Only the Overview preview renders this class. The full Shop grid and checkout thumbnails use their own selectors.
+- **Verification:** Measure the rendered item and square thumbnail in Chromium at the configured desktop, tablet, mobile and narrow viewports and check cart selection and overflow.
+- **Resource budget:** Extend the existing shared-cart browser fixture, then run the hosted release suite before merge.
+- [x] Update sizing and verify the responsive preview.
+
+### Review
+
+All four Chromium viewport tests passed. The 320px and 390px layouts rendered 128px tiles and the 768px and 1280px layouts rendered 144px tiles. Each thumbnail remained square and the shared-cart interaction and page overflow checks passed.

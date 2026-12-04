@@ -5214,7 +5214,8 @@ a.tier-media-badge:hover .tier-media-badge-ext { color: var(--c-teal); border-co
 .paybox-shop-all:hover { text-decoration: underline; }
 /* top padding leaves room for the badge (sticks up 6px); overflow-x:auto would otherwise clip it */
 .paybox-shop-strip { display: flex; gap: 8px; overflow-x: auto; padding: 8px 3px 4px; }
-.paybox-shop-item { position: relative; flex: 0 0 auto; width: 72px; border: 1px solid var(--c-orange-light); border-radius: 4px; display: flex; flex-direction: column; }
+.paybox-shop-item { position: relative; flex: 0 0 auto; width: 128px; border: 1px solid var(--c-orange-light); border-radius: 4px; display: flex; flex-direction: column; }
+@media (min-width: 640px) { .paybox-shop-item { width: 144px; } }
 .paybox-shop-thumb { width: 100%; aspect-ratio: 1; background: var(--card-bg); display: flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 3px 3px 0 0; overflow: hidden; position: relative; }
 .paybox-shop-item:not(.soldout):hover { border-color: var(--c-teal); }
 .paybox-shop-item.selected { border-color: var(--c-teal); }
