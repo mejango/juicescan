@@ -436,3 +436,20 @@ All four Chromium viewport tests passed. The 320px and 390px layouts rendered 12
 ### Review
 
 The mounted cart tests verify the label, action, quantities, per-collection artwork, fallback and additional payment through confirmation. Chromium rendered 34px thumbnails at 320px and 1280px without page overflow. Eight distinct tiers, a long name, keyboard expansion and acceptance, broken artwork and a successful second gateway were exercised.
+
+## Accept individual payment suggestions
+
+## Plan refinement
+
+- **Objective:** Show “Paying could get you”, one Add action on each proposed item and an Add all action for the remaining set, including a single item.
+- **System fit:** Keep the manually entered payment when accepting an offer. Use the payment collection and verified price, availability, credits and account that produced the offer.
+- **Reuse and simplicity:** Extend the existing suggestion and cart mutation flow. Keep campaign, manual cart and checkout behavior in their existing owners.
+- **Evidence and unknowns:** Stock can change between clicks. An exact-payment collection may need several proposed rows before checkout can succeed.
+- **Verification:** Check row then bulk, repeated or stale clicks, exact-payment collections, preserved amount and remainder, media fallbacks and narrow layout.
+- **Resource budget:** Reuse the existing cart tests, browser fixtures and repository release checks.
+- [x] Implement individual and bulk acceptance.
+- [x] Review and verify the change before submitting it to the release checks.
+
+### Review
+
+The 77 mounted payment tests and 154 NFT tests passed. Independent mounted probes verified mixed credit, disappearing credit, and opposing discount changes during a stale individual Add. Chromium verified all eight rows, quantity-two acceptance, exact-payment completion, original amounts, fallback artwork, keyboard controls and overflow at 320px and 1280px. Deployment parity, transaction inventory, source syntax, production bundling and size checks passed.
