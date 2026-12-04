@@ -4268,6 +4268,7 @@ dialog[data-covered], dialog[data-covered]::backdrop { visibility: hidden; }
   color: var(--muted-3);
   overflow-wrap: anywhere;
 }
+.activity-actor a { color: inherit; }
 
 .activity-tag {
   border: 1px solid var(--c-teal);

@@ -318,3 +318,21 @@ jango, 2026-11-15: "1. add to juicescan. 2. lets add to juicescan."
 - Source: `src/discover.js` (active hook read, collection-bound cart, shop tab and pay strip, checkout block, sale recheck before signing and sending) and `src/pay-preview.js` (no quote for items without a shop).
 - Tests: `test/pay-card-submit.test.js` and `test/nft-cart-collection.test.js`. Written without a shell, so not yet executed: run them before the release checks.
 - No switch-chain offer was built: nothing onchain maps one chain's tier to another's.
+
+## Payment feed attribution
+
+## Plan refinement
+- **Objective:** Show who paid and any different token recipient compactly with comma separation, including truthful routing and missing-data labels.
+- **System fit:** Trace the activity query, Pay event, transaction grouping, account links and all existing share/receipt consumers. Wallet behavior stays independent.
+- **Reuse and simplicity:** Reuse indexed event metadata, existing account presentation and chain-specific deployed-contract identity.
+- **Evidence and unknowns:** Bendystraw's from is the transaction sender and caller is the Pay event caller. Check payment semantics and preserve uncertainty when evidence is missing.
+- **Verification:** Add behavior checks for direct, gifted, routed, relayed and ambiguous grouped payments, and verify query schema, browser rendering and repository gates.
+- **Resource budget:** Use a fresh main worktree, one scoped implementation and independent review with bounded local workers.
+- [x] Implement compact payment roles in the project feed and the account activity (the only two consumers; there is no activity share or copy surface).
+- [x] Review the complete attribution diff and run targeted release checks. Validate the reviewed revision in the pull request.
+
+### Review
+
+The project and account feeds use the indexed terminal caller, transaction sender, token beneficiary and source project markers. A direct payment identifies the payer. Intermediated payments identify the route. Zero issuance uses neutral beneficiary wording unless a matched buyback remint establishes delivery. Unknown roles stay unattributed. Multiple payments only share attribution and memo when those agree. All roles derive from fields already available in Bendystraw without requesting transaction receipts.
+
+Independent review covered historical activity records, transaction grouping and address navigation. Regression tests exercise direct, gifted, routed, fee-funded, zero-issuance, mixed-memo and legacy rows. Browser coverage checks both account links and responsive layout at four widths.

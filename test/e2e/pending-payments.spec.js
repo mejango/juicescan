@@ -20,7 +20,13 @@ let harness;
 function harnessSource() {
   if (!harness) harness = esbuild.build({
     stdin: {
-      contents: `import { renderActivityCard } from './src/discover.js';
+      contents: `import { activityRowFromEvent, renderActivityRow, renderActivityCard } from './src/discover.js';
+        window.__renderActivityEvent = function (event) {
+          const project = { id: 7, chainId: 8453, tokenSymbol: 'JBX' };
+          const feed = document.querySelector('.activity-head').parentElement.appendChild(document.createElement('div'));
+          feed.className = 'activity-feed';
+          feed.replaceChildren(renderActivityRow(activityRowFromEvent(event, project), project));
+        };
         window.__renderPendingActivity = function () {
           const project = { id: 7, idByChain: { 8453: 7 }, chainId: 8453, chains: [{ id: 8453, name: 'Base' }], name: 'Routing example', version: 6 };
           const content = document.createElement('div'); content.className = 'tab-content active';
@@ -170,4 +176,26 @@ test('pending payments appear above Activity with verified eligibility and no ho
     const artifactRoot = process.platform === 'darwin' ? '/private/tmp' : '/tmp';
     await page.screenshot({ path: `${artifactRoot}/juicescan-pending-${testInfo.project.name}.png`, fullPage: true });
   }
+});
+
+test('a gifted payment links the payer and token recipient in a compact, wrapping attribution', async ({ page }) => {
+  const payer = '0x1111111111111111111111111111111111111111';
+  const recipient = '0x2222222222222222222222222222222222222222';
+  const activity = { id: 'gift', chainId: 8453, projectId: SOURCE_PROJECT_ID, type: 'payEvent', from: payer, timestamp: 1800000000, txHash: FAILURE_HASH };
+  await openPendingActivity(page);
+  await page.evaluate(event => window.__renderActivityEvent(event), { ...activity, payEvent: {
+    caller: payer, beneficiary: recipient, from: payer, txHash: FAILURE_HASH, timestamp: activity.timestamp,
+    amount: '1000000000000000000', amountUsd: null, token: '0x000000000000000000000000000000000000eeee', decimals: 18,
+    tokenSymbol: 'ETH', newlyIssuedTokenCount: '2000000000000000000', memo: 'A gift',
+  } });
+
+  const attribution = page.locator('.activity-actor');
+  await expect(attribution).toContainText('Paid by ');
+  await expect(attribution).toContainText(', tokens to ');
+  await expect(attribution.locator('a[href="#account/' + payer + '"]')).toHaveCount(1);
+  await expect(attribution.locator('a[href="#account/' + recipient + '"]')).toHaveCount(1);
+  await expect(attribution.locator('a')).toHaveCount(2);
+  const dimensions = await attribution.evaluate(node => ({ visible: node.clientWidth, total: node.scrollWidth }));
+  expect(dimensions.total).toBeLessThanOrEqual(dimensions.visible + 1);
+  await expect(page.locator('.activity-grouped-memo')).toContainText('A gift');
 });

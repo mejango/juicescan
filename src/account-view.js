@@ -33,7 +33,7 @@ var ACCOUNT_ACTIVITY_QUERY = 'query($from: String!, $version: Int!, $limit: Int!
   + 'totalCount ' + BENDYSTRAW_ACTIVITY_ITEM_FIELDS + ' } '
   + 'beneficiaryPayEvents: payEvents(where: { beneficiary: $from, from_not: $from, version: $version }, '
   + 'orderBy: "timestamp", orderDirection: "desc", limit: $limit, offset: $offset) { totalCount items { '
-  + 'id chainId projectId timestamp txHash from beneficiary amount amountUsd token decimals tokenSymbol memo newlyIssuedTokenCount } } '
+  + 'id chainId projectId timestamp txHash from caller feeFromProject distributionFromProjectId beneficiary amount amountUsd token decimals tokenSymbol memo newlyIssuedTokenCount } } '
   + 'beneficiaryCashOutEvents: cashOutTokensEvents(where: { beneficiary: $from, from_not: $from, version: $version }, '
   + 'orderBy: "timestamp", orderDirection: "desc", limit: $limit, offset: $offset) { totalCount items { '
   + 'id chainId projectId timestamp txHash from holder beneficiary cashOutCount reclaimAmount reclaimAmountUsd token decimals tokenSymbol } } '
