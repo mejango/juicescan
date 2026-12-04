@@ -50,6 +50,7 @@ import { launchProjectAbi } from './launch-component.js';
 import { availablePayoutAmount, isExactPayoutCurrency } from './payouts-component.js';
 import { DEADLINE_OPTIONS, DEADLINE_SECONDS } from './deadline-options.js';
 import { scaledUsdToNumber as usdFromScaled } from './bendystraw-format.js';
+import { checkoutItemText } from './checkout-item-text.js';
 import { TIER_UNLIMITED_SUPPLY, assertNewTierPolicy, build721TierConfig, build721TierMetadata, mediaTypeForFile, sortTierEntriesByCategory, tierDiscountPercentFromPct, tierEffectivePrice, tierPriceText } from './nft721-build.js';
 export { tierEffectivePrice };
 import { SHOP_MEDIA_METADATA_ABI, shopMediaMetadataArgs, shopMetadataName, prepareShopMediaMetadata } from './shop-media.js';
@@ -1121,7 +1122,7 @@ async function fetchProjectTiersUncached(project) {
   var raw = shopReads[0], configFlags = shopReads[1], transfersPaused = shopReads[2];
   var indexedByTier = await fetchBendystrawTierMetadata(project, hook);
   var tiers = (raw || []).map(function (t) {
-    return { id: Number(t.id), price: toBigInt(t.price), remaining: Number(t.remainingSupply), initial: Number(t.initialSupply),
+    return { id: Number(t.id), price: t.price, remaining: Number(t.remainingSupply), initial: Number(t.initialSupply),
       category: Number(t.category), encodedIpfsUri: t.encodedIpfsUri,
       discountPercent: Number(t.discountPercent || 0), // out of 200 (DISCOUNT_DENOMINATOR); see tierEffectivePrice
       reserveFrequency: Number(t.reserveFrequency || 0), votingUnits: toBigInt(t.votingUnits || 0),
@@ -6179,7 +6180,7 @@ function formatEth(wei) {
 }
 
 function pricingSymbol(currency, decimals, chainId) {
-  var c = Number(currency || 1);
+  var c = Number(currency ?? 1);
   if (c === 1) return 'ETH';
   if (c === 2) return 'USD';
   var nativeCur = Number(BigInt(NATIVE_TOKEN) & 0xffffffffn);
@@ -6192,11 +6193,17 @@ function pricingSymbol(currency, decimals, chainId) {
 function pricingContextOf(shop, chainId) {
   var p = (shop && shop.pricing) || {};
   var dec = p.decimals == null ? 18 : Number(p.decimals);
-  return { currency: Number(p.currency || 1), decimals: dec, symbol: p.symbol || pricingSymbol(p.currency || 1, dec, chainId) };
+  return { currency: Number(p.currency || 1), decimals: dec, symbol: p.symbol || pricingSymbol(p.currency, dec, chainId) };
 }
 function formatShopPrice(shop, amount, chainId) {
   var p = pricingContextOf(shop, chainId);
   return formatBalance(amount, p.decimals, p.symbol);
+}
+function checkoutTierText(name, qty, shop, id, chainId) {
+  var tier = shop && !isNativeInventory(shop) && shop.tiers.find(function (t) { return t.id === Number(id); });
+  return checkoutItemText(name, qty, tier, shop?.pricing, function (item) {
+    return formatShopPrice(shop, tierEffectivePrice(item.price, item.discountPercent), chainId);
+  });
 }
 
 // Format a raw token amount with its own decimals + symbol (e.g. USDC at 6 decimals, ETH at 18).
@@ -10432,6 +10439,8 @@ export function renderPayCard(project, cart) {
     var sel = nftSelectionList();
     if (!sel.length) return null;
     var box = el('div', 'paybox-nft-list');
+    // Tier ids repeat across collections: only the cart's own collection, once read, prices its rows.
+    var priced = state.shop && cart.matches(state.shop) ? state.shop : null;
     sel.forEach(function (s) {
       var row = el('div', 'paybox-nft-row');
       var plus = el('span', 'paybox-nft-plus'); plus.textContent = '+'; row.appendChild(plus);
@@ -10439,7 +10448,8 @@ export function renderPayCard(project, cart) {
       var url = cart.image(s.id);
       if (url) renderTierMediaInto(thumb, { image: url }, s.name, 'thumb');
       row.appendChild(thumb);
-      var label = el('span', 'paybox-nft-label'); label.textContent = s.name + (s.qty > 1 ? ' ×' + s.qty : ''); row.appendChild(label);
+      var title = s.name + (s.qty > 1 ? ' ×' + s.qty : '');
+      row.appendChild(checkoutTierText(title, s.qty, priced, s.id, state.chainId));
       box.appendChild(row);
     });
     return box;
@@ -10567,10 +10577,10 @@ export function renderPayCard(project, cart) {
         thumb.setAttribute('aria-hidden', 'true');
         var fallback = el('span', 'shop-tier-ph'); fallback.textContent = '#' + entry.id;
         thumb.appendChild(fallback);
-        var label = el('span'); label.textContent = entry.qty + ' × ' + (cart.name(entry.id, shop) || ('Item ' + entry.id));
+        var title = entry.qty + ' × ' + (cart.name(entry.id, shop) || ('Item ' + entry.id));
         var add = addButton('paybox-suggestion-add', 'Add', entry.id);
-        add.setAttribute('aria-label', 'Add ' + label.textContent);
-        row.append(thumb, label, add);
+        add.setAttribute('aria-label', 'Add ' + title);
+        row.append(thumb, checkoutTierText(title, entry.qty, shop, entry.id, chainId), add);
         items.appendChild(row);
         var image = cart.image(entry.id, shop);
         if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');

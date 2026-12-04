@@ -16,14 +16,14 @@ import { DefifaNftTransactionRevertedError } from '../src/defifa.js';
 const storedKeys = () => Object.keys(localStorage).filter((key) => !key.startsWith('nana-sdk:lock-holder:'));
 const TX = '0x' + 'a'.repeat(64), SAFE_TX = '0x' + 'b'.repeat(64);
 const hook = '0x2222222222222222222222222222222222222222';
-const native = { protocol: 'defifa', hook, implementation: hook, blockNumber: 50n, phase: 1, pricing: { decimals: 18, token: '0x000000000000000000000000000000000000EEEe' }, tiers: [{ id: 1, name: 'Blue Team', price: 3n }, { id: 7, name: 'Orange Team', price: 5n }] };
+const native = { protocol: 'defifa', hook, implementation: hook, blockNumber: 50n, phase: 1, pricing: { currency: 61166, decimals: 18, token: '0x000000000000000000000000000000000000EEEe' }, tiers: [{ id: 1, name: 'Blue Team', price: 3n }, { id: 7, name: 'Orange Team', price: 5n }] };
 const owned = { hook, blockNumber: 50n, tokens: [{ tokenId: 901n, tierId: 7 }], totalOwned: 1n, totalCandidates: 10n, nextCursor: null, complete: true };
 const transaction = { chainId: 8453, address: hook, abi: ['pay', 'transferFrom', 'cashOutTokensOf'].map(name => ({ type: 'function', name, inputs: [{ name: 'id', type: 'uint256' }], outputs: [], stateMutability: 'payable' })), functionName: 'pay', args: [1n], value: 3n };
 const pay = { inventory: native, transaction, amount: 3n, effectiveAttestationDelegate: hook, selectedTiers: [{ tierId: 1n, count: 1n, unitPrice: 3n }] };
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 const heldWrites = () => storedKeys().length;
 function click(root, label) { const button = [...root.querySelectorAll('button')].find(node => node.textContent === label); expect(button).toBeTruthy(); button.click(); }
-async function render(options) { const root = renderDefifaNftActions(native, 8453, 27n, value => value + ' ETH', options); document.body.appendChild(root); await flush(); return root; }
+async function render(options, inventory = native) { const root = renderDefifaNftActions(inventory, 8453, 27n, value => value + ' ETH', options); document.body.appendChild(root); await flush(); return root; }
 beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (key, options, callback) => callback({ name: key }) } }); h.safe = false; h.connect.mockImplementation(async () => { h.account = '0x1111111111111111111111111111111111111111'; }); h.allowance.mockResolvedValue(0n); h.approvalProof.mockResolvedValue('success'); h.client.getTransactionReceipt = vi.fn().mockRejectedValue(new TransactionReceiptNotFoundError({ hash: TX })); h.execute.mockImplementation(call => call.onSending()); h.verify.mockResolvedValue(undefined); h.receipt.mockResolvedValue({ transactionHash: TX, status: 'success', blockNumber: 70n }); h.restore.mockResolvedValue({ hook, implementation: hook, account: '0x1111111111111111111111111111111111111111', transaction }); h.resolveSafe.mockResolvedValue(null); document.body.replaceChildren(); h.account = '0x1111111111111111111111111111111111111111'; h.viewAs = null; h.inventory.mockResolvedValue(native); h.holdings.mockResolvedValue(owned); h.preparePay.mockResolvedValue(pay); h.prepareTransfer.mockResolvedValue({ inventory: native, transaction: { ...transaction, functionName: 'transferFrom' } }); h.prepareCashOut.mockResolvedValue({ inventory: native, transaction: { ...transaction, functionName: 'cashOutTokensOf', value: 0n }, reclaimAmount: 0n, protocolRewards: { defifaToken: hook, defifaAmount: 2n, baseProtocolToken: hook, baseProtocolAmount: 0n, defifaDecimals: 0, baseProtocolDecimals: 18 } }); });
 function cartFixture(entries = { 7: 2, 1: 1 }) {
   let selected = { ...entries }; const listeners = [];
@@ -35,6 +35,16 @@ describe('native Defifa NFT action boundary', () => {
   it('uses shared-cart Pay presentation and subtotal owner with no mint quantity fields or holdings reads', async () => {
     const cart = cartFixture(), options = mintOptions(cart), root = await render(options);
     expect(root.querySelector('.paybox-amount-row .paybox-field .paybox-amount').value).toBe('13 ETH'); expect(root.querySelector('.paybox-btn').textContent).toBe('Pay'); expect(root.querySelector('.paybox-feedback').textContent).toContain('Orange Team ×2'); expect(root.querySelector('.paybox-feedback').textContent).toContain('Blue Team'); expect(root.querySelector('input[type=number]')).toBeNull(); expect(root.textContent).not.toContain('Your NFTs'); expect(h.inventory).not.toHaveBeenCalled(); expect(h.holdings).not.toHaveBeenCalled(); expect(options.cartTotal).toHaveBeenCalledWith(native, cart); expect(options.onInventory).toHaveBeenCalledWith(native);
+  });
+  it('shows each selected tier’s verified unit price under its name, and none for a tier the inventory lacks', async () => {
+    const root = await render(mintOptions(cartFixture({ 7: 2, 1: 1, 9: 1 })));
+    expect([...root.querySelectorAll('.paybox-nft-row')].map(row => row.querySelector('.paybox-nft-unit')?.textContent)).toEqual(['3 ETH', '5 ETH each', undefined]);
+    expect([...root.querySelectorAll('.paybox-nft-label')].map(node => node.textContent)).toEqual(['Blue Team', 'Orange Team ×2', 'Blue Team']);
+  });
+  it('omits the item price when the native currency or decimals are unavailable', async () => {
+    const root = await render(mintOptions(cartFixture()), { ...native, pricing: { decimals: 18 } });
+    expect(root.querySelectorAll('.paybox-nft-label')).toHaveLength(2);
+    expect(root.querySelector('.paybox-nft-unit')).toBeNull();
   });
   it('delegates selected artwork to the shared media renderer without a raw image path', async () => {
     const cart = cartFixture(); cart.image = () => 'data:image/svg+xml;base64,YnJva2Vu';

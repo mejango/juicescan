@@ -5237,6 +5237,9 @@ a.tier-media-badge:hover .tier-media-badge-ext { color: var(--c-teal); border-co
 .paybox-nft-suggestion { display: block; margin: 4px 0 0 auto; padding: 6px 0 6px 8px; font-size: 12px; font-weight: bold; }
 .paybox-nft-list { margin: 4px 0 2px; }
 .paybox-nft-row { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: bold; color: var(--c-teal); margin: 2px 0; overflow-wrap: anywhere; }
+/* A checkout row's name with its unit price below (selected and suggested rows, Defifa cart). */
+.paybox-nft-text { display: flex; flex-direction: column; min-width: 0; }
+.paybox-nft-unit { font-size: 11px; font-weight: normal; color: var(--muted-2); }
 /* Checkout thumbnails (selected and suggested rows, Defifa cart). The border is inside the square, around art and fallback alike. */
 .paybox-nft-thumb { flex: 0 0 auto; width: 56px; height: 56px; border: 1px solid var(--pill-border); border-radius: 4px; overflow: hidden; background: var(--card-bg); display: inline-flex; align-items: center; justify-content: center; }
 @media (min-width: 640px) { .paybox-nft-thumb { width: 64px; height: 64px; } }

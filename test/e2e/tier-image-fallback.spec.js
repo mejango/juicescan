@@ -29,12 +29,18 @@ test('malformed creator artwork falls back without rewriting it or breaking vali
     const selectedRow = document.createElement('div'); selectedRow.className = 'paybox-nft-row'; card.append(selectedRow);
     const selected = document.createElement('span'); selected.className = 'paybox-nft-thumb'; selectedRow.append(selected);
     window.renderMedia(selected, { image: broken }, longName, 'thumb');
-    const label = document.createElement('span'); label.className = 'paybox-nft-label'; label.textContent = longName; selectedRow.append(label);
+    // The name with its unit price below, as both row types render it.
+    const withPrice = (name, price) => {
+      const box = document.createElement('span'); box.className = 'paybox-nft-text';
+      const unit = document.createElement('span'); unit.className = 'paybox-nft-unit'; unit.textContent = price;
+      box.append(name, unit); return box;
+    };
+    const label = document.createElement('span'); label.className = 'paybox-nft-label'; label.textContent = longName; selectedRow.append(withPrice(label, '0.03 ETH'));
     const suggestedRow = document.createElement('div'); suggestedRow.className = 'paybox-suggestion-item'; card.append(suggestedRow);
     const good = document.createElement('span'); good.className = 'paybox-nft-thumb'; good.dataset.mode = 'valid';
     const suggestedLabel = document.createElement('span'); suggestedLabel.textContent = '2 × ' + longName;
     const add = document.createElement('button'); add.className = 'paybox-shop-all paybox-suggestion-add'; add.textContent = 'Add';
-    suggestedRow.append(good, suggestedLabel, add);
+    suggestedRow.append(good, withPrice(suggestedLabel, '0.03 ETH each'), add);
     window.renderMedia(good, { image: valid }, 'Orange Team', 'thumb');
   }, longName);
   for (const mode of ['preview', 'full', 'detail']) {
@@ -66,6 +72,12 @@ test('malformed creator artwork falls back without rewriting it or breaking vali
       const right = node.getBoundingClientRect().right;
       return node.scrollWidth <= node.clientWidth && [...node.children].every(child => child.getBoundingClientRect().right <= right + 0.5);
     }), row).toBe(true);
+    // The unit price sits under the wrapped name, in smaller text.
+    expect(await page.locator(row).evaluate(node => {
+      const name = node.querySelector('.paybox-nft-text').firstElementChild, unit = node.querySelector('.paybox-nft-unit');
+      return unit.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 0.5
+        && parseFloat(getComputedStyle(unit).fontSize) < parseFloat(getComputedStyle(name).fontSize);
+    }), row + ' unit price').toBe(true);
   }
   expect(await page.locator('.paybox-suggestion-item').evaluate(node => {
     const middle = child => { const box = child.getBoundingClientRect(); return box.top + box.height / 2; };
