@@ -420,3 +420,19 @@ Chromium displayed the Base resolver’s body, Work Station and Hay Field at 400
 ### Review
 
 All four Chromium viewport tests passed. The 320px and 390px layouts rendered 128px tiles and the 768px and 1280px layouts rendered 144px tiles. Each thumbnail remained square and the shared-cart interaction and page overflow checks passed.
+
+## Pay suggestion item previews
+
+## Plan refinement
+
+- **Objective:** Label a suggested cart “Paying this could get you”, show a compact thumbnail beside the quantity and name of each item and label the action “Add”.
+- **System fit:** The selected quote and explicit cart insertion already own the budget, remainder and acceptance. Only the suggestion presentation and its collection-scoped access to display media need to change.
+- **Reuse and simplicity:** Reuse the tier metadata resolver, compact checkout thumbnail styles, safe image loader and the existing disclosure for long lists.
+- **Evidence and unknowns:** Before Add, the cart has no selected collection. Artwork and names must come from the suggestion’s collection, and missing or failed images need a deterministic fallback.
+- **Verification:** Mount a payable suggestion with available and missing artwork, inspect quantities and exact copy, and run the cart acceptance, stale-quote and payment review tests. Verify narrow layout and disclosure for longer lists.
+- **Resource budget:** Use the current shared-cart and tier image fixtures and the standard release checks.
+- [x] Implement and verify the suggestion presentation.
+
+### Review
+
+The mounted cart tests verify the label, action, quantities, per-collection artwork, fallback and additional payment through confirmation. Chromium rendered 34px thumbnails at 320px and 1280px without page overflow. Eight distinct tiers, a long name, keyboard expansion and acceptance, broken artwork and a successful second gateway were exercised.
