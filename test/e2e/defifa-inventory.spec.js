@@ -154,6 +154,12 @@ test('fixture native cart uses shared Pay preview, mixed prices, and balance fun
   await expect(page.locator('.paybox-mode')).toHaveValue('pay');
   await expect(page.locator('.shop-grid .shop-tier')).toHaveCount(2);
   await expect(page.locator('.paybox-shop-item')).toHaveCount(2);
+  const tileWidth = page.viewportSize().width >= 640 ? 144 : 128;
+  const tile = page.locator('.paybox-shop-item').first();
+  await expect(tile).toHaveCSS('width', tileWidth + 'px');
+  const art = await tile.locator('.paybox-shop-thumb').boundingBox();
+  expect(art.width).toBe(tileWidth - 2);
+  expect(art.height).toBe(art.width);
   const native = page.locator('.paybox .defifa-nft-actions');
   await expect(native.locator('input[aria-label="Selected NFT amount"]')).toBeVisible();
   await expect(page.locator('.paybox > .paybox-amount-row')).toBeHidden();
