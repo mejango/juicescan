@@ -45,3 +45,5 @@
 - **Keep checkout actions close to the selection they change.** Each suggestion has its own Add. Select items from inventory into the shared pay card and verify the mobile layout after removing duplicate controls.
 
 - **Bind confirmed project outcomes to the executed payment.** A terminal’s Pay event can precede buyback issuance, and a partial router fill can refund the input. Use matching receipt events for amounts, items and credits. Preserve the current cart when a previous payment is recovered.
+
+- **Keep a copied project audit bound to the deployment the supporter opened.** Use the verified numeric chain-local route and preserve the Juicescan deployment path. A mutable handle, a home-chain ID on a sibling chain, or unrelated URL parameters can send an auditor to the wrong context. Exercise the signed-out header on a gateway path with distinct local IDs.
