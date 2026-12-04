@@ -539,3 +539,20 @@ Reproduced the amount falling from 0.0071 ETH to 0.005 ETH on removal, followed 
 ### Review
 
 The narrow and desktop Chromium checks exercised the actual receipt decoder. One payment returned 123 project tokens after the quote showed 91, with the correct item artwork and 4.1 USD in earned credits. Submitted and Safe-proposed transactions stayed pending. Missing evidence showed a concise confirmation and the correct explorer link. A recovered historical payment preserved the current cart. The source, reviewed transaction inventory and production bundle passed their gates. All 107 ABI-backed decoder tests passed. Three archived Base payments bound to their direct terminal and two external wrappers correctly failed to match. Replaying a recorded buyback settlement with a matching router envelope produced 17.879809783858258549 project tokens and 0.000614030443669543 shop credit. No wallets were signed in this verification.
+
+## Shop item information and authority actions
+
+## Plan refinement
+
+- **Objective:** Label the public item facts Info and place the existing inventory mint first in the action section following Flags. Use Owner actions for projects and Operator actions for Revnets.
+- **System fit:** The detail dialog already owns both sections and the mint button already opens the reviewed mint form. Retain the existing connected-account, authority, mint flag and supply checks there and all live checks downstream.
+- **Reuse and simplicity:** Relabel existing sections and reorder the existing mint block. Keep inventory edits, media management, cart selection and transaction behavior intact.
+- **Evidence and unknowns:** The existing Details title heads item ID, category and other facts. The action section is already below Flags, but its role heading lacks context and the mint control follows media and chain selection. Determine from mounted markup whether each role and unavailable control reads correctly.
+- **Verification:** Mount the relevant shop item for both project types, check section and control ordering, and cover existing flag, supply and account gates. Run affected tests, source checks, transaction inventory and bundle checks. Review the diff before pushing.
+- **Resource budget:** Change the dialog and its closest mounted test only, use the existing wallet and inventory fixtures, and avoid chain writes.
+- [x] Label the public and management sections and reorder the existing gated mint action.
+- [x] Verify role, order and eligibility and independently review the implementation. The pull request records the merge and hosted checks.
+
+### Review
+
+All 24 mounted inventory and mint tests passed, including the role headings, ordering, free-mint form, mint flag, available supply and disconnected visitor. The new regression failed on the original dialog. The item quantity row already shows just the stepper and sold-out state, with chain inventory in its own section. Source syntax, transaction inventory and production bundle budgets passed.
