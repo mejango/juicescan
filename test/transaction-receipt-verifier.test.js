@@ -14,6 +14,7 @@ it('awaits optional effect verification before reporting success',async()=>{
  await vi.waitFor(()=>expect(verifyReceipt).toHaveBeenCalledWith(receipt));
  expect(onSuccess).not.toHaveBeenCalled();finish();
  await vi.waitFor(()=>expect(onSuccess).toHaveBeenCalledTimes(1));
+ expect(onSuccess.mock.calls[0][1].receipt).toBe(receipt);
  expect(h.wallet.writeContract).toHaveBeenCalledTimes(1);
 });
 it('keeps a submitted action pending if receipt effects cannot be verified, without another send',async()=>{

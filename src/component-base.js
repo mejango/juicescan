@@ -1871,7 +1871,9 @@ export function executeTransaction(opts) {
     }
     if (opts.verifyReceipt) await opts.verifyReceipt(receipt);
     if (heldReservation) await hold.release(heldReservation).catch(function () {});
-    cbs.onSuccess('Confirmed in block ' + receipt.blockNumber + ' | TX: ' + truncAddr(receipt.transactionHash), { phase: 'done', hash: receipt.transactionHash, chainId: opts.chainId, blockNumber: receipt.blockNumber });
+    // `receipt` is the verified success receipt itself (its logs included), for callers that read the outcome
+    // from it. A recovered earlier write (above) carries none.
+    cbs.onSuccess('Confirmed in block ' + receipt.blockNumber + ' | TX: ' + truncAddr(receipt.transactionHash), { phase: 'done', hash: receipt.transactionHash, chainId: opts.chainId, blockNumber: receipt.blockNumber, receipt: receipt });
   }).catch(async function(err) {
     try { await reportWriteBoundaryFailure(err); } catch (_) { /* Retain the original failure and saved attempt. */ }
     if (submittedHash && err && (err.code === 'RULESET_ORDER_UNVERIFIED' || err.submittedJournal)) {

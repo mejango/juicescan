@@ -10,6 +10,7 @@ import { STICKY_MAX_CRITERIA_WEEKS, checkStickyToken, decodeStickyGroupId, isSti
 import { boundedLogClient, RPC_LOG_WINDOW } from './rpc-logs.js';
 import { MAX_DEFIFA_ACTION_NFTS, defifaPhaseAllowsPay } from './defifa.js';
 import { PAY_MAX_SLIPPAGE_BPS, decodePayFailure, payRetrySlippageBps } from './pay-failure.js';
+import { confirmedProjectPayment } from './project-pay-receipt.js';
 import { createHookMetadata, hookMetadataId } from './hook-metadata.js';
 import { readProjectNftIdentity, clearProjectNftIdentity, projectFlavor, projectTokenType, rememberProjectInventory, readProjectNftInventory, isNativeInventory, nativeActionUnavailable, renderNativeInventory, requireGenericInventory } from './nft-inventory.js';
 import { createPublicClient, http, keccak256, stringToHex, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodePacked, formatEther, toEventSelector } from 'viem';
@@ -11220,7 +11221,22 @@ export function renderPayCard(project, cart) {
     var minTokens = addBalance ? 0n : reviewedPreview.minReturnedTokens;
     var metadata = addBalance ? '0x' : reviewedPreview.metadata;
     // A payment that fell short of its minimum is quoted again with the tolerance the payer chose, then reviewed.
-    var sendOpts = { addBalance: addBalance, clearCartOnSuccess: tierIds.length > 0, slippageBps: reviewedSlippage,
+    // What a confirmed payment's receipt may name, frozen here: the cart is cleared before the receipt shows. Credits
+    // are priced only by the shop this chain's quote pays through (the cart's own, or the one an empty cart's
+    // payment reaches) and only with pricing that was read, never a default.
+    var creditShop = addBalance ? null : reviewedShop || (state.shop && Number(state.shop.chainId) === Number(reviewedChainId)
+      && !isNativeInventory(state.shop) && (reviewedPreview.payHooks || []).some(function (hook) { return sameAddr(hook, state.shop.hook); }) ? state.shop : null);
+    var creditPricing = creditShop && creditShop.pricing;
+    var receiptItems = {};
+    reviewedNfts.forEach(function (s) { receiptItems[s.id] = { name: s.name, image: cart.image(s.id) }; });
+    var payReceipt = addBalance ? null : {
+      name: project.name || '', chainName: payChainName(reviewedChainId, chainNameFor(reviewedChainId)), payer: getAccount(),
+      projectToken: Number(project.chainId) === Number(reviewedChainId) ? project.tokenAddress : null,
+      paySymbol: (reviewedToken.symbol || '').replace(/\s*\(native\)/i, ''), payDecimals: reviewedToken.decimals, tokenSymbol: Number(project.chainId) === Number(reviewedChainId) ? sym : 'project tokens',
+      shopHook: creditShop ? creditShop.hook : null, items: receiptItems,
+      pricing: creditPricing && creditPricing.currency != null && creditPricing.decimals != null && creditPricing.symbol ? creditPricing : null,
+    };
+    var sendOpts = { addBalance: addBalance, clearCartOnSuccess: tierIds.length > 0, slippageBps: reviewedSlippage, receipt: payReceipt,
       retryWithSlippage: function (bps) {
         if (!requirePayInputs()) return;
         schedulePreview();
@@ -11423,9 +11439,10 @@ export function renderPayCard(project, cart) {
       onSuccess: function (m, meta) {
         dropLoosenedSlippage();
         setPayStatus('paybox-status success', confirmed, meta);
-        if (confirmCtx) confirmCtx.complete(confirmed, meta);
+        // A confirmed Pay shows its receipt in place of the review. Add to balance keeps its plain status line.
+        if (confirmCtx) confirmCtx.complete(confirmed, meta, add ? null : payReceiptView(opts.receipt, txParams, meta));
         if (opts.clearCartOnSuccess) {
-          clearPurchasedNfts();
+          if (!meta || !meta.recovered) clearPurchasedNfts(); // a recovered earlier payment did not purchase this cart
           bustTiersCache(projectOn(txParams.chainId));
           [state.shop, state.homeShop].forEach(function (shop) {
             if (shop && shop.chainId === Number(txParams.chainId)) shop.stockCheckedAt = 0;
@@ -28352,7 +28369,7 @@ export function openModal(titleText, contentNode, opts) {
   // pre-sign confirmations (opts.noPrompt), which aren't features to rebuild.
   if (!opts.noPrompt) modal.panel.appendChild(discoverPromptFoot(titleText));
   contentNode.addEventListener('jb:close-modal', modal.close);
-  return { close: modal.close };
+  return { close: modal.close, title: modal.title };
 }
 
 // Pre-sign confirmation: shows the exact transaction payload as JSON and only sends on explicit confirm.
@@ -28447,7 +28464,19 @@ function openTxConfirm(payload, onConfirm, opts) {
         if (sending() && confirmStatusSettles(kind, meta)) unlockWithResult(message, kind === 'error' || kind === 'success' ? kind : 'pending', meta);
         else showStatus(message, kind, meta);
       },
-      complete: function (message, meta) { unlockWithResult(message || 'Payment complete.', 'success', meta); },
+      // `receipt` ({ title, node }, a confirmed project payment only) takes the place of the review: the steps, the
+      // reviewed call and the status line go, and Done, Escape and the close button stay as they were.
+      complete: function (message, meta, receipt) {
+        unlockWithResult(message || 'Payment complete.', 'success', meta);
+        if (!receipt) return;
+        modal.title.textContent = receipt.title;
+        modal.title.classList.add('pay-receipt-confirmed');
+        foot.classList.add('pay-receipt-actions');
+        sequenceUi.node.remove(); reviewHost.remove(); status.remove();
+        content.insertBefore(receipt.node, foot);
+        if (receipt.explorer) foot.appendChild(receipt.explorer);
+        cancel.focus();
+      },
       pending: function (message, meta) { unlockWithResult(message || 'Waiting for confirmation.', 'pending', meta); },
       fail: function (message, meta) { unlockWithResult(message || 'The payment could not be completed.', 'error', meta); },
       // Fail with `message`, show `node` above the buttons, and turn Confirm into `actionText`, which closes
@@ -28472,6 +28501,99 @@ function openTxConfirm(payload, onConfirm, opts) {
     opts.gate.then(function () { confirm.disabled = false; showStatus('', ''); },
       function (error) { unlockWithResult(errMessage(error, 'Could not verify this transaction.'), 'error'); });
   }
+}
+
+// The confirmed project payment that replaces its review: { title, node }. `ctx` is what the review froze (names,
+// symbols, decimals, shop pricing, item art), `tx` the pay call as sent, `meta` the send's success. Every outcome
+// line comes from confirmedProjectPayment's reading of the verified receipt, bound to exactly that call; nothing is
+// quoted or estimated, and a line whose asset `ctx` cannot name is left out. With no verified reading (an earlier
+// payment recovered by its hash, a receipt the reader does not match, a reader that throws) only the confirmation
+// and its explorer link show.
+function payReceiptView(ctx, tx, meta) {
+  meta = meta || {};
+  var outcome = null;
+  if (ctx && meta.receipt && !meta.recovered && Number(meta.chainId) === Number(tx.chainId)) {
+    try {
+      outcome = confirmedProjectPayment(meta.receipt, { chainId: tx.chainId, hash: meta.hash, projectId: tx.args[0], payer: ctx.payer,
+        beneficiary: tx.args[3], terminal: tx.address, token: tx.args[1], amount: tx.args[2], metadata: tx.args[6], shopHook: ctx.shopHook, projectToken: ctx.projectToken });
+    } catch (_) { outcome = null; }
+  }
+  function line(cls, text) { var node = el('div', cls); node.textContent = text; return node; }
+  function amountNode(raw, decimals, symbol) {
+    var exact = formatAmount(raw, decimals).replace(/^\d+/, function (whole) { return BigInt(whole).toLocaleString('en-US'); }) + ' ' + symbol;
+    var compact = exact.replace(/^([\d,]+\.0*[1-9]\d{3})\d{3,}(?= )/, '$1…');
+    if (compact === exact) return document.createTextNode(exact);
+    var button = el('button', 'pay-receipt-amount'); button.type = 'button'; button.title = exact;
+    button.textContent = compact; button.setAttribute('aria-expanded', 'false'); button.setAttribute('aria-label', 'Show exact amount, ' + exact);
+    button.addEventListener('click', function () {
+      var expanded = button.getAttribute('aria-expanded') === 'false';
+      button.textContent = expanded ? exact : compact;
+      button.setAttribute('aria-expanded', String(expanded));
+      button.setAttribute('aria-label', expanded ? 'Collapse exact amount' : 'Show exact amount, ' + exact);
+    });
+    return button;
+  }
+  function build(verified) {
+    var node = el('div', 'pay-receipt');
+    if (!verified) {
+      node.appendChild(line('pay-receipt-sub', meta.recovered ? 'Your earlier payment went through.' : 'Your payment went through.'));
+      return node;
+    }
+    node.appendChild(line('pay-receipt-label', 'You supported'));
+    node.appendChild(line('pay-receipt-title', ctx.name || ('Project #' + String(tx.args[0]))));
+    var payment = line('pay-receipt-sub', '');
+    if (verified.paidAmount != null && ctx.payDecimals != null && ctx.paySymbol) {
+      payment.append('Paid ', amountNode(verified.paidAmount, ctx.payDecimals, ctx.paySymbol), ' on ' + ctx.chainName);
+    } else if (verified.delivered) {
+      var asset = getChainTokens(tx.chainId).find(function (t) { return sameAddr(t.address, verified.delivered.token); });
+      if (asset && Number(asset.decimals) === verified.delivered.decimals) {
+        payment.append('Project received ', amountNode(verified.delivered.amount, verified.delivered.decimals, tokenSymbolClean(asset.symbol)), ' on ' + ctx.chainName);
+      }
+    }
+    if (!payment.firstChild) payment.textContent = 'On ' + ctx.chainName;
+    node.appendChild(payment);
+    if (verified.beneficiary && !sameAddr(verified.beneficiary, ctx.payer)) {
+      node.appendChild(line('pay-receipt-sub', 'Beneficiary ' + verified.beneficiary));
+    }
+
+    if (verified.tiers.length) {
+      var items = el('ul', 'pay-receipt-items' + (verified.tiers.length === 1 ? ' single' : ''));
+      node.appendChild(items);
+      verified.tiers.forEach(function (tier, index) {
+        if (index === 4) {
+          var more = el('details', 'pay-receipt-more');
+          var summary = el('summary'); summary.textContent = 'Show ' + (verified.tiers.length - index) + ' more';
+          items = el('ul', 'pay-receipt-items');
+          more.append(summary, items); node.appendChild(more);
+        }
+        var item = ctx.items[tier.id];
+        var row = el('li', 'pay-receipt-item');
+        if (item && item.image) {
+          var art = el('span', 'pay-receipt-art');
+          renderTierMediaInto(art, { image: item.image, mediaType: 'image' }, '', 'thumb');
+          row.appendChild(art);
+        }
+        var name = (item && item.name) || ('Item #' + tier.id);
+        row.appendChild(line('pay-receipt-name', tier.qty > 1 ? name + ' × ' + tier.qty : name));
+        items.appendChild(row);
+      });
+    }
+    var amounts = el('dl', 'pay-receipt-totals');
+    function value(label, raw, decimals, symbol) {
+      var row = el('div', 'pay-receipt-row'), key = el('dt'), amount = el('dd');
+      key.textContent = label; amount.appendChild(amountNode(raw, decimals, symbol));
+      row.append(key, amount); amounts.appendChild(row);
+    }
+    if (verified.tokenCount != null && verified.tokenCount > 0n) value('Tokens received', verified.tokenCount, 18, ctx.tokenSymbol);
+    if (verified.credit > 0n && ctx.pricing) value('Shop credits earned', verified.credit, ctx.pricing.decimals, ctx.pricing.symbol);
+    if (amounts.firstChild) node.appendChild(amounts);
+    return node;
+  }
+  var node;
+  // A reading this cannot draw falls back to the plain confirmation: the payment itself is confirmed either way.
+  try { node = build(outcome); } catch (_) { node = build(null); }
+  var explorer = meta.hash && txUrl(meta.chainId, meta.hash) ? renderExplorerTxLink(meta.chainId, meta.hash, 'View transaction') : null;
+  return { title: 'Payment confirmed', node: node, explorer: explorer };
 }
 
 var PAY_GATE_TEXT = 'Checking the project terminal and your balance…';
