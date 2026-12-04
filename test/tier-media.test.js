@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderTierMediaInto } from '../src/discover.js';
+import { renderTierMediaInto, resolveTierMedia } from '../src/discover.js';
 
 describe('shop tier media rendering', () => {
   let intersectionCallback;
@@ -21,14 +21,45 @@ describe('shop tier media rendering', () => {
     vi.unstubAllGlobals();
   });
 
-  it.each(['thumb', 'full', 'detail'])('restores the placeholder after image candidates fail in %s', async mode => {
+  it('loads the Banny background file through the IPFS gateways and preserves inline body artwork', async () => {
+    const cid = 'QmU9uhxuqnVroHrhkzFWH768r9VEsJHJb7nFEPoLT45zwV';
+    const wrapper = '<svg width="400" height="400" viewBox="0 0 400 400" fill="white" xmlns="http://www.w3.org/2000/svg"><style>.o{fill:#050505;}.w{fill:#f9f9f9;}</style><image href="https://bannyverse.infura-ipfs.io/ipfs/' + cid + '" width="400" height="400"/></svg>';
+    const artwork = svg => 'data:image/svg+xml;base64,' + btoa(svg);
+    const metadata = image => ({ indexedMetadata: { metadata: { image } } });
+    const container = document.createElement('div');
+    const background = await resolveTierMedia({}, metadata(artwork(wrapper)), 8453);
+    renderTierMediaInto(container, background, 'Work Station', 'thumb');
+    await vi.waitFor(() => expect(container.querySelector('img').getAttribute('src')).toBe('https://juicebox.center/ipfs/' + cid));
+    const body = artwork('<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h5v5z"/></svg>');
+    renderTierMediaInto(container, await resolveTierMedia({}, metadata(body), 8453), 'Body', 'full');
+    expect(container.querySelector('img').getAttribute('src')).toBe(body);
+  });
+
+  it('retains the compact placeholder after checkout thumbnail candidates fail', () => {
     const container = document.createElement('div');
     container.innerHTML = '<span class="shop-tier-ph">#2</span>';
-    renderTierMediaInto(container, { image: 'data:image/svg+xml;base64,YnJva2Vu' }, 'Blue Team', mode);
+    renderTierMediaInto(container, { image: 'data:image/svg+xml;base64,YnJva2Vu' }, 'Blue Team', 'thumb');
     const image = container.querySelector('img');
     image.dispatchEvent(new Event('error'));
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('.shop-tier-ph').textContent).toBe('#2');
+  });
+
+  it.each(['full', 'detail', 'preview'])('retries known artwork without activating its item in %s', async mode => {
+    const box = document.createElement('div'), select = vi.fn();
+    box.addEventListener('click', select);
+    renderTierMediaInto(box, { image: '' }, 'Work Station', mode);
+    expect(box.querySelector('button')).toBeNull();
+    const url = 'https://art.example/known.svg';
+    renderTierMediaInto(box, { image: url }, 'Work Station', mode);
+    box.querySelector('img').dispatchEvent(new Event('error'));
+    expect(box.textContent).toContain('Image unavailable');
+    const button = box.querySelector('button');
+    expect(button.textContent).toBe('Retry image');
+    button.click();
+    expect(box.querySelector('img').getAttribute('src')).toBe(url);
+    expect(box.querySelector('button')).toBeNull();
+    expect(select).not.toHaveBeenCalled();
   });
 
   it('provides a named fallback for selected thumbnails and ignores stale image errors', () => {

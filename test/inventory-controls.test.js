@@ -3,7 +3,7 @@ const runtime = vi.hoisted(() => ({ read: vi.fn(), contractRead: vi.fn(), holdin
 vi.mock('../src/nft-inventory-read.js', async original => ({ ...await original(), getProjectNftInventory: runtime.read, getDefifaHoldings: runtime.holdings }));
 vi.mock('../src/component-base.js', async original => ({ ...await original(), getAccount:()=>runtime.account, getEffectiveAccount:()=>runtime.account, createPublicClientForChain: chainId => ({ readContract: call => runtime.contractRead({ ...call, fixtureChainId: Number(chainId) }), getBalance:async()=>10n**18n }) }));
 import { getAddress } from '../src/abi-registry.js';
-import { renderPayCard, renderShopSection, renderTokenPanel, inspectProjectContractsOnChain, makeNftCart, opsActionsRow } from '../src/discover.js';
+import { renderProjectDetail, renderPayCard, renderShopSection, renderTokenPanel, inspectProjectContractsOnChain, makeNftCart, opsActionsRow } from '../src/discover.js';
 const project = id => ({ id, chainId: 8453, ruleset: { start: 0, weight: 0n }, isRevnet: false });
 beforeEach(() => {
   document.body.innerHTML = ''; runtime.account=null; runtime.holdings.mockReset().mockResolvedValue({tokens:[],totalOwned:0n,complete:true,nextCursor:null,blockNumber:1n}); runtime.read.mockReset(); runtime.contractRead.mockReset().mockRejectedValue(new Error('Unavailable'));
@@ -25,9 +25,12 @@ it('withholds mint controls while identification is pending and permits only fun
   expect(document.querySelector('.paybox-feedback').hidden).toBe(false);
 });
 it('restores ordinary payment controls after verified absence of an NFT hook', async () => {
-  runtime.read.mockResolvedValue(null); document.body.append(renderPayCard(project(402)));
+  runtime.read.mockResolvedValue(null);
+  const payCard = renderPayCard(project(402));
+  document.body.append(payCard, payCard.shopPreview);
   await vi.waitFor(() => expect(document.querySelector('.paybox-amount-row').hidden).toBe(false));
   expect(document.querySelector('.paybox-top').hidden).toBe(false);
+  expect(payCard.shopPreview.style.display).toBe('none');
 });
 // Synthetic cart fixture, not a live supply assertion.
 function nativeInventory(phase = 1) {
@@ -39,7 +42,8 @@ function nativeInventory(phase = 1) {
 it('native checkout shares Shop and preview selection with exact mixed-price totals and preserves balance funding', async () => {
   const inventory = nativeInventory();
   runtime.read.mockImplementation(async (client, args) => args.tierLimit === 1 ? { ...inventory, tiers: inventory.tiers.slice(0, 1) } : inventory);
-  const p = project(403), cart = makeNftCart(); document.body.append(renderPayCard(p, cart), renderShopSection(p, undefined, cart));
+  const p = project(403), cart = makeNftCart(), payCard = renderPayCard(p, cart);
+  document.body.append(payCard, payCard.shopPreview, renderShopSection(p, undefined, cart));
   await vi.waitFor(() => expect(document.querySelector('input[aria-label="Selected NFT amount"]')).not.toBeNull());
   expect([...document.querySelectorAll('.paybox-mode option')].map(x => x.value)).toEqual(['pay', 'addbalance']);
   expect(document.querySelector('.paybox > .paybox-amount-row').hidden).toBe(true);
@@ -232,4 +236,26 @@ it('Cash out opens only owned native NFT actions without a second mint quantity 
  expect(document.body.textContent).toContain('Owned NFTs: 1');expect([...document.querySelectorAll('button')].some(x=>x.textContent==='Review NFT transfer')).toBe(true);
  expect([...document.querySelectorAll('button')].some(x=>x.textContent==='Review NFT cash out')).toBe(true);
  expect(document.body.textContent).not.toContain('Mint NFTs');expect(document.body.textContent).not.toContain('Review NFT mint');expect(document.querySelector('.defifa-nft-actions input[type="number"]')).toBeNull();
+});
+
+it('loads checkout on a Shop deep link and mounts the shared preview directly above About on Overview', async () => {
+  const inventory = nativeInventory();
+  runtime.read.mockResolvedValue(inventory);
+  const root = renderProjectDetail({ ...project(488), _urlChainId: 8453 }, 'Shop');
+  document.body.append(root);
+  const panel = root.querySelector('.project-detail-content');
+  panel.scrollIntoView = vi.fn();
+  const tab = name => [...root.querySelectorAll('.detail-tab-btn')].find(button => button.textContent === name);
+  await vi.waitFor(() => expect(root.querySelector('.paybox .defifa-nft-actions input[aria-label="Selected NFT amount"]')).toBeTruthy());
+  expect(root.querySelector('.paybox-shop')).toBeNull();
+  await vi.waitFor(() => expect(panel.querySelector('.shop-tier[data-tier-id="7"] .shop-tier-stepbtn')).toBeTruthy());
+  panel.querySelector('.shop-tier[data-tier-id="7"] .shop-tier-stepbtn:last-child').click();
+  tab('Overview').click();
+  const preview = panel.querySelector('.detail-about-card').previousElementSibling;
+  expect(preview.matches('.paybox-shop')).toBe(true);
+  expect(preview.querySelectorAll('.paybox-shop-qty')[1].textContent).toBe('1');
+  preview.querySelector('.paybox-shop-all').click();
+  expect(tab('Shop').getAttribute('aria-selected')).toBe('true');
+  await vi.waitFor(() => expect(panel.scrollIntoView).toHaveBeenCalled());
+  expect(panel.querySelector('.shop-tier[data-tier-id="7"] .shop-tier-qty').textContent).toBe('1');
 });

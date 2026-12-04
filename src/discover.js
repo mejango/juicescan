@@ -22,7 +22,7 @@ import { assertPayoutDistributionFresh, preparePayoutDistributions, prepareReser
 import { cacheStale, cacheValidated } from './cache.js';
 import { bridgeLeavesFor, keepBridgeLeaves, dropBridgeLeaves } from './bridge-leaves.js';
 import { livePoll } from './live-poll.js';
-import { computePayPreview, prepareCardPay, formatTokenCount, formatRawAdaptive, bestPayRoute } from './pay-preview.js';
+import { computePayPreview, prepareCardPay, formatTokenMinimum, formatTokenCount, formatRawAdaptive, bestPayRoute } from './pay-preview.js';
 import { PAY_QUOTE_FAILED_MESSAGE, V4_QUOTER_BY_CHAIN, poolKeyOfAbi, uniswapV4PoolId, v4QuoterAbi } from './pay-prepare.js';
 import { bendystrawQuery, setBendystrawNetwork } from './bendystraw-client.js';
 import { idMapFromGroup, readSuckerPairsOf, resolveSuckerGroup } from './sucker-group.js';
@@ -550,15 +550,15 @@ var TIER721_MINT_FOR_ABI = [{
 }];
 var TIER721_RESOLVER_ABI = [{ type: 'function', name: 'tokenUriOf', stateMutability: 'view', inputs: [{ type: 'address' }, { type: 'uint256' }], outputs: [{ type: 'string' }] }];
 
-async function readAllActiveTiers(client, store, hook) {
+async function readAllActiveTiers(client, store, hook, blockNumber) {
   var maxTierId = await client.readContract({
-    address: store, abi: TIER721_STORE_ABI, functionName: 'maxTierIdOf', args: [hook],
+    address: store, blockNumber, abi: TIER721_STORE_ABI, functionName: 'maxTierIdOf', args: [hook],
   });
   if (maxTierId === 0n) return [];
   var out = [], seen = {}, startingId = 0n, pageSize = 200;
   while (true) {
     var page = await client.readContract({
-      address: store, abi: TIER721_STORE_ABI, functionName: 'tiersOf',
+      address: store, blockNumber, abi: TIER721_STORE_ABI, functionName: 'tiersOf',
       args: [hook, [], false, startingId, BigInt(startingId === 0n ? pageSize : pageSize + 1)],
     });
     if (!page || !page.length) break;
@@ -894,7 +894,7 @@ function nftPurchasesUnavailableText(chainId) {
 // It is NOT the clone hook address: METADATA_ID_TARGET is an immutable set to address(this) in the
 // implementation's constructor, so for a delegatecall clone it reads back as the IMPLEMENTATION address.
 // The mint metadata id MUST be keyed to this, or the hook never sees the tierIds and no NFT is minted.
-// Memoized per chain:project — a single detail open calls this from the pay-card strip, the Shop tab,
+// Memoized per chain:project — a single detail open calls this from the Overview strip, the Shop tab,
 // and the Shop section; without the cache that's the same ~5-read 721 scan fired 2–3× concurrently and
 // again on every reopen. `bustTiersCache` clears it after an operator adds a tier.
 var _tiersCache = {};
@@ -1091,6 +1091,7 @@ async function current721TransferPause(project) {
 }
 
 async function fetchProjectTiersUncached(project) {
+  var stockCheckedAt = Date.now();
   var client = clientFor(project.chainId);
   var inventory = await readProjectNftInventory(client, { chainId: Number(project.chainId), projectId: pidOn(project, project.chainId), isRevnet: !!project.isRevnet });
   if (!inventory) return null;
@@ -1113,8 +1114,8 @@ async function fetchProjectTiersUncached(project) {
   var resolver = await client.readContract({ address: store, abi: TIER721_STORE_ABI, functionName: 'tokenUriResolverOf', args: [hook] });
   if (resolver && /^0x0+$/.test(resolver)) resolver = null;
   var shopReads = await Promise.all([
-    readAllActiveTiers(client, store, hook),
-    client.readContract({ address: store, abi: TIER721_CONFIG_FLAGS_ABI, functionName: 'flagsOf', args: [hook] }).catch(function () { return null; }),
+    readAllActiveTiers(client, store, hook, inventory.blockNumber),
+    client.readContract({ address: store, abi: TIER721_CONFIG_FLAGS_ABI, blockNumber: inventory.blockNumber, functionName: 'flagsOf', args: [hook] }).catch(function () { return null; }),
     current721TransferPause(project),
   ]);
   var raw = shopReads[0], configFlags = shopReads[1], transfersPaused = shopReads[2];
@@ -1130,7 +1131,7 @@ async function fetchProjectTiersUncached(project) {
   }).filter(function (t) { return t.initial > 0; });
   return { protocol: inventory.protocol, capabilities: inventory.capabilities, blockNumber: inventory.blockNumber, hook: hook, idTarget: idTarget, store: store, resolver: resolver, pricing: pricing, tiers: tiers,
     chainId: Number(project.chainId), purchasable: !!active && sameAddr(active.hook, hook),
-    configFlags: configFlags, itemsCashOut: !!hookInfo.itemsCashOut, transfersPaused: transfersPaused,
+    stockCheckedAt: stockCheckedAt, configFlags: configFlags, itemsCashOut: !!hookInfo.itemsCashOut, transfersPaused: transfersPaused,
     // Read from ONE chain's ruleset. Per-chain rulesets can diverge, so every label built from
     // this must name the chain rather than imply a global state.
     transfersPausedChainId: Number(project.chainId) };
@@ -1532,20 +1533,43 @@ function activateTierVideo(video, media, mode) {
   observer.observe(video);
 }
 
-// Render a tier's media (any file type) into `container`. mode 'full' (card), 'detail', or 'thumb'.
+// Render a tier card, detail, selectable Overview preview, or compact checkout thumbnail.
 export function renderTierMediaInto(container, m, alt, mode) {
+  var thumbnail = mode === 'thumb' || mode === 'preview';
   var placeholder = container.querySelector('.shop-tier-ph');
   container.innerHTML = '';
   var kind = tierMediaKind(m);
   if (!kind) return false;
   var media = m.animationUrl || m.image;
   if (kind === 'image') {
-    var img = document.createElement('img'); img.loading = 'lazy'; img.addEventListener('load', function () { removeLightEdgeMatteFromImage(img); }); setMediaSource(img, m.image || media, function () {
+    var url = safeMediaUrl(m.image || media);
+    if (!url) { if (placeholder) container.appendChild(placeholder); return false; }
+    var img = document.createElement('img');
+    img.loading = 'lazy';
+    img.alt = alt || '';
+    img.addEventListener('load', function () { removeLightEdgeMatteFromImage(img); });
+    function imageFailed() {
       if (img.parentNode !== container) return;
+      if (mode !== 'thumb') {
+        var message = el('div', 'tier-image-unavailable');
+        message.appendChild(document.createTextNode('Image unavailable'));
+        var retry = el('button'); retry.type = 'button'; retry.textContent = 'Retry image';
+        retry.addEventListener('click', function (event) {
+          event.stopPropagation();
+          message.replaceWith(img);
+          setMediaSource(img, url, imageFailed);
+        });
+        message.appendChild(retry);
+        img.replaceWith(message);
+        return;
+      }
       var fallback = placeholder || el('span', 'shop-tier-ph');
       if (!placeholder) fallback.textContent = alt || 'Image unavailable';
-      container.replaceChildren(fallback);
-    }); img.alt = alt || ''; container.appendChild(img); return true;
+      img.replaceWith(fallback);
+    }
+    container.appendChild(img);
+    setMediaSource(img, url, imageFailed);
+    return true;
   }
   if (kind === 'video') {
     var v = document.createElement('video');
@@ -1556,7 +1580,7 @@ export function renderTierMediaInto(container, m, alt, mode) {
     container.appendChild(v); activateTierVideo(v, media, mode); return true;
   }
   if (kind === 'audio') {
-    if (mode === 'thumb') { container.appendChild(tierAudioNote(alt)); return true; }
+    if (thumbnail) { container.appendChild(tierAudioNote(alt)); return true; }
     var wrapA = el('div', 'tier-media-audio');
     if (m.image) { var ai = document.createElement('img'); ai.loading = 'lazy'; setMediaSource(ai, m.image); ai.alt = alt || ''; wrapA.appendChild(ai); }
     else wrapA.appendChild(tierAudioNote(alt));
@@ -1572,7 +1596,7 @@ export function renderTierMediaInto(container, m, alt, mode) {
     return true;
   }
   if (kind === 'text') {
-    if (mode === 'thumb') { container.appendChild(tierMediaBadge('TXT', alt, media)); return true; }
+    if (thumbnail) { container.appendChild(tierMediaBadge('TXT', alt, media)); return true; }
     var pre = el('pre', 'tier-media-text'); pre.textContent = 'Loading…'; container.appendChild(pre);
     fetch(media).then(function (r) { return r.text(); }).then(function (txt) { pre.textContent = txt.slice(0, 6000); }).catch(function () { pre.textContent = 'Could not load file.'; });
     return true;
@@ -1619,29 +1643,36 @@ function compressImageFile(file, maxBytes) {
 }
 
 // Shared NFT "cart" for one project detail: selection (tierId→qty) + resolved names, with subscribers so
-// the Pay-card strip and the Shop tab stay in sync (selecting in either place updates both). Qty changes
+// the Overview strip and the Shop tab stay in sync (selecting in either place updates both). Qty changes
 // notify `subscribe` listeners; name resolutions notify `onName` listeners (kept separate so a late name
 // fetch re-renders labels without disturbing a user-typed pay amount).
 // The selection also remembers the collection it was made in (`shop`, see nftCollectionKey): names and images are
 // kept per collection, and `matches` is false for any other collection until the payer empties the cart.
 export function makeNftCart() {
   var sel = {}, names = {}, imgs = {}, subs = [], nameSubs = [], source = '';
-  function changed(id) { subs.forEach(function (f) { try { f(id); } catch (_) {} }); }
+  function changed(id, added) { subs.forEach(function (f) { try { f(id, added); } catch (_) {} }); }
   function matches(shop) { return !Object.keys(sel).length || source === nftCollectionKey(shop); }
   return {
     get: function (id, shop) { return shop && !matches(shop) ? 0 : sel[id] || 0; },
     set: function (id, q, shop) {
       if (!matches(shop)) return;
       q = Math.max(0, q || 0);
+      var added = q > (sel[id] || 0);
       if (!q) delete sel[id]; else { sel[id] = q; if (shop) source = nftCollectionKey(shop); }
       if (!Object.keys(sel).length) source = '';
-      changed(id);
+      changed(id, added);
+    },
+    fillIfEmpty: function (entries, shop) {
+      if (Object.keys(sel).length || !entries.length) return;
+      source = nftCollectionKey(shop);
+      entries.forEach(function (entry) { sel[entry.id] = entry.qty; });
+      changed();
     },
     entries: function () { return sel; },
     matches: matches,
     sourceChainId: function () { return source ? Number(source.split(':')[0]) : null; },
     setName: function (id, n, shop) { names[nftCollectionKey(shop) + '|' + id] = n; nameSubs.forEach(function (f) { try { f(id); } catch (_) {} }); },
-    name: function (id) { return names[source + '|' + id]; },
+    name: function (id, shop) { return names[(shop ? nftCollectionKey(shop) : source) + '|' + id]; },
     setImage: function (id, url, shop) { if (url) imgs[nftCollectionKey(shop) + '|' + id] = url; },
     image: function (id) { return imgs[source + '|' + id]; },
     subscribe: function (fn) { subs.push(fn); },
@@ -1662,6 +1693,44 @@ export function nftCartSubtotal(shop, cart) {
     if (tier) total += tierEffectivePrice(tier.price, tier.discountPercent) * BigInt(selection[id]);
   });
   return total;
+}
+
+// Cap only the suggested batch: pay metadata contains an entry and the hook mints an NFT for each unit.
+const MAX_SUGGESTED_NFTS = 99;
+export async function suggestNftCart(shop, paymentValue, credits, reservesMintedFor) {
+  if (!shop || !shop.purchasable || paymentValue <= 0n) return null;
+  const priced = shop.tiers.map(tier => ({ tier, price: tierEffectivePrice(tier.price, tier.discountPercent) }))
+    .filter(({ tier, price }) => tier.id > 0 && tier.id <= 65535 && tier.remaining > 0 && price > 0n)
+    .sort((a, b) => a.price === b.price ? a.tier.id - b.tier.id : a.price > b.price ? -1 : 1);
+  let fresh = paymentValue, credit = credits, count = 0;
+  const entries = [];
+  for (const { tier, price } of priced) {
+    const usableCredit = tier.flags && !tier.flags.cantBuyWithCredits ? credit : 0n;
+    const wanted = Number((fresh + usableCredit) / price);
+    let qty = Math.min(wanted, tier.remaining, MAX_SUGGESTED_NFTS - count);
+    if (!qty) continue;
+    if (tier.reserveFrequency && !isZeroishAddress(tier.reserveBeneficiary)) {
+      // Lifetime paid mints plus ceil(paid mints / frequency) reserves must fit within initial supply.
+      // An extra read is needed only if minted reserves could change the number selected.
+      const paidLimit = Math.floor(tier.initial * tier.reserveFrequency / (tier.reserveFrequency + 1));
+      const issued = tier.initial - tier.remaining;
+      if (qty > paidLimit - issued) {
+        const mintedReserves = issued ? await reservesMintedFor(tier.id) : 0;
+        qty = Math.min(qty, paidLimit - issued + mintedReserves);
+        if (qty <= 0) continue;
+      }
+    }
+    const cost = price * BigInt(qty);
+    const applied = usableCredit < cost ? usableCredit : cost;
+    fresh -= cost - applied;
+    credit -= applied;
+    count += qty;
+    entries.push({ id: tier.id, qty });
+    if (count === MAX_SUGGESTED_NFTS) break;
+  }
+  // The hook checks all remaining value, including credits left from earlier payments.
+  if (!count || (fresh + credit > 0n && shop.configFlags?.preventOverspending !== false)) return null;
+  return { entries, count, due: paymentValue - fresh };
 }
 
 function renderDefifaActionsForProject(project, inventory, options) {
@@ -1860,7 +1929,7 @@ export function renderShopSection(project, shop, cart) {
     // A selection in another collection closes every item here, so each change redraws them all.
     if (cart) cart.subscribe(function () { Object.keys(refreshers).forEach(function (key) { refreshers[key](); }); });
 
-    // Focus hook: clicking a tier in the Pay-card strip scrolls to (and briefly highlights) its card here.
+    // Focus hook: clicking a tier in the Overview strip scrolls to (and briefly highlights) its card here.
     function focusTier(id) {
       var cardEl = body.querySelector('[data-tier-id="' + id + '"]');
       if (!cardEl) return;
@@ -3175,7 +3244,7 @@ function renderTierCard(project, shop, tier, onCat, cart, refreshers) {
   }
   row.appendChild(left);
 
-  // −/+ stepper bound to the shared cart (selecting here also updates the Pay-card strip + "You get").
+  // −/+ stepper bound to the shared cart (selecting here also updates the Overview strip and the pay receipt).
   var step = el('div', 'shop-tier-step');
   var minus = el('button', 'shop-tier-stepbtn'); minus.textContent = '−';
   var qtyEl = el('span', 'shop-tier-qty');
@@ -3325,7 +3394,7 @@ function openTierDetail(project, shop, tier, cart, refreshers) {
   content.appendChild(priceRow);
 
   // Buy controls — add this item to the shared cart right from the popup (stays in sync with the shop card +
-  // pay strip via the cart subscription; sold-out tiers are inert; unlimited tiers have no per-tx cap).
+  // Overview strip via the cart subscription; sold-out tiers are inert; unlimited tiers have no per-tx cap).
   if (cart) {
     var soldOut = shopTierSoldOut(shop, tier);
     var cap = function () { return shopTierSelectionCap(shop, tier, cart); };
@@ -3969,13 +4038,13 @@ async function submitRemoveTier(project, tier, statusEl, selectedChains) {
   setStatus('Removed on ' + avail.length + ' chain' + (avail.length > 1 ? 's' : '') + '.', 'success');
 }
 
-// Compact mini-shop folded into the top of the Pay card: a horizontal strip of tier thumbnails backed by
+// Compact shop preview on Overview: a horizontal strip of tier thumbnails backed by
 // the shared `cart` (juicy-vision). Clicking a tier SELECTS it (green qty badge + −/+ stepper) and jumps to
 // the Shop tab; the selection drives the Pay amount and "You get", and one Pay tx mints them all. Stays in
 // sync with the Shop-tab steppers via the cart's subscription. opts = { onShop, focusInShop }.
 // It reads the home chain's shop and hands it to the card (onIdentity, onShop); the card then calls `show` with the
 // shop of the chain it pays on, so each chain is browsed with its own items and prices. `reload` reads home again.
-function renderPayShopStrip(project, cart, opts) {
+function renderPayShopStrip(project, cart, payCard, opts) {
   opts = opts || {};
   var wrap = el('div', 'paybox-shop');
   wrap.style.display = 'none';
@@ -3998,29 +4067,30 @@ function renderPayShopStrip(project, cart, opts) {
     wrap.appendChild(head);
     var strip = el('div', 'paybox-shop-strip'); wrap.appendChild(strip);
     shop.tiers.slice(0, 12).forEach(function (tier) {
-      strip.appendChild(makePayShopItem(chainProject, shop, tier, cart, refreshers, home ? opts.focusInShop : null));
+      strip.appendChild(makePayShopItem(chainProject, shop, tier, cart, refreshers, home ? opts.focusInShop : null, payCard));
     });
   };
   function load() {
-  wrap.show(null);
-  readProjectNftIdentity(clientFor(project.chainId), { chainId: Number(project.chainId), projectId: pidOn(project, project.chainId), isRevnet: !!project.isRevnet }, project).then(afterDefifaActions).then(function (identity) {
-    if (!wrap.isConnected) return null;
-    if (opts.onIdentity) opts.onIdentity(identity);
-    return fetchProjectTiers(project);
-  }).then(function (shop) {
-    if (!wrap.isConnected) return;
-    if (opts.onShop) opts.onShop(shop);
-  }).catch(function (error) { if (wrap.isConnected && opts.onError) opts.onError(error, wrap.reload); });
+    wrap.show(null);
+    // Overview may be detached or unopened while the pay card still needs its inventory.
+    readProjectNftIdentity(clientFor(project.chainId), { chainId: Number(project.chainId), projectId: pidOn(project, project.chainId), isRevnet: !!project.isRevnet }, project).then(afterDefifaActions).then(function (identity) {
+      if (!payCard.isConnected) return null;
+      if (opts.onIdentity) opts.onIdentity(identity);
+      return fetchProjectTiers(project);
+    }).then(function (shop) {
+      if (!payCard.isConnected) return;
+      if (opts.onShop) opts.onShop(shop);
+    }).catch(function (error) { if (payCard.isConnected && opts.onError) opts.onError(error, wrap.reload); });
   }
   wrap.reload = function () { bustTiersCache(project); load(); };
   load();
   return wrap;
 }
 
-// One selectable tier in the Pay-card strip: thumbnail + a footer that shows the price when unselected
+// One selectable tier in the Overview strip: thumbnail + a footer that shows the price when unselected
 // and a − [qty] + stepper once selected, plus a green count badge. Backed by the shared cart; sold-out
 // tiers are inert. Registers its refresh in `refreshers` so cart changes from the Shop tab redraw it.
-function makePayShopItem(project, shop, tier, cart, refreshers, focusInShop) {
+function makePayShopItem(project, shop, tier, cart, refreshers, focusInShop, payCard) {
   var soldOut = shopTierSoldOut(shop, tier);
   var it = el('div', 'paybox-shop-item' + (soldOut ? ' soldout' : ''));
   if (isNativeInventory(shop)) { it.title = tier.name + ' | ' + formatShopPrice(shop, tier.price, project.chainId); cart.setName(tier.id, tier.name, shop); }
@@ -4061,11 +4131,11 @@ function makePayShopItem(project, shop, tier, cart, refreshers, focusInShop) {
   refresh();
 
   whenTierVisible(shop, it, function () { resolveTierMedia(shop, tier, project.chainId).then(function (m) {
-    if (!it.isConnected) return;
+    if (!payCard.isConnected || !it.closest('.paybox-shop')) return; // a retained Overview can be offscreen
     var nm = m.name || ('Item ' + tier.id);
     cart.setImage(tier.id, m.image, shop); cart.setName(tier.id, nm, shop);
     it.title = nm + ' | ' + formatShopPrice(shop, tier.price, project.chainId);
-    if (m.image || m.animationUrl) renderTierMediaInto(imgWrap, m, nm, 'thumb');
+    if (m.image || m.animationUrl) renderTierMediaInto(imgWrap, m, nm, 'preview');
   }); });
   return it;
 }
@@ -4762,14 +4832,6 @@ export function payReviewRows(r) {
   if (!r.addBalance && r.quoteFailed) rows.push(['Quote', PAY_QUOTE_FAILED_MESSAGE]);
   if (r.notice && String(r.notice).trim()) rows.push(['Project notice', String(r.notice).trim()]);
   return rows;
-}
-
-// A settled quote whose guaranteed minimum is below the previewed amount: a market price sets part of it, and a
-// pool that cannot fill the whole order at that price mints the rest at the project's own rate, so the payer can
-// receive less than the preview and never less than the minimum. The pay card then says "about" and shows the floor.
-export function payReceiptIsEstimate(phase, preview) {
-  if (phase === 'previewing' || !preview || preview.unavailable || preview.received == null || preview.minReturnedTokens == null) return false;
-  try { return BigInt(preview.minReturnedTokens) < BigInt(preview.received); } catch (_) { return false; }
 }
 
 // What a payer is shown for the chain they pay on. Each chain keeps its own project file, so the notice can
@@ -9151,12 +9213,12 @@ function showProjectGrid(fromRoute) {
 
 // -- Detail Page --
 
-function renderProjectDetail(project, initialTab, initialSubTab) {
+export function renderProjectDetail(project, initialTab, initialSubTab) {
   // `detail-spacious`: juicy-vision-style low-border layout — drop the boxed cards in favor of whitespace,
   // a single column divider, and thin section separators.
   var wrap = el('div', 'project-detail detail-spacious');
   wrap.dataset.metadataSource = project.projectMetadataSource || 'none';
-  var nftCart = makeNftCart(); // shared between the Pay-card strip and the Shop tab
+  var nftCart = makeNftCart(); // shared by checkout, the Overview preview and the Shop tab
 
   var back = document.createElement('button');
   back.className = 'detail-back';
@@ -9198,7 +9260,8 @@ function renderProjectDetail(project, initialTab, initialSubTab) {
 
   var leftCol = el('div', 'project-detail-left');
   leftCol.appendChild(renderPayRuleChangeNotice(project));
-  leftCol.appendChild(renderPayCard(project, nftCart));
+  var payCard = renderPayCard(project, nftCart);
+  leftCol.appendChild(payCard);
   // On phones, Activity becomes the first detail subtab (added below, and default) instead of a tall
   // always-on card wedged between Pay and the tabs; on wider screens it stays in the left column.
   var activityAsTab = !!(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
@@ -9228,7 +9291,7 @@ function renderProjectDetail(project, initialTab, initialSubTab) {
       var wrap = el('div');
       if (project.isRevnet && project.stages && project.stages.length) wrap.appendChild(renderPriceChart(project, project.stages));
       else if (!project.isRevnet) wrap.appendChild(renderFundingChart(function () { return fetchFundingHistory(project); }));
-      wrap.appendChild(renderAboutSection(project));
+      wrap.appendChild(renderAboutSection(project, payCard.shopPreview));
       return wrap;
     },
     Owners: function () { return renderOwnersSection(project, { tabName: 'Owners', initialSubTab: initialSubTab }); },
@@ -9753,6 +9816,24 @@ export function renderPayCard(project, cart) {
     var sel = cart.entries();
     return Object.keys(sel).map(function (id) { return { id: Number(id), qty: sel[id], name: cart.name(id) || ('Item ' + id) }; });
   }
+  function readNftCheckoutRoute(chainId, token, pricing) {
+    // The router's input token is swapped before the 721 hook sees the payment. Its exact destination context
+    // is route-dependent, so this checkout only offers directly accepted currencies whose shop conversion can
+    // be proven up front. Plain project payments keep every verified router option.
+    if (token.viaRouter) return Promise.resolve({ supported: false, reason: 'NFT checkout requires a directly accepted payment currency.' });
+    var decimals = Number(token.decimals == null ? 18 : token.decimals);
+    if (nftSameCurrency(token, pricing)) {
+      return Promise.resolve({ supported: true, pricePerUnit: 10n ** BigInt(decimals) });
+    }
+    return read(chainId, 'JBPrices', pricePerUnitAbi, 'pricePerUnitOf', [pidOn(project, chainId), BigInt(tokenCurrency(token)), BigInt(pricing.currency), BigInt(decimals)])
+      .then(toBigInt)
+      .then(function (price) {
+        return price > 0n
+          ? { supported: true, pricePerUnit: price }
+          : { supported: false, reason: 'No price feed converts this token into ' + pricing.symbol + '.' };
+      })
+      .catch(function () { return { supported: false, reason: 'Could not verify this token’s price in ' + pricing.symbol + '.' }; });
+  }
   var nftRouteGeneration = 0;
   function refreshNftCheckoutRoutes() {
     var tierIds = checkoutTierIds();
@@ -9771,23 +9852,7 @@ export function renderPayCard(project, cart) {
     rebuildCurrency();
     renderFeedback();
     return Promise.all(tokens.map(function (token) {
-      var key = nftTokenKey(token);
-      // The router's input token is swapped before the 721 hook sees the payment. Its exact destination context
-      // is route-dependent, so this checkout only offers directly accepted currencies whose shop conversion can
-      // be proven up front. Plain project payments keep every verified router option.
-      if (token.viaRouter) return Promise.resolve([key, { supported: false, reason: 'NFT checkout requires a directly accepted payment currency.' }]);
-      var decimals = Number(token.decimals == null ? 18 : token.decimals);
-      if (nftSameCurrency(token, pricing)) {
-        return Promise.resolve([key, { supported: true, pricePerUnit: 10n ** BigInt(decimals) }]);
-      }
-      return read(chainId, 'JBPrices', pricePerUnitAbi, 'pricePerUnitOf', [pidOn(project, chainId), BigInt(tokenCurrency(token)), BigInt(pricing.currency), BigInt(decimals)])
-        .then(toBigInt)
-        .then(function (price) {
-          return [key, price > 0n
-            ? { supported: true, pricePerUnit: price }
-            : { supported: false, reason: 'No price feed converts this token into ' + pricing.symbol + '.' }];
-        })
-        .catch(function () { return [key, { supported: false, reason: 'Could not verify this token’s price in ' + pricing.symbol + '.' }]; });
+      return readNftCheckoutRoute(chainId, token, pricing).then(function (route) { return [nftTokenKey(token), route]; });
     })).then(function (entries) {
       if (gen !== nftRouteGeneration || state.chainId !== chainId || state.shop !== shop || !checkoutTierIds().length) return;
       var routes = {};
@@ -9914,8 +9979,15 @@ export function renderPayCard(project, cart) {
     try { bustTiersCache(projectOn(cid)); } catch (_) {}
     if (Number(state.chainId) === Number(cid)) useChainShop();
   }
+  // A suggested cart keeps the payer's typed budget in its original currency, including on quote/credit refresh.
+  var manualPaymentCurrency = '', suggestedCartCurrency = '';
+  function payCurrencyKey() {
+    return state.token ? state.chainId + ':' + state.token.address.toLowerCase() + ':' + !!state.token.viaRouter : '';
+  }
   function syncNftAmountForSelection() {
     if (!checkoutTierIds().length || state.droppedToken || state.carry) return;
+    if (suggestedCartCurrency && suggestedCartCurrency === payCurrencyKey()) return;
+    manualPaymentCurrency = suggestedCartCurrency = '';
     var floor = nftFloorForToken(state.token);
     if (floor != null) {
       amtInput.value = formatAmount(floor, state.token && state.token.decimals != null ? state.token.decimals : 18);
@@ -9927,11 +9999,15 @@ export function renderPayCard(project, cart) {
     state.nftAmount = state.amount; // the amount the cart set, so it leaves with the cart
   }
   // Selecting NFTs drives the pay flow: use the 721 hook's pricing context, not a hard-coded ETH amount.
-  function onNftChange() {
-    if (isNativeInventory(state.shop)) {
-      if (selectedTierIds().length) { state.mode = 'pay'; modeSel.value = 'pay'; updateModeUi(); }
-      return;
+  function onNftChange(added) {
+    if (added && state.mode === 'addbalance' && modeSel.querySelector('option[value="pay"]')) {
+      // Adding an item starts checkout. An independently entered top-up amount cannot become its price.
+      state.amount = ''; amtInput.value = ''; state.nftAmount = '';
+      state.mode = 'pay'; modeSel.value = 'pay';
+      updateModeUi();
+      schedulePreview();
     }
+    if (isNativeInventory(state.shop)) return;
     if (selectedTierIds().length) {
       refreshNftCheckoutRoutes();
       refreshNftCredits();
@@ -9940,6 +10016,7 @@ export function renderPayCard(project, cart) {
     // An emptied cart takes the amount it set with it: the items' price is never left behind as a plain payment.
     if (state.nftAmount && state.amount === state.nftAmount) { amtInput.value = ''; state.amount = ''; }
     state.nftAmount = '';
+    suggestedCartCurrency = '';
     state.nftRoutes = {};
     state.nftRoutesLoading = false;
     rebuildCurrency();
@@ -9972,9 +10049,12 @@ export function renderPayCard(project, cart) {
     navigateProjectSection(project, 'Shop', null, function () { _activeDetail.showTab('Shop'); });
   }
 
-  // Mini-shop first: if the project has 721 tiers, surface a compact selectable strip atop the Pay card.
-  // Both the strip and the Shop tab share `cart`; keep the pay amount/feedback in sync with either.
-  cart.subscribe(function () { onNftChange(); });
+  // The Overview preview and Shop tab share the checkout cart.
+  cart.subscribe(function (id, added) {
+    if (id != null) suggestedCartCurrency = '';
+    pendingSuggestion = null;
+    onNftChange(added);
+  });
   cart.onName(function () { renderFeedback(); });
   function showFundingOnly() {
     state.mode = 'addbalance';
@@ -9984,7 +10064,7 @@ export function renderPayCard(project, cart) {
     modeSel.value = state.mode; updateModeUi();
     var countdown = card.querySelector('.paybox-countdown'); if (countdown) countdown.remove();
   }
-  var shopStrip = renderPayShopStrip(project, cart, {
+  var shopStrip = renderPayShopStrip(project, cart, card, {
     onIdentity: function (shop) {
       state.homeShop = shop; state.homeShopStatus = 'loading'; state.inventoryKnown = true;
       if (isNativeInventory(shop)) state.shop = shop;
@@ -10039,7 +10119,7 @@ export function renderPayCard(project, cart) {
     focusInShop: focusShopTier,
     onViewAll: openShopTab,
   });
-  card.appendChild(shopStrip);
+  card.shopPreview = shopStrip;
 
   // Row 1: "[Pay ▾] on <chain>" — the leading word is the action toggle (Pay / Add to balance).
   var topRow = el('div', 'paybox-top'); topRow.hidden = true;
@@ -10051,7 +10131,9 @@ export function renderPayCard(project, cart) {
   });
   modeSel.value = state.mode;
   modeSel.addEventListener('change', function () {
+    pendingSuggestion = null;
     state.mode = modeSel.value;
+    manualPaymentCurrency = suggestedCartCurrency = '';
     rebuildCurrency();
     if (checkoutTierIds().length) { refreshNftCheckoutRoutes(); syncNftAmountForSelection(); }
     updateModeUi();
@@ -10072,6 +10154,7 @@ export function renderPayCard(project, cart) {
       chainSel.appendChild(o);
     });
     chainSel.addEventListener('change', function () {
+      pendingSuggestion = null;
       var fromChainId = state.chainId;
       state.chainId = Number(chainSel.value);
       state.contextsReady = false; state.contextsError = false;
@@ -10161,6 +10244,7 @@ export function renderPayCard(project, cart) {
       sel.addEventListener('change', function () {
         var t = shownTokens[Number(sel.value)];
         if (t) {
+          pendingSuggestion = null;
           state.token = t; state.tokenTouched = true; state.droppedToken = null; state.carry = null;
           rebuildCurrency();
         }
@@ -10188,6 +10272,8 @@ export function renderPayCard(project, cart) {
   amtInput.placeholder = '0.00';
   amtInput.addEventListener('input', function () {
     state.amount = amtInput.value.trim();
+    pendingSuggestion = null;
+    manualPaymentCurrency = payCurrencyKey();
     schedulePreview();
   });
   field.appendChild(amtInput);
@@ -10199,7 +10285,7 @@ export function renderPayCard(project, cart) {
   amountRow.appendChild(payBtn);
   card.appendChild(amountRow);
 
-  // Under the amount: about what it is worth, what the wallet holds, and a shortfall.
+  // Wallet balance and shortfall update with the input. Its dollar value waits for a confirmed currency conversion.
   var amountHint = el('div', 'paybox-amount-hint');
   card.appendChild(amountHint);
   var amountHintGen = 0;
@@ -10212,23 +10298,30 @@ export function renderPayCard(project, cart) {
     var decimals = token.decimals == null ? 18 : token.decimals;
     var amountRaw = null;
     try { if (state.amount) amountRaw = parseAmount(state.amount, decimals); } catch (_) { amountRaw = null; }
-    var isNative = String(token.address).toLowerCase() === NATIVE_TOKEN.toLowerCase();
-    var isUsdc = String(USDC_BY_CHAIN[chainId] || '').toLowerCase() === String(token.address).toLowerCase();
-    Promise.all([
-      isNative ? fetchEthUsd(chainId) : Promise.resolve(isUsdc ? 1 : null),
-      readWalletTokenBalance(chainId, token.address, account),
-    ]).then(function (r) {
+    readWalletTokenBalance(chainId, token.address, account).then(function (balance) {
       if (gen !== amountHintGen || !card.isConnected) return;
       var hint = payAmountHint({
-        amountRaw: amountRaw, decimals: decimals, usdPerToken: r[0], balance: r[1],
+        amountRaw: amountRaw, decimals: decimals, balance: balance,
         symbol: (token.symbol || '').replace(/\s*\(native\)/i, ''), chainName: payChainName(chainId, chainNameOf(chainId)),
       });
-      [['about', ''], ['short', 'short'], ['balance', 'balance']].forEach(function (part) {
-        if (!hint[part[0]]) return;
-        var line = el('span', 'paybox-amount-hint-line' + (part[1] ? ' ' + part[1] : ''));
-        line.textContent = hint[part[0]];
+      ['short', 'balance'].forEach(function (part) {
+        if (!hint[part]) return;
+        var line = el('span', 'paybox-amount-hint-line ' + part);
+        line.textContent = hint[part];
         amountHint.appendChild(line);
       });
+    });
+  }
+  function showConversionHint(amount, preview) {
+    var token = state.token, chainId = state.chainId, gen = amountHintGen;
+    var price = sameAddr(token.address, NATIVE_TOKEN) ? fetchEthUsd(chainId) : Promise.resolve(sameAddr(token.address, USDC_BY_CHAIN[chainId]) ? 1 : null);
+    price.then(function (usdPerToken) {
+      if (gen !== amountHintGen || state.preview !== preview || !card.isConnected) return;
+      var about = payAmountHint({ amountRaw: amount, decimals: token.decimals, usdPerToken: usdPerToken }).about;
+      if (!about) return;
+      var line = el('span', 'paybox-amount-hint-line');
+      line.textContent = about;
+      amountHint.prepend(line);
     });
   }
   onEffectiveAccountChange(function () { if (card.isConnected) renderAmountHint(); });
@@ -10345,6 +10438,98 @@ export function renderPayCard(project, cart) {
     return box;
   }
 
+  function additionalNftPayment(amount, value, due, pricePerUnit) {
+    if (value <= due) return '';
+    var extra = amount - nftPaymentAmountFromPricing(due, nftPricing().decimals, pricePerUnit);
+    return formatAmount(extra, state.token.decimals) + ' ' + currencyLabel(state.token.symbol);
+  }
+  var suggestionRead = null, refreshingSuggestionShop = null, pendingSuggestion = null;
+  function refreshSuggestionShop(shop, chainId) {
+    if (refreshingSuggestionShop === shop) return;
+    refreshingSuggestionShop = shop;
+    queueMicrotask(function () {
+      if (state.chainId === chainId && state.shop === shop) reloadChainShop(chainId);
+      else refreshingSuggestionShop = null;
+    });
+  }
+  function renderNftSuggestion() {
+    var shop = state.shop, token = state.token, chainId = state.chainId, currency = payCurrencyKey();
+    if (state.mode !== 'pay' || state.phase === 'idle' || !currency || currency !== manualPaymentCurrency || !state.amount
+      || !state.inventoryKnown || !state.contextsReady || state.shopStatus !== 'ready' || !shop?.purchasable || token.viaRouter
+      || isNativeInventory(shop) || !state.terminalSurface?.hasDirect || state.terminalSurfaceChain !== chainId || state.terminalSurface.pausePay
+      || startsAt > Date.now() / 1000 || state.nftCreditsLoading || state.nftCreditsError || Object.keys(cart.entries()).length) return;
+    var amount;
+    try { amount = parseAmount(state.amount, token.decimals); } catch (_) { return; }
+    if (amount <= 0n || shop.blockNumber == null) return;
+    if (Date.now() - shop.stockCheckedAt > 30000) { refreshSuggestionShop(shop, chainId); return; }
+    var credits = state.nftCredits, pricing = nftPricing();
+    var key = [currency, nftTokenKey(token), amount, credits, getEffectiveAccount(), nftCollectionKey(shop)].join('|');
+    if (!suggestionRead || suggestionRead.key !== key || suggestionRead.shop !== shop || Date.now() - suggestionRead.at > 30000) {
+      var result = readNftCheckoutRoute(chainId, token, pricing).then(function (route) {
+        if (!route.supported) return null;
+        var value = nftPricingValueFromPayment(amount, pricing.decimals, route.pricePerUnit);
+        return suggestNftCart(shop, value, credits, function (id) {
+          return clientFor(chainId).readContract({ address: shop.store, abi: getABI('JB721TiersHookStore', chainId),
+            blockNumber: shop.blockNumber, functionName: 'numberOfReservesMintedFor', args: [shop.hook, BigInt(id)] }).then(Number);
+        }).then(function (cartPlan) { return cartPlan && { cartPlan: cartPlan, value: value, pricePerUnit: route.pricePerUnit }; });
+      }).catch(function () { return null; });
+      suggestionRead = { key: key, shop: shop, at: Date.now(), result: result };
+    }
+    var slot = el('div', 'paybox-nft-summary'); slot.hidden = true; feedback.appendChild(slot);
+    suggestionRead.result.then(function (quote) {
+      if (slot.parentNode !== feedback) return;
+      if (!quote) { pendingSuggestion = null; return; }
+      var suggestion = quote.cartPlan;
+      if (!quote.loadingNames) {
+        quote.loadingNames = true;
+        suggestion.entries.forEach(function (entry) {
+          if (cart.name(entry.id, shop)) return;
+          resolveTierMedia(shop, nftTierById(entry.id), chainId).then(function (media) {
+            cart.setName(entry.id, media.name || ('Item ' + entry.id), shop);
+          }).catch(function () {});
+        });
+      }
+      var items = el('div');
+      items.textContent = suggestion.entries.map(function (entry) {
+        var name = cart.name(entry.id, shop) || ('Item ' + entry.id);
+        return entry.qty + ' × ' + name;
+      }).join(', ');
+      if (suggestion.entries.length > 3) {
+        var details = el('details'), title = el('summary');
+        title.textContent = suggestion.count + ' suggested items';
+        details.append(title, items); slot.appendChild(details);
+      } else slot.appendChild(items);
+      var extra = additionalNftPayment(amount, quote.value, suggestion.due, quote.pricePerUnit);
+      if (extra) {
+        var remainder = el('div');
+        remainder.textContent = extra + ' additional project payment (earns shop credit)';
+        slot.appendChild(remainder);
+      }
+      var selection = JSON.stringify(suggestion.entries) + '|' + extra;
+      function accept() {
+        if (slot.parentNode !== feedback || !card.isConnected || Object.keys(cart.entries()).length) return;
+        if (Date.now() - shop.stockCheckedAt > 30000) {
+          pendingSuggestion = { key: key, selection: selection, at: Date.now() };
+          slot.textContent = 'Refreshing shop availability…';
+          refreshSuggestionShop(shop, chainId);
+          return;
+        }
+        suggestedCartCurrency = currency;
+        state.tokenTouched = true;
+        cart.fillIfEmpty(suggestion.entries, shop);
+      }
+      if (pendingSuggestion) {
+        var matches = Date.now() - pendingSuggestion.at <= 30000 && pendingSuggestion.key === key && pendingSuggestion.selection === selection;
+        pendingSuggestion = null;
+        if (matches) { accept(); return; }
+      }
+      var button = el('button', 'paybox-shop-all paybox-nft-suggestion'); button.type = 'button';
+      button.textContent = 'Add suggested items';
+      button.addEventListener('click', accept);
+      slot.appendChild(button); slot.hidden = false;
+    });
+  }
+
   function nftCheckoutSummary() {
     if (!selectedTierIds().length) return null;
     var blocked = nftCheckoutBlock();
@@ -10389,7 +10574,6 @@ export function renderPayCard(project, cart) {
         'short'
       );
     }
-    row('Amount due', formatShopPrice(state.shop, breakdown.due, state.chainId), 'total');
 
     if (state.nftRoutesLoading) {
       row('Entered value', 'Checking payment currencies…', 'muted');
@@ -10405,6 +10589,10 @@ export function renderPayCard(project, cart) {
         var enteredPayment = formatBalance(entered, state.token.decimals == null ? 18 : state.token.decimals, currencyLabel(state.token.symbol));
         var shortfall = breakdown.due > shopValue ? breakdown.due - shopValue : 0n;
         row('Entered value', enteredPayment + ' = ' + formatShopPrice(state.shop, shopValue, state.chainId), shortfall > 0n ? 'short' : 'enough');
+        if (suggestedCartCurrency && suggestedCartCurrency === payCurrencyKey()) {
+          var extra = additionalNftPayment(entered, shopValue, breakdown.due, nftRouteForToken(state.token).pricePerUnit);
+          if (extra) row('Additional project payment (earns shop credit)', extra);
+        }
         if (shortfall > 0n) row('Still needed', formatShopPrice(state.shop, shortfall, state.chainId), 'short');
       }
     }
@@ -10444,6 +10632,7 @@ export function renderPayCard(project, cart) {
       return;
     }
 
+    renderNftSuggestion();
     var checkoutSummary = nftCheckoutSummary();
     if (checkoutSummary) feedback.appendChild(checkoutSummary);
     var plainPay = nftUnavailableNote();
@@ -10480,7 +10669,7 @@ export function renderPayCard(project, cart) {
     }
 
     // A verified payment can intentionally mint no project tokens (for example, a balance-funding project with
-    // weight 0). Keep selected NFT receipts, but omit "0 tokens" and "Splits get 0 tokens" entirely.
+    // weight 0). Keep selected NFT receipts visible.
     if (!payTokenOutputVisible(project.ruleset && project.ruleset.weight, state.phase, p)) {
       var zeroNfts = nftBlock();
       if (zeroNfts) feedback.appendChild(zeroNfts);
@@ -10499,10 +10688,8 @@ export function renderPayCard(project, cart) {
       return;
     }
 
-    // A market price sets part of this amount, so it can land lower: say "about" and show the guaranteed floor.
-    var estimate = payReceiptIsEstimate(state.phase, p);
     var label = el('div', 'paybox-yg-label');
-    label.textContent = estimate ? 'You get about' : 'You get';
+    label.textContent = 'You get at least';
     feedback.appendChild(label);
 
     var valRow = el('div', 'paybox-yg-row');
@@ -10516,22 +10703,11 @@ export function renderPayCard(project, cart) {
       return;
     }
     if (state.phase === 'previewing') val.textContent = '…';
-    else if (p && p.received != null) val.textContent = formatTokenCount(p.received) + ' ' + sym;
-    else val.textContent = '0.00 ' + sym;
+    else val.textContent = formatTokenMinimum(p.minReturnedTokens) + ' ' + sym;
     valRow.appendChild(val);
     feedback.appendChild(valRow);
-    if (estimate) {
-      var floor = el('div', 'paybox-splits');
-      floor.textContent = 'At least ' + formatTokenCount(p.minReturnedTokens) + ' ' + sym;
-      feedback.appendChild(floor);
-    }
 
     var nb = nftBlock(); if (nb) feedback.appendChild(nb);
-
-    var splits = el('div', 'paybox-splits');
-    splits.textContent = 'Splits get ' + (state.phase === 'previewing' ? '…' : p && p.reserved != null ? formatTokenCount(p.reserved) : '0') + ' ' + sym;
-    feedback.appendChild(splits);
-
   }
 
   // The payment a preview or a loosened tolerance belongs to.
@@ -10636,6 +10812,7 @@ export function renderPayCard(project, cart) {
       state.preview = p;
       state.previewAt = Date.now();
       state.conversion = null;
+      if (p.viaRouter && p.routerConvertsCurrency && !p.quoteFailed && !p.unavailable) showConversionHint(amt, p);
       renderFeedback();
       // A Pay click that found the quote stale retries once the refreshed preview is in; one that cannot be quoted
       // stops there and says why.
@@ -10675,6 +10852,7 @@ export function renderPayCard(project, cart) {
   }
 
   async function doPay() {
+    pendingSuggestion = null;
     status.className = 'paybox-status';
     status.textContent = '';
     if (state.droppedToken) { status.textContent = 'Choose a payment token.'; return; }
@@ -10713,6 +10891,10 @@ export function renderPayCard(project, cart) {
         return;
       }
       if (amt < nftFloor) {
+        if (suggestedCartCurrency && suggestedCartCurrency === payCurrencyKey()) {
+          status.textContent = 'The selected items now cost more than your entered amount. Adjust the amount or your cart.';
+          return;
+        }
         amt = nftFloor;
         state.amount = formatAmount(amt, state.token.decimals == null ? 18 : state.token.decimals);
         amtInput.value = state.amount;
@@ -11068,8 +11250,14 @@ export function renderPayCard(project, cart) {
         dropLoosenedSlippage();
         setPayStatus('paybox-status success', confirmed, meta);
         if (confirmCtx) confirmCtx.complete(confirmed, meta);
-        if (opts.clearCartOnSuccess) clearPurchasedNfts();
-        if (opts.clearCartOnSuccess) refreshNftCredits();
+        if (opts.clearCartOnSuccess) {
+          clearPurchasedNfts();
+          bustTiersCache(projectOn(txParams.chainId));
+          [state.shop, state.homeShop].forEach(function (shop) {
+            if (shop && shop.chainId === Number(txParams.chainId)) shop.stockCheckedAt = 0;
+          });
+          refreshNftCredits();
+        }
         status.dispatchEvent(new CustomEvent('jb:project-updated', { bubbles: true }));
       },
       onError: function (m, meta) {
@@ -11224,8 +11412,9 @@ function renderDetailHeader(project) {
 
 // About tab: the editable project profile (logo, tagline, description, links — one Edit), then Other
 // info (per-chain IDs + operator). The Token card now lives atop the holders view (Tokens/Owners tab).
-function renderAboutSection(project) {
+function renderAboutSection(project, shopPreview) {
   var section = el('div', 'detail-section');
+  section.appendChild(shopPreview);
   section.appendChild(renderAboutCard(project));
   section.appendChild(renderOtherInfoPanel(project));
   return section;

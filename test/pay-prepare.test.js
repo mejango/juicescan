@@ -87,15 +87,46 @@ describe('prepareUserPay matches the SDK 557a9fc golden vectors', () => {
     expect(golden.sdkCommit).toBe('557a9fc');
     expect(golden.cases.some((c) => c.sdkOutput), 'no recorded divergence from the SDK').toBe(false);
     expect(golden.cases.length).toBeGreaterThan(110);
+    // Additional display evidence for Juicescan. The recorded transaction payloads and read order stay exact.
+    const conversions = new Set([
+      'router converts and the buyback swaps', 'router conversion on a V3 pool', 'router pays native into a native pool',
+      'no buyback hook, router registry mints the quoted conversion', 'no buyback hook, registry routes through the gateway',
+      'no buyback hook, paid to the gateway', 'no buyback hook, paid to the router', 'no buyback hook, conversion on a V3 pool',
+      'no buyback hook, mints nothing through the router', 'no buyback hook, a 721 spec through the router',
+    ]);
     for (const c of golden.cases) {
       const { actual, calls } = await run(c);
-      expect(actual, c.name).toEqual(c.output);
+      expect(actual, c.name).toEqual(conversions.has(c.name) ? { ...c.output, routerConvertsCurrency: true } : c.output);
       const keys = Object.keys(c.reads);
       expect(calls.map((key) => keys.indexOf(key)), c.name + ' reads, in order, once each as recorded').toEqual(c.trace);
     }
     expect(request).not.toHaveBeenCalled();
     delete window.ethereum;
     delete globalThis.ethereum;
+  });
+
+  it('keeps a proved router conversion when the downstream buyback falls back to minting', async () => {
+    const c = byName('router converts and the buyback swaps');
+    const client = strictClient(c.reads, []);
+    const quote = client.call;
+    let calls = 0;
+    client.call = async p => {
+      if (++calls === 2) throw makeError('cannotFill', 'execution reverted');
+      return quote(p);
+    };
+    const result = await prepareUserPay(client, c.input);
+    expect(calls).toBe(2);
+    expect(result.routerConvertsCurrency).toBe(true);
+    expect(result.metadata).not.toBe(c.output.metadata);
+    expect(result.minReturnedTokens).toBeGreaterThan(0n);
+  });
+
+  it('identifies a necessary conversion when the accepted token and router entry are both listed', async () => {
+    const c = byName('no buyback hook, two terminals');
+    const client = strictClient(c.reads, []);
+    const read = client.readContract;
+    client.readContract = async p => p.functionName === 'terminalsOf' ? [(await read(p))[0], c.input.terminal] : read(p);
+    expect((await prepareUserPay(client, c.input)).routerConvertsCurrency).toBe(true);
   });
 
   it('covers every route, tolerance and refusal', () => {
@@ -182,7 +213,7 @@ describe('prepareUserPay matches the SDK 557a9fc golden vectors', () => {
       const base = strictClient(c.reads, calls);
       let dropped = false;
       const flaky = { ...base, call: (p) => { if (!dropped) { dropped = true; return Promise.reject(new BaseError('socket hang up')); } return base.call(p); } };
-      expect(JSON.parse(ser(await prepareUserPay(flaky, c.input)), revive), name).toEqual(c.output);
+      expect(await prepareUserPay(flaky, c.input), name).toEqual((await run(c)).actual);
       expect(dropped, name).toBe(true);
     }
   });

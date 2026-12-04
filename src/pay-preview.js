@@ -64,6 +64,16 @@ export function formatTokenCount(raw) {
   return formatRawAdaptive(raw, 18);
 }
 
+// A displayed lower bound must round down. Keep four fractional digits, extending past leading
+// zeros for tiny positive minimums. The integer part stays exact even above Number.MAX_SAFE_INTEGER.
+export function formatTokenMinimum(raw) {
+  if (raw == null) return '—';
+  var [whole, fraction = ''] = formatUnits(raw, 18).split('.');
+  var leadingZeros = whole === '0' ? fraction.search(/[1-9]/) : 0;
+  var digits = fraction.slice(0, Math.max(0, leadingZeros) + 4).replace(/0+$/, '');
+  return BigInt(whole).toLocaleString('en-US') + (digits ? '.' + digits : '');
+}
+
 // Truncate a bytes32 pool id (or any hex) for compact display.
 export function shortHex(hex) {
   if (!hex || hex.length < 14) return hex || '';
@@ -270,6 +280,7 @@ export function prepareCardPay(opts) {
     slippageBps: opts.slippageBps == null ? PAY_DEFAULT_SLIPPAGE_BPS : BigInt(opts.slippageBps),
   }).then(function (r) {
     var out = { received: r.preview.beneficiaryTokenCount, reserved: r.preview.reservedTokenCount, minReturnedTokens: r.minReturnedTokens, metadata: r.metadata };
+    if (r.routerConvertsCurrency) out.routerConvertsCurrency = true;
     return r.quoteFailed ? Object.assign(out, { quoteFailed: true, reason: PAY_QUOTE_FAILED_MESSAGE }) : out;
   }, function (error) {
     // A swap that could not be quoted has no safe minimum: not payable until a retried quote lands.
