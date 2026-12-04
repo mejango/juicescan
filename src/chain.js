@@ -2,6 +2,7 @@
 // Chain definitions and current chain state
 // Uses viem chain definitions for RPC URLs and chain metadata
 
+import { IPFS_PATH_GATEWAYS } from './ipfs-gateways.js';
 import { mainnet, optimism, arbitrum, base, sepolia, optimismSepolia, baseSepolia, arbitrumSepolia } from 'viem/chains';
 // The registry carries the deployment manifest's chains and per-contract addresses (meta), so chain.js
 // reads them there instead of shipping data/manifest.json a second time.
@@ -176,17 +177,7 @@ export function setCustomRpc(chainId, url) {
 }
 
 // --- IPFS gateways -----------------------------------------------------------------------
-// One list, one primary. discover.js races these when FETCHING metadata JSON; surfaces that
-// can only emit a single URL (an <a href>, an <img src>) take the primary. Kept here, in a
-// leaf module, because the copies that lived beside their callers drifted to a bare ipfs.io
-// and went dark whenever that gateway 502'd while project pages kept working.
-// ipfs.io and dweb.link stopped answering fetch() on 2026-09-14 (429, Sunset 2026-09-21: service-worker gateway
-// only), so JB Center's cached gateway leads and Filebase (its first upstream) backs it.
-export var IPFS_PATH_GATEWAYS = [
-  'https://juicebox.center/ipfs/',
-  'https://ipfs.filebase.io/ipfs/',
-  'https://gateway.pinata.cloud/ipfs/',
-];
+export { IPFS_PATH_GATEWAYS };
 
 /** An `ipfs://` URI as an HTTP URL on the primary gateway. Non-IPFS input is returned as-is. */
 export function ipfsHttpUrl(uri) {

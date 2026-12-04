@@ -1,4 +1,5 @@
 import { getProjectAuditPrompt } from './prompts.js';
+import { projectShareUrl } from './juicescan-share.js';
 import { markdownTools } from './markdown-edit.js';
 import { boundedMetadataJson } from './bounded-response.js';
 import { assertScheduleFresh, assertOrderedRulesetReceipt } from './ruleset-schedule.js';
@@ -245,7 +246,7 @@ export function slugForChain(id) {
   return String(id);
 }
 function chainForSlug(slug) {
-  for (var i = 0; i < CHAIN_SLUGS.length; i++) if (CHAIN_SLUGS[i].slug === slug) return CHAIN_SLUGS[i].id;
+  for (var i = 0; i < CHAIN_SLUGS.length; i++) if (CHAIN_SLUGS[i].slug === slug || String(CHAIN_SLUGS[i].id) === slug) return CHAIN_SLUGS[i].id;
   return null;
 }
 // Default URL chain for a project = first chain in priority order it's deployed on.
@@ -9168,9 +9169,14 @@ function statItem(label, value) {
 // URL-safe slug for a detail tab name (e.g. "Rulesets & Funds" → "rulesetsfunds").
 function tabSlug(name) { return String(name).toLowerCase().replace(/[^a-z0-9]+/g, ''); }
 
-function numericProjectHash(project) {
+function projectRouteIdentity(project) {
   var chainId = Number(project._urlChainId ?? project.chainId);
-  return '#' + slugForChain(chainId) + ':' + pidOn(project, chainId);
+  return { chainId: chainId, projectId: pidOn(project, chainId) };
+}
+
+function numericProjectHash(project) {
+  var route = projectRouteIdentity(project);
+  return '#' + slugForChain(route.chainId) + ':' + route.projectId;
 }
 
 function projectHash(project, tabName, subTab) {
@@ -11517,6 +11523,27 @@ export function renderPayCard(project, cart) {
   return card;
 }
 
+function projectCopyAction(title, getText) {
+  var button = el('button', 'detail-project-action');
+  button.type = 'button';
+  var label = el('span');
+  label.textContent = title;
+  label.setAttribute('aria-live', 'polite');
+  button.appendChild(label);
+  var resetLabel;
+  button.addEventListener('click', async function () {
+    clearTimeout(resetLabel);
+    try {
+      await copyPlainText(getText());
+      label.textContent = 'Copied';
+    } catch (_) {
+      label.textContent = 'Couldn’t copy';
+    }
+    resetLabel = setTimeout(function () { label.textContent = title; }, 2000);
+  });
+  return button;
+}
+
 // Compact rich header: symbol + name + chains, a balance/supply stat line, and an owner/operator/site line.
 function renderDetailHeader(project) {
   var header = el('div', 'project-detail-header' + (project._bendystrawRevalidating ? ' revalidating' : ''));
@@ -11556,25 +11583,18 @@ function renderDetailHeader(project) {
   appendHeaderStats(statLine, project);
   titleCol.appendChild(statLine);
   topRow.appendChild(titleCol);
-  var audit = el('button', 'detail-audit-action');
-  audit.type = 'button';
-  var label = el('span'); label.textContent = 'Copy audit prompt'; label.setAttribute('aria-live', 'polite');
-  audit.appendChild(label);
-  var resetLabel;
-  audit.addEventListener('click', async function () {
-    clearTimeout(resetLabel);
-    try {
-      var url = new URL(location.href);
-      url.username = ''; url.password = ''; url.search = '';
-      url.hash = numericProjectHash(project);
-      await copyPlainText(getProjectAuditPrompt(url.href));
-      label.textContent = 'Copied';
-    } catch (_) {
-      label.textContent = 'Couldn’t copy';
-    }
-    resetLabel = setTimeout(function () { label.textContent = 'Copy audit prompt'; }, 2000);
-  });
-  topRow.appendChild(audit);
+  var actions = el('div', 'detail-project-actions');
+  actions.appendChild(projectCopyAction('Copy audit prompt', function () {
+    var url = new URL(location.href);
+    url.username = ''; url.password = ''; url.search = '';
+    url.hash = numericProjectHash(project);
+    return getProjectAuditPrompt(url.href);
+  }));
+  actions.appendChild(projectCopyAction('Copy project link', function () {
+    var route = projectRouteIdentity(project);
+    return projectShareUrl(route.chainId, route.projectId);
+  }));
+  topRow.appendChild(actions);
   header.appendChild(topRow);
 
   // Meta line: type | chains | owner/operator | site.

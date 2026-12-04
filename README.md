@@ -18,7 +18,7 @@ npm run check        # the full pre-publish gate
 
 `npm run serve` serves the existing `dist/` without rebuilding it. Set `PORT` to change its port.
 
-Project URLs mirror the hash route into `?project=<chain>:<id>`. An HTTP host running `npm run serve` uses it to return a project link card (logo, name, slogan, balance, payment count). On IPFS the query is ignored. The server builds no transactions.
+The project header’s **Copy project link** uses `https://juicebox.center/inspect/<chain ID>/<local project ID>` so crawlers can read a project card when the app runs on IPFS. The explorer home is `https://juicebox.center/inspect`. HTTP hosts running `npm run serve` also support existing `?project=<chain>:<id>` links and point to the same project image.
 
 ## Architecture
 

@@ -1,10 +1,11 @@
+import { readFileSync } from 'node:fs';
+import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import {
   formatPreviewBalance,
   injectProjectPreviewMeta,
   parseProjectReference,
   projectPreviewSlogan,
-  renderProjectPreviewPng,
 } from '../src/project-preview-server.mjs';
 
 describe('project link previews', () => {
@@ -73,28 +74,39 @@ describe('project link previews', () => {
     );
   });
 
-  it('injects crawler metadata ahead of the static defaults', () => {
-    const html = injectProjectPreviewMeta('<html><head><meta property="og:title" content="Default" data-default-preview><title>Default</title></head></html>', {
-      name: 'Artizen',
-      tagline: 'Fund the arts.',
-    }, {
-      pageUrl: 'https://scan.example/?project=base%3A6',
-      imageUrl: 'https://scan.example/project-og.png?project=base%3A6',
-    });
-    expect(html.indexOf('Artizen | Juicescan')).toBeLessThan(html.indexOf('<title>Default</title>'));
-    expect(html).toContain('property="og:image"');
-    expect(html).toContain('summary_large_image');
-    expect(html).not.toContain('content="Default" data-default-preview');
+  const shell = readFileSync('src/index.html', 'utf8');
+  const page = html => new DOMParser().parseFromString(html, 'text/html');
+
+  it('uses the branded 1200 by 630 PNG and absolute home route in both card formats', async () => {
+    const doc = page(shell);
+    expect(doc.querySelector('[property="og:url"]').content).toBe('https://juicebox.center/inspect');
+    for (const selector of ['[property="og:image"]', '[name="twitter:image"]']) {
+      expect(doc.querySelector(selector).content).toBe('https://juicebox.center/inspect/card.png');
+    }
+    expect(await sharp('src/juicescan-card.png').metadata()).toMatchObject({ format: 'png', width: 1200, height: 630 });
   });
 
-  it('renders a crawler-compatible PNG card without a project logo', async () => {
-    const image = await renderProjectPreviewPng({
-      name: 'Artizen',
-      tagline: 'Fund the arts.',
-      logoUri: null,
-      balance: '4 USDC',
-      paymentsCount: 12,
-    }, null);
-    expect(image.subarray(1, 4).toString()).toBe('PNG');
+  it('gives legacy project pages the canonical Center image and one escaped, accurate set of tags', () => {
+    const reference = parseProjectReference('base:6');
+    const name = `A & B "$' <peaches>"`;
+    const html = injectProjectPreviewMeta(shell, reference, { name, tagline: 'Fund the arts.', balance: '4 USDC', paymentsCount: 12 });
+    const doc = page(html);
+    const url = 'https://juicebox.center/inspect/8453/6';
+    expect(doc.title).toBe(name + ' | Juicescan');
+    expect(doc.querySelectorAll('[property="og:title"]')).toHaveLength(1);
+    expect(doc.querySelector('[property="og:title"]').content).toBe(doc.title);
+    expect(doc.querySelector('[property="og:url"]').content).toBe(url);
+    expect(doc.querySelector('[property="og:description"]').content).toContain('Balance 4 USDC, 12 payments');
+    expect(doc.querySelector('[name="twitter:image"]').content).toBe(url + '/card.png');
+    expect(doc.querySelector('[property="og:image"]').content).toBe(url + '/card.png');
+    expect(doc.querySelector('[name="twitter:image:alt"]').content).toContain(name);
+    expect(doc.querySelectorAll('[data-default-preview]')).toHaveLength(0);
+  });
+
+  it('keeps the exact project identity when metadata is unavailable', () => {
+    const doc = page(injectProjectPreviewMeta(shell, parseProjectReference('basesep:91'), null));
+    expect(doc.title).toContain('Project #91');
+    expect(doc.querySelector('[property="og:image"]').content).toBe('https://juicebox.center/inspect/84532/91/card.png');
+    expect(doc.querySelector('[name="description"]').content).not.toMatch(/payments|balance/i);
   });
 });
