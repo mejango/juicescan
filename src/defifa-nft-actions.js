@@ -1,3 +1,4 @@
+import { checkoutItemText } from './checkout-item-text.js';
 import { getDefifaHoldings } from './nft-inventory-read.js';
 import { prepareDefifaPay, prepareDefifaCashOut, prepareDefifaTransfer, verifyDefifaNftTransaction, restoreDefifaNftReceiptContext, proveSavedCall, DefifaNftTransactionRevertedError, MAX_DEFIFA_ACTION_NFTS, defifaPhaseAllowsPay, defifaPhaseAllowsCashOut, effectiveTierPrice } from './defifa.js';
 import { encodeFunctionData, decodeFunctionData, TransactionReceiptNotFoundError } from 'viem';
@@ -313,7 +314,10 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
         var imageUrl = options.cart.image(id);
         if (imageUrl && options.renderMedia) options.renderMedia(thumb, { image: imageUrl }, options.cart.name(id) || 'NFT ' + id, 'thumb');
         var tier = current.tiers.find(function (item) { return BigInt(item.id) === BigInt(id); });
-        text(line, 'span', (options.cart.name(id) || (tier && tier.name) || 'NFT ' + id) + (entries[id] > 1 ? ' ×' + entries[id] : '')).className = 'paybox-nft-label';
+        var title = (options.cart.name(id) || (tier && tier.name) || 'NFT ' + id) + (entries[id] > 1 ? ' ×' + entries[id] : '');
+        line.appendChild(checkoutItemText(title, entries[id], tier, current.pricing, function (item) {
+          return formatPrice(effectiveTierPrice(item.price, item.discountPercent || 0), current.pricing);
+        }));
       });
     };
     updateCartView();

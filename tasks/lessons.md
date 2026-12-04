@@ -35,3 +35,5 @@
 - **Identify proposed shop items before Add.** Use the suggestion’s chain and collection when resolving each thumbnail. Keep quantity and name visible when artwork is missing, and keep the action independent of media availability. Size and border the shared checkout frame so artwork and fallbacks occupy the same space before and after Add.
 
 - **Recheck the terms of each suggested item on an individual Add.** Two discounts can change a row's cost while leaving the bundle total identical. The stale-row test covers this case. Keep the selected cart's remainder distinct from the amount left if all remaining items are added.
+
+- **Show tier unit prices from the cart's own collection.** Use the shop's applicable discount and currency before multiplying by quantity or applying credits. Preserve a verified price of zero and omit the price line when the tier or its currency is unavailable.

@@ -733,6 +733,7 @@ it('never maps a cart onto another chain’s items by tier id, and sells that ch
   expect(runtime.prepare.mock.calls.some(([, args]) => args.chainId === 10)).toBe(false);
   expect(payButton().disabled).toBe(true);
   expect(document.querySelectorAll('.paybox-nft-row')).toHaveLength(1); // the cart is still listed as chosen
+  expect(document.querySelector('.paybox-nft-unit')).toBeNull(); // Optimism's item #1 never prices Base's row
   expect(document.querySelector('.paybox-amount-row input').value).toBe('');
   expect([...document.querySelectorAll('.paybox-feedback button')].some(button => button.textContent.startsWith('Switch to'))).toBe(false);
   // Optimism's shop is browsed with Optimism's prices, and nothing in it is preselected by id.
@@ -748,6 +749,7 @@ it('never maps a cart onto another chain’s items by tier id, and sells that ch
   const opCalls = runtime.prepare.mock.calls.filter(onOptimism);
   expect(opCalls.every(([, args]) => args.tiers.metadataIdTarget === ID_TARGET_OP)).toBe(true);
   expect(opCalls.at(-1)[1].amount).toBe(2n * 10n ** 16n); // Optimism's own tier price
+  expect([...document.querySelectorAll('.paybox-nft-row .paybox-nft-unit')].map(node => node.textContent)).toEqual(['0.02 ETH']);
   expect(creditReads.filter(([chainId]) => chainId === 10).every(([, hook]) => hook === HOOK_OP)).toBe(true);
   expect(creditReads.some(([chainId]) => chainId === 10)).toBe(true);
 });
@@ -952,6 +954,7 @@ it('adds suggested items only on click and reviews the original payment includin
   expect(orange.lastChild.textContent).toBe('Add');
   expect(orange.lastChild.getAttribute('aria-label')).toBe('Add 1 × Orange');
   expect(orange.textContent).toContain('1 × Orange');
+  expect([orange, other].map(row => row.querySelector('.paybox-nft-unit').textContent)).toEqual(['0.03 ETH', '0.01 ETH']);
   expect(orange.querySelector('img').src).toBe(art);
   expect(other.textContent).toContain('1 × Item 1');
   expect(other.querySelector('img')).toBeNull();
@@ -995,7 +998,8 @@ it('adds suggested items only on click and reviews the original payment includin
 });
 
 const suggestedRows = () => [...document.querySelectorAll('.paybox-suggestion-item')];
-const suggestedLabels = () => suggestedRows().map(row => row.children[1].textContent);
+const suggestedLabels = () => suggestedRows().map(row => row.querySelector('.paybox-nft-label').textContent);
+const unitPrices = rows => [...document.querySelectorAll(rows + ' .paybox-nft-unit')].map(node => node.textContent);
 const addAll = () => document.querySelector('.paybox-nft-suggestion');
 // Three tiers with one unit each: 0.03, 0.02 and 0.01 ETH, offered in that order.
 function threeTiers(shop) {
@@ -1166,6 +1170,42 @@ it('uses the verified currency conversion for item choice and the additional pay
     amount: 9n * 10n ** 15n, tiers: { tierIdsToMint: [1n, 2n] },
   }));
   expect(document.querySelector('.paybox-nft-summary').textContent).toContain('Additional project payment (earns shop credit)0.003 ETH');
+});
+
+it('shows each checkout row’s discounted unit price in the shop currency, including a known zero', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.pricing = { currency: 2, decimals: 6 };
+  // Paid in ETH at 0.002 ETH per USD. Item 1 is 1 USD after 50% off with two left, item 2 is 3 USD, item 3 is free.
+  shop.tiers = [{ ...TIERS[0], price: 2_000_000n, discountPercent: 100, remainingSupply: 2 },
+    { ...TIERS[1], price: 3_000_000n, remainingSupply: 1 }, { ...TIERS[0], id: 3n, price: 0n }];
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => call.functionName === 'pricePerUnitOf' ? Promise.resolve(2n * 10n ** 15n) : base(call));
+  await shopCard(865, cart, 3);
+  type('0.01');
+  await vi.waitFor(() => expect(suggestedLabels()).toEqual(['1 × Item 2', '2 × Item 1']));
+  expect(unitPrices('.paybox-suggestion-item')).toEqual(['3 USD', '1 USD each']);
+  expect(suggestedRows().map(row => row.lastChild.getAttribute('aria-label'))).toEqual(['Add 1 × Item 2', 'Add 2 × Item 1']);
+  addAll().click();
+  cart.set(3, 1, { chainId: 8453, hook: HOOK });
+  await vi.waitFor(() => expect(unitPrices('.paybox-nft-row')).toEqual(['1 USD each', '3 USD', '0 USD']));
+  expect([...document.querySelectorAll('.paybox-nft-label')].slice(0, 2).map(node => node.textContent)).toEqual(['Item 1 ×2', 'Item 2']);
+  expect(runtime.execute).not.toHaveBeenCalled();
+});
+
+it('preserves the identity of pricing currency zero and leaves a missing tier price unlabeled', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.pricing = { currency: 0, decimals: 18 };
+  shop.tiers = TIERS.map(tier => tier.id === 1n ? { ...tier, price: undefined } : tier);
+  await shopCard(866, cart);
+  const collection = { chainId: 8453, hook: HOOK };
+  cart.set(1, 1, collection);
+  cart.set(2, 1, collection);
+  await vi.waitFor(() => {
+    const rows = [...document.querySelectorAll('.paybox-nft-row')];
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector('.paybox-nft-unit')).toBeNull();
+    expect(rows[1].querySelector('.paybox-nft-unit')?.textContent).toBe('0.03 currency 0');
+  });
 });
 
 it('requires a verified direct payment price for the suggestion', async () => {

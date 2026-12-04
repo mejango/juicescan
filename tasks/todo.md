@@ -469,3 +469,19 @@ The 77 mounted payment tests and 154 NFT tests passed. Independent mounted probe
 ### Review
 
 Chromium measured eight selected and eight suggested frames at 56px square on a 320px viewport and 64px at 640px and 1280px. All four sides of loaded, missing and recovered artwork had the 1px theme border. Long names wrapped, Add stayed aligned and Overview tiles kept their existing dimensions. All four viewport projects passed the focused Playwright regression. The production bundle passed its size checks.
+
+## Unit prices in checkout item rows
+
+## Plan refinement
+
+- **Objective:** Show each suggested or selected item's unit price in smaller muted text below its name, including the applicable discount and the shop's pricing currency. Keep quantity, payment total and actions intact.
+- **System fit:** Checkout renders verified inventory and the cart's matching collection. The shop owns unit price and currency formatting. Defifa has its own selected cart using its verified inventory and native formatter.
+- **Reuse and simplicity:** Follow the shop's effective tier price and formatting functions. Use the same visual treatment on suggested and selected rows.
+- **Evidence and unknowns:** Credits, route conversion and quantity can change the payment total, while tier price remains per unit. A switched collection or unavailable pricing must never provide an unrelated amount or a fabricated zero.
+- **Verification:** Compare quantities over one, discounted and zero-priced items, a shop currency different from the payment currency, and unavailable pricing. Verify row layout and controls at mobile and desktop widths.
+- **Resource budget:** Extend existing mounted checkout tests and browser fixture, then run the normal release checks.
+- [x] Implement, review and verify checkout row prices.
+
+### Review
+
+All 166 mounted payment, cart and Defifa tests passed. Four Playwright viewport projects passed, and Chromium showed “3 USD” for one item and “2 USD each” for two discounted items paid in ETH. The amount field stayed at 0.0191 ETH through Add and Add all. Independent review verified that unknown pricing and other collections omit the subtitle and a verified currency ID 0 keeps its own display identity. The source, transaction inventory and production bundle checks passed.
