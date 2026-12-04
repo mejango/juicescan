@@ -9751,6 +9751,7 @@ export function renderPayCard(project, cart) {
     nftCreditsLoading: false,
     nftCreditsFor: null, // { shop, account } the credits were read for
     nftCreditsError: false, // the credit read failed: the amount due is unknown until a retry reads it
+    creditRoute: null,   // receipt price for this settled preview and shop
   };
   state.token = state.tokens[0] || null;
   // Generic payment reads start only after NFT protocol identification.
@@ -10513,10 +10514,55 @@ export function renderPayCard(project, cart) {
     return box;
   }
 
-  function additionalNftPayment(amount, value, due, pricePerUnit) {
-    if (value <= due) return '';
-    var extra = amount - nftPaymentAmountFromPricing(due, nftPricing().decimals, pricePerUnit);
-    return formatAmount(extra, state.token.decimals) + ' ' + currencyLabel(state.token.symbol);
+  // The hook normalizes context.amount, charges the full discounted basket, then stores any excess for the
+  // beneficiary. A positive net increase covers even credit-restricted items with fresh funds.
+  function appendReceipt(labelled) {
+    var items = nftBlock(); if (items) feedback.appendChild(items);
+    var p = state.preview, shop = state.shop, token = state.token, chainId = state.chainId;
+    var surface = state.terminalSurfaceChain === chainId ? state.terminalSurface : null;
+    if (state.mode !== 'pay' || !payPreviewCanSubmit(state.phase, p) || p.quoteFailed || Date.now() - state.previewAt > 30000
+      || !state.contextsReady || !token || token.viaRouter || p.viaRouter || !sameAddr(p.terminal, getAddress('JBMultiTerminal', chainId))
+      || !surface?.hasDirect || surface.pausePay || startsAt > Date.now() / 1000 || !state.inventoryKnown || state.shopStatus !== 'ready'
+      || !shop?.purchasable || isNativeInventory(shop) || shop.configFlags?.preventOverspending !== false
+      || !p.payHooks?.some(function (hook) { return sameAddr(hook, shop.hook); })) return;
+    // The terminal measures ERC-20 funds received by balance delta. An arbitrary transfer-tax token could
+    // deliver less than previewPayFor assumes, so only display exact credits for identified standard assets.
+    if (!getChainTokens(chainId).some(function (t) { return sameAddr(t.address, token.address); })) return;
+    var ids = Object.keys(cart.entries());
+    if (ids.length && (nftCheckoutBlock() || ids.some(function (id) {
+      var tier = nftTierById(Number(id));
+      return !tier || tier.price == null || cart.get(Number(id)) > tier.remaining;
+    }))) return;
+    var amount;
+    try { amount = parseAmount(state.amount, token.decimals); } catch (_) { return; }
+    if (amount <= 0n || p.identity !== payIdentity(amount, getEffectiveAccount())) return;
+    var pricing = shop.pricing;
+    if (pricing?.currency == null || pricing.decimals == null || !pricing.symbol) return;
+    var cost = nftTotalWei();
+    var price = state.creditRoute;
+    if (!price || price.preview !== p || price.shop !== shop) {
+      var route = ids.length ? nftRouteForToken(token) : readNftCheckoutRoute(chainId, token, pricing);
+      var verified = Promise.resolve(route);
+      if (!nftSameCurrency(token, pricing)) {
+        // A hook without a PRICES contract ignores a cross-currency payment for shop-credit purposes.
+        verified = Promise.all([route, clientFor(chainId).readContract({
+          address: shop.hook, abi: getABI('JB721TiersHook', chainId), functionName: 'PRICES',
+        })]).then(function ([r, prices]) { return sameAddr(prices, getAddress('JBPrices', chainId)) ? r : null; }).catch(function () { return null; });
+      }
+      price = state.creditRoute = { preview: p, shop: shop, route: verified };
+    }
+    var anchor = document.createComment('shop credits'); feedback.appendChild(anchor);
+    price.route.then(function (route) {
+      if (anchor.parentNode !== feedback || state.preview !== p || state.shop !== shop || !route?.supported || Date.now() - state.previewAt > 30000) return;
+      var value = nftPricingValueFromPayment(amount, pricing.decimals, route.pricePerUnit);
+      if (value == null || value <= cost) return;
+      if (!labelled) {
+        var label = el('div', 'paybox-yg-label'); label.textContent = 'You get'; anchor.before(label);
+      }
+      var line = el('div', 'paybox-conv paybox-shop-credits');
+      line.textContent = formatAmount(value - cost, pricing.decimals) + ' ' + pricing.symbol + ' of shop credits';
+      anchor.replaceWith(line);
+    });
   }
   // A cart kept at the typed amount is refused by an exact-payment collection while value is left over.
   function suggestedCartOverspends(value) {
@@ -10586,9 +10632,7 @@ export function renderPayCard(project, cart) {
           }).catch(function () {});
         });
       }
-      var extra = additionalNftPayment(amount, quote.value, suggestion.due, quote.pricePerUnit);
-      // Replaying an expired row requires its own terms to match, and those of the items the cart already holds.
-      // Opposing discounts can leave the bundle total unchanged.
+      // Replaying an expired Add requires both the proposed and already-selected tiers' terms to match.
       function offerTerms() {
         function terms(id, qty) {
           var tier = shop.tiers.find(function (t) { return t.id === Number(id); });
@@ -10645,11 +10689,6 @@ export function renderPayCard(project, cart) {
         var image = cart.image(entry.id, shop);
         if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');
       });
-      if (extra) {
-        var remainder = el('div');
-        remainder.textContent = (partial ? 'If you add all remaining items, ' : '') + extra + ' additional project payment (earns shop credit)';
-        slot.appendChild(remainder);
-      }
       slot.appendChild(addButton('paybox-nft-suggestion', 'Add all'));
       slot.hidden = false;
     });
@@ -10716,9 +10755,6 @@ export function renderPayCard(project, cart) {
         row('Entered value', enteredPayment + ' = ' + formatShopPrice(state.shop, shopValue, state.chainId), shortfall > 0n ? 'short' : 'enough');
         if (suggestedCartOverspends(shopValue)) {
           var exact = el('div', 'paybox-nft-summary-row short'); exact.textContent = EXACT_PAYMENT_TEXT; box.appendChild(exact);
-        } else if (keepsTypedAmount()) {
-          var extra = additionalNftPayment(entered, shopValue, breakdown.due, nftRouteForToken(state.token).pricePerUnit);
-          if (extra) row('Additional project payment (earns shop credit)', extra);
         }
         if (shortfall > 0n) row('Still needed', formatShopPrice(state.shop, shortfall, state.chainId), 'short');
       }
@@ -10798,8 +10834,7 @@ export function renderPayCard(project, cart) {
     // A verified payment can intentionally mint no project tokens (for example, a balance-funding project with
     // weight 0). Keep selected NFT receipts visible.
     if (!payTokenOutputVisible(project.ruleset && project.ruleset.weight, state.phase, p)) {
-      var zeroNfts = nftBlock();
-      if (zeroNfts) feedback.appendChild(zeroNfts);
+      appendReceipt(false);
       return;
     }
 
@@ -10810,8 +10845,7 @@ export function renderPayCard(project, cart) {
     var hasEnteredPay = enteredPay != null && enteredPay > 0n;
     var receivedNonZero = p && p.received != null && toBigInt(p.received) > 0n;
     if (!hasEnteredPay || (state.phase !== 'previewing' && !receivedNonZero && !(p && p.unavailable))) {
-      var idleNfts = nftBlock();
-      if (idleNfts) feedback.appendChild(idleNfts);
+      appendReceipt(false);
       return;
     }
 
@@ -10834,7 +10868,7 @@ export function renderPayCard(project, cart) {
     valRow.appendChild(val);
     feedback.appendChild(valRow);
 
-    var nb = nftBlock(); if (nb) feedback.appendChild(nb);
+    appendReceipt(true);
   }
 
   // The payment a preview or a loosened tolerance belongs to.

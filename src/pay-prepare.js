@@ -254,6 +254,7 @@ async function readPay(client, { chainId, terminal, projectId, token, amount, be
   const spec = buybackHook ? hookSpecifications.find((s) => s.hook.toLowerCase() === buybackHook.toLowerCase()) : undefined;
   return {
     preview: effectivePayPreview({ buybackHook, beneficiaryTokenCount, reservedTokenCount, weight: ruleset.weight, reservedPercent, hookSpecifications }),
+    hookSpecifications,
     terminalBeneficiaryTokenCount: beneficiaryTokenCount,
     weight: ruleset.weight,
     buyback: spec ? decodeBuybackPaySpec(spec, reservedPercent) : null,
@@ -524,7 +525,7 @@ function poolCannotFill(error) {
  * slippageBps: tolerance on the pool quote and on the fallback minimum (default 1%). skipSplits: whether the
  * beneficiary keeps swapped tokens without the reserved split (default true, as a pay card does).
  */
-export async function prepareUserPay(client, { tiers, slippageBps = PAY_DEFAULT_SLIPPAGE_BPS, skipSplits = true, ...args }) {
+export async function prepareUserPay(client, { tiers, includePayHooks = false, slippageBps = PAY_DEFAULT_SLIPPAGE_BPS, skipSplits = true, ...args }) {
   const { chainId, projectId, token } = args;
   let metadata = buildUserPayMetadata({ chainId, tiers, skipSplits });
   let read = await readPay(client, { ...args, metadata });
@@ -536,7 +537,11 @@ export async function prepareUserPay(client, { tiers, slippageBps = PAY_DEFAULT_
   }
   const { preview, terminalBeneficiaryTokenCount, weight, buyback, unreadableSwap } = read;
   if (unreadableSwap) throw new Error(PAY_SPEC_UNREADABLE_MESSAGE);
+  // The receipt needs the hooks the terminal actually calls for this exact metadata. A zero forwarded amount
+  // can still call the hook; noop explicitly suppresses it.
+  const receiptHooks = specs => includePayHooks ? { payHooks: specs.filter(s => s.noop === false).map(s => s.hook) } : {};
   const fallback = {
+    ...receiptHooks(read.hookSpecifications),
     metadata,
     preview,
     minReturnedTokens: slippageFloor(
@@ -709,7 +714,7 @@ export async function prepareUserPay(client, { tiers, slippageBps = PAY_DEFAULT_
         reservedTokenCount: split.reservedTokenCount + issuedByTerminal.reservedTokenCount,
       };
     };
-    return { ...(routerConvertsCurrency ? { routerConvertsCurrency } : {}), metadata: quotedMetadata, preview: settle(quoted), minReturnedTokens: settle(minimumSwapAmountOut).beneficiaryTokenCount };
+    return { ...receiptHooks(quotedSpecs), ...(routerConvertsCurrency ? { routerConvertsCurrency } : {}), metadata: quotedMetadata, preview: settle(quoted), minReturnedTokens: settle(minimumSwapAmountOut).beneficiaryTokenCount };
   });
 }
 
