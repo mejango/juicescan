@@ -1663,12 +1663,12 @@ export function makeNftCart() {
       if (!Object.keys(sel).length) source = '';
       changed(id, added);
     },
-    // Suggested quantities, added with one notification that carries no item id (an id marks a manual edit).
-    // Another collection's cart, or an item the cart already holds, is left alone.
+    // Suggested quantities, added to what the cart already holds with one notification that carries no item id.
+    // Another collection's cart is left alone.
     addSuggested: function (entries, shop) {
-      if (!entries.length || !matches(shop) || entries.some(function (entry) { return sel[entry.id]; })) return;
+      if (!entries.length || !matches(shop)) return;
       source = nftCollectionKey(shop);
-      entries.forEach(function (entry) { sel[entry.id] = entry.qty; });
+      entries.forEach(function (entry) { sel[entry.id] = (sel[entry.id] || 0) + entry.qty; });
       changed();
     },
     entries: function () { return sel; },
@@ -1702,41 +1702,61 @@ export function nftCartSubtotal(shop, cart) {
   return total;
 }
 
+// A tier can have NFTs left that are all owed to reserves. Only read minted reserves when they can affect the answer.
+function sellableNftUnits(reservesMintedFor) {
+  const minted = new Map();
+  return async function availableUnits(tier, wanted) {
+    if (!tier.reserveFrequency || isZeroishAddress(tier.reserveBeneficiary)) return tier.remaining;
+    const paidLimit = Math.floor(tier.initial * tier.reserveFrequency / (tier.reserveFrequency + 1));
+    const issued = tier.initial - tier.remaining;
+    if (wanted <= paidLimit - issued || !issued) return Math.min(tier.remaining, paidLimit - issued);
+    if (!minted.has(tier.id)) minted.set(tier.id, await reservesMintedFor(tier.id));
+    return Math.min(tier.remaining, paidLimit - issued + minted.get(tier.id));
+  };
+}
+
 // Cap only the suggested batch: pay metadata contains an entry and the hook mints an NFT for each unit.
 const MAX_SUGGESTED_NFTS = 99;
-export async function suggestNftCart(shop, paymentValue, credits, reservesMintedFor) {
+// `held` is what the cart already holds (tier id to quantity). It takes its stock, its fresh funds and eligible
+// credits, and its share of the batch bound first, once: the entries returned are only what the payment adds to it,
+// and `due` is the fresh value of the whole selection. A held item with no verified price or stock ends the offer.
+export async function suggestNftCart(shop, paymentValue, credits, reservesMintedFor, held = {}) {
   if (!shop || !shop.purchasable || paymentValue <= 0n) return null;
+  const tierById = id => shop.tiers.find(tier => tier.id === id);
+  const availableUnits = sellableNftUnits(reservesMintedFor);
+  let count = 0;
+  for (const [id, qty] of Object.entries(held)) {
+    const tier = tierById(Number(id));
+    if (!tier || tier.id < 1 || tier.id > 65535 || typeof tier.price !== 'bigint' || !Number.isSafeInteger(qty) || qty <= 0) return null;
+    count += qty;
+    if (count >= MAX_SUGGESTED_NFTS || qty > tier.remaining || qty > await availableUnits(tier, qty)) return null;
+  }
+  const paid = nftCreditBreakdown(nftCartSubtotal(shop, { entries: () => held }), creditRestrictedTotal(held, tierById), credits);
+  let fresh = paymentValue - paid.due, credit = paid.credits - paid.applied, added = 0;
+  if (fresh < 0n) return null;
   const priced = shop.tiers.map(tier => ({ tier, price: tierEffectivePrice(tier.price, tier.discountPercent) }))
     .filter(({ tier, price }) => tier.id > 0 && tier.id <= 65535 && tier.remaining > 0 && price > 0n)
     .sort((a, b) => a.price === b.price ? a.tier.id - b.tier.id : a.price > b.price ? -1 : 1);
-  let fresh = paymentValue, credit = credits, count = 0;
   const entries = [];
   for (const { tier, price } of priced) {
+    if (count >= MAX_SUGGESTED_NFTS) break;
+    const has = held[tier.id] || 0;
     const usableCredit = tier.flags && !tier.flags.cantBuyWithCredits ? credit : 0n;
     const wanted = Number((fresh + usableCredit) / price);
-    let qty = Math.min(wanted, tier.remaining, MAX_SUGGESTED_NFTS - count);
-    if (!qty) continue;
-    if (tier.reserveFrequency && !isZeroishAddress(tier.reserveBeneficiary)) {
-      // Lifetime paid mints plus ceil(paid mints / frequency) reserves must fit within initial supply.
-      // An extra read is needed only if minted reserves could change the number selected.
-      const paidLimit = Math.floor(tier.initial * tier.reserveFrequency / (tier.reserveFrequency + 1));
-      const issued = tier.initial - tier.remaining;
-      if (qty > paidLimit - issued) {
-        const mintedReserves = issued ? await reservesMintedFor(tier.id) : 0;
-        qty = Math.min(qty, paidLimit - issued + mintedReserves);
-        if (qty <= 0) continue;
-      }
-    }
+    let qty = Math.min(wanted, tier.remaining - has, MAX_SUGGESTED_NFTS - count);
+    if (qty <= 0) continue;
+    qty = Math.min(qty, await availableUnits(tier, has + qty) - has);
+    if (qty <= 0) continue;
     const cost = price * BigInt(qty);
     const applied = usableCredit < cost ? usableCredit : cost;
     fresh -= cost - applied;
     credit -= applied;
     count += qty;
+    added += qty;
     entries.push({ id: tier.id, qty });
-    if (count === MAX_SUGGESTED_NFTS) break;
   }
-  if (!count || nftShopRefusesLeftover(shop, fresh + credit)) return null;
-  return { entries, count, due: paymentValue - fresh };
+  if (!added || nftShopRefusesLeftover(shop, fresh + credit)) return null;
+  return { entries, count: added, due: paymentValue - fresh };
 }
 // The hook checks all remaining value, including credits left from earlier payments. An unread flag refuses.
 function nftShopRefusesLeftover(shop, leftover) { return leftover > 0n && shop?.configFlags?.preventOverspending !== false; }
@@ -6193,7 +6213,8 @@ function pricingSymbol(currency, decimals, chainId) {
 function pricingContextOf(shop, chainId) {
   var p = (shop && shop.pricing) || {};
   var dec = p.decimals == null ? 18 : Number(p.decimals);
-  return { currency: Number(p.currency || 1), decimals: dec, symbol: p.symbol || pricingSymbol(p.currency, dec, chainId) };
+  // A verified currency ID of 0 is its own currency: read as 1 it would match an ETH-denominated payment with no feed.
+  return { currency: p.currency == null ? 1 : Number(p.currency), decimals: dec, symbol: p.symbol || pricingSymbol(p.currency, dec, chainId) };
 }
 function formatShopPrice(shop, amount, chainId) {
   var p = pricingContextOf(shop, chainId);
@@ -9703,6 +9724,7 @@ export function renderPayCard(project, cart) {
   function loadNotices() { return readPayNotices(project).then(function (notices) { payNotices = notices; return notices; }); }
   loadNotices();
 
+  var selectedThumbnails = new Map();
   var state = {
     chainId: chains[0].id,
     tokens: tokensForChain(chains[0].id),
@@ -9725,15 +9747,20 @@ export function renderPayCard(project, cart) {
     contextsReady: false,
     contextsError: false,
     nftRoutes: {},       // token key -> { supported, pricePerUnit, reason }
+    // true while nothing verified can be shown; 'quiet' while a cart-only edit reads again behind the values
+    // verified for the same inputs (nftRoutesFor, nftCreditsFor). Either way nothing is submitted until it settles.
     nftRoutesLoading: false,
+    nftRoutesFor: null,  // { shop, tokens, chainId } the routes were verified for, while the cart holds items
     nftCredits: 0n,      // per-beneficiary 721 hook credits, denominated in the shop pricing context
     nftCreditsLoading: false,
+    nftCreditsFor: null, // { shop, account } the credits were read for
     nftCreditsError: false, // the credit read failed: the amount due is unknown until a retry reads it
+    creditRoute: null,   // receipt price for this settled preview and shop
   };
   state.token = state.tokens[0] || null;
   // Generic payment reads start only after NFT protocol identification.
 
-  var previewTimer = null;
+  var previewTimer = null, waitingForPreviewText = '';
   var previewGen = 0;
 
   // The project's directly-accepted token (the swap target a router top-up lands in).
@@ -9758,7 +9785,7 @@ export function renderPayCard(project, cart) {
   function nftRouteForToken(t) { return t ? state.nftRoutes[nftTokenKey(t)] : null; }
   function nftCheckoutTokens() {
     if (isNativeInventory(state.shop) || !checkoutTierIds().length) return state.tokens || [];
-    if (state.nftRoutesLoading) return [];
+    if (state.nftRoutesLoading === true) return [];
     return (state.tokens || []).filter(function (t) { var route = nftRouteForToken(t); return route && route.supported; });
   }
   function nftPayTokenScore(t) {
@@ -9830,6 +9857,7 @@ export function renderPayCard(project, cart) {
     var sel = cart.entries();
     return Object.keys(sel).map(function (id) { return { id: Number(id), qty: sel[id], name: cart.name(id) || ('Item ' + id) }; });
   }
+  var nftPriceOracles = new WeakMap();
   function readNftCheckoutRoute(chainId, token, pricing) {
     // The router's input token is swapped before the 721 hook sees the payment. Its exact destination context
     // is route-dependent, so this checkout only offers directly accepted currencies whose shop conversion can
@@ -9839,7 +9867,19 @@ export function renderPayCard(project, cart) {
     if (nftSameCurrency(token, pricing)) {
       return Promise.resolve({ supported: true, pricePerUnit: 10n ** BigInt(decimals) });
     }
-    return read(chainId, 'JBPrices', pricePerUnitAbi, 'pricePerUnitOf', [pidOn(project, chainId), BigInt(tokenCurrency(token)), BigInt(pricing.currency), BigInt(decimals)])
+    // The collection's own immutable PRICES contract determines whether this payment has any shop value.
+    var shop = state.shop;
+    var oracle = nftPriceOracles.get(shop);
+    if (!oracle) {
+      oracle = clientFor(chainId).readContract({ address: shop.hook, abi: getABI('JB721TiersHook', chainId), functionName: 'PRICES' })
+        .catch(function (error) { nftPriceOracles.delete(shop); throw error; });
+      nftPriceOracles.set(shop, oracle);
+    }
+    return oracle.then(function (prices) {
+      if (!isAddr(prices) || isZeroishAddress(prices)) return 0n;
+      return clientFor(chainId).readContract({ address: prices, abi: pricePerUnitAbi, functionName: 'pricePerUnitOf',
+        args: [pidOn(project, chainId), BigInt(tokenCurrency(token)), BigInt(pricing.currency), BigInt(decimals)] });
+    })
       .then(toBigInt)
       .then(function (price) {
         return price > 0n
@@ -9849,21 +9889,29 @@ export function renderPayCard(project, cart) {
       .catch(function () { return { supported: false, reason: 'Could not verify this token’s price in ' + pricing.symbol + '.' }; });
   }
   var nftRouteGeneration = 0;
-  function refreshNftCheckoutRoutes() {
+  // `quiet` is asked for by a cart-only edit. It holds only while routes verified for this same shop and token list
+  // are on screen: the currency control, amount and rows stay, and the routes are still read again before any Pay.
+  function refreshNftCheckoutRoutes(quiet) {
     var tierIds = checkoutTierIds();
     var gen = ++nftRouteGeneration;
     if (isNativeInventory(state.shop) || !tierIds.length || !state.shop) {
       state.nftRoutes = {};
       state.nftRoutesLoading = false;
+      state.nftRoutesFor = null;
       rebuildCurrency();
       return Promise.resolve();
     }
     var chainId = state.chainId;
     var shop = state.shop;
     var pricing = nftPricing();
-    var tokens = (state.tokens || []).slice();
-    state.nftRoutesLoading = true;
-    rebuildCurrency();
+    var tokenList = state.tokens;
+    var tokens = (tokenList || []).slice();
+    var verified = state.nftRoutesFor;
+    quiet = quiet === true && state.nftRoutesLoading !== true && !!verified
+      && verified.shop === shop && verified.tokens === tokenList && verified.chainId === chainId;
+    state.nftRoutesLoading = quiet ? 'quiet' : true;
+    if (quiet) syncNftAmountForSelection(); // the cart's own amount follows the edit at once, at the verified price
+    else rebuildCurrency();
     renderFeedback();
     return Promise.all(tokens.map(function (token) {
       return readNftCheckoutRoute(chainId, token, pricing).then(function (route) { return [nftTokenKey(token), route]; });
@@ -9873,6 +9921,7 @@ export function renderPayCard(project, cart) {
       entries.forEach(function (entry) { routes[entry[0]] = entry[1]; });
       state.nftRoutes = routes;
       state.nftRoutesLoading = false;
+      state.nftRoutesFor = { shop: shop, tokens: tokenList, chainId: chainId };
       var supported = nftCheckoutTokens();
       if (!state.droppedToken && !state.carry && !supported.includes(state.token)) {
         if (state.tokenTouched && state.token) requireTokenChoice(state.token);
@@ -9882,12 +9931,14 @@ export function renderPayCard(project, cart) {
       rebuildCurrency();
       syncNftAmountForSelection();
       renderFeedback();
-      schedulePreview();
+      requote();
     });
   }
 
   var nftCreditGeneration = 0;
-  function refreshNftCredits() {
+  // `quiet` (a cart-only edit) holds only while credits read for this same account and shop are on screen: they
+  // stay there, with the amount and rows worked out from them, and are still read again before any Pay.
+  function refreshNftCredits(quiet) {
     var acct = getEffectiveAccount();
     var shop = state.shop;
     var gen = ++nftCreditGeneration;
@@ -9895,12 +9946,16 @@ export function renderPayCard(project, cart) {
       state.nftCredits = 0n;
       state.nftCreditsLoading = false;
       state.nftCreditsError = false;
+      state.nftCreditsFor = null;
       if (!isNativeInventory(shop) && checkoutTierIds().length) syncNftAmountForSelection();
       rebuildCurrency();
       renderFeedback();
       return Promise.resolve(0n);
     }
-    state.nftCreditsLoading = true;
+    var read = state.nftCreditsFor;
+    quiet = quiet === true && state.nftCreditsLoading !== true && !state.nftCreditsError && !!read
+      && read.shop === shop && read.account === acct.toLowerCase();
+    state.nftCreditsLoading = quiet ? 'quiet' : true;
     state.nftCreditsError = false;
     renderFeedback();
     function settle(credits, failed) {
@@ -9909,9 +9964,10 @@ export function renderPayCard(project, cart) {
       state.nftCredits = credits;
       state.nftCreditsError = failed;
       state.nftCreditsLoading = false;
+      state.nftCreditsFor = failed ? null : { shop: shop, account: acct.toLowerCase() };
       if (checkoutTierIds().length) {
         syncNftAmountForSelection();
-        schedulePreview();
+        requote();
       }
       rebuildCurrency();
       renderFeedback();
@@ -9941,7 +9997,7 @@ export function renderPayCard(project, cart) {
     }
     var missing = ids.filter(function (id) { return !nftTierById(id); })[0];
     if (missing != null) return { text: 'Item #' + missing + ' is not sold on ' + chainName + '.', clear: true };
-    if (state.nftCreditsLoading) return { text: 'Your shop credit is still loading…' };
+    if (state.nftCreditsLoading === true) return { text: 'Your shop credit is still loading…' };
     if (state.nftCreditsError) return { text: 'Could not read your NFT credits.', retry: refreshNftCredits };
     return null;
   }
@@ -9993,15 +10049,17 @@ export function renderPayCard(project, cart) {
     try { bustTiersCache(projectOn(cid)); } catch (_) {}
     if (Number(state.chainId) === Number(cid)) useChainShop();
   }
-  // A suggested cart keeps the payer's typed budget in its original currency, including on quote/credit refresh.
-  var manualPaymentCurrency = '', suggestedCartCurrency = '';
+  // An amount the payer typed stays theirs in the currency it was typed in: cart edits, suggestions and quote or
+  // credit refreshes never replace it. A payer who never typed one gets the cart's own amount.
+  var manualPaymentCurrency = '';
   function payCurrencyKey() {
     return state.token ? state.chainId + ':' + state.token.address.toLowerCase() + ':' + !!state.token.viaRouter : '';
   }
+  function keepsTypedAmount() { return !!state.amount && !!manualPaymentCurrency && manualPaymentCurrency === payCurrencyKey(); }
   function syncNftAmountForSelection() {
     if (!checkoutTierIds().length || state.droppedToken || state.carry) return;
-    if (suggestedCartCurrency && suggestedCartCurrency === payCurrencyKey()) return;
-    manualPaymentCurrency = suggestedCartCurrency = '';
+    if (keepsTypedAmount()) return;
+    manualPaymentCurrency = '';
     var floor = nftFloorForToken(state.token);
     if (floor != null) {
       amtInput.value = formatAmount(floor, state.token && state.token.decimals != null ? state.token.decimals : 18);
@@ -10023,16 +10081,21 @@ export function renderPayCard(project, cart) {
     }
     if (isNativeInventory(state.shop)) return;
     if (selectedTierIds().length) {
-      refreshNftCheckoutRoutes();
-      refreshNftCredits();
+      // Credits already on screen (a kept cart's, or the ones a typed amount's suggestions were worked out from)
+      // stay there while they are read again.
+      var creditsShown = !!state.nftRoutesFor || keepsTypedAmount();
+      refreshNftCheckoutRoutes(true);
+      refreshNftCredits(creditsShown);
+      // The quote for the cart as it was is never shown as this cart's: its row waits ("…") for a fresh one.
+      if (state.mode === 'pay') queuePreview('previewing');
       return;
     }
     // An emptied cart takes the amount it set with it: the items' price is never left behind as a plain payment.
     if (state.nftAmount && state.amount === state.nftAmount) { amtInput.value = ''; state.amount = ''; }
     state.nftAmount = '';
-    suggestedCartCurrency = '';
     state.nftRoutes = {};
     state.nftRoutesLoading = false;
+    state.nftRoutesFor = null;
     rebuildCurrency();
     schedulePreview();
   }
@@ -10065,7 +10128,6 @@ export function renderPayCard(project, cart) {
 
   // The Overview preview and Shop tab share the checkout cart.
   cart.subscribe(function (id, added) {
-    if (id != null) { suggestedCartCurrency = ''; acceptedSuggestion = null; }
     pendingSuggestion = null;
     onNftChange(added);
   });
@@ -10145,9 +10207,9 @@ export function renderPayCard(project, cart) {
   });
   modeSel.value = state.mode;
   modeSel.addEventListener('change', function () {
-    pendingSuggestion = acceptedSuggestion = null;
+    pendingSuggestion = null;
     state.mode = modeSel.value;
-    manualPaymentCurrency = suggestedCartCurrency = '';
+    manualPaymentCurrency = '';
     rebuildCurrency();
     if (checkoutTierIds().length) { refreshNftCheckoutRoutes(); syncNftAmountForSelection(); }
     updateModeUi();
@@ -10168,12 +10230,12 @@ export function renderPayCard(project, cart) {
       chainSel.appendChild(o);
     });
     chainSel.addEventListener('change', function () {
-      pendingSuggestion = acceptedSuggestion = null;
+      pendingSuggestion = null;
       var fromChainId = state.chainId;
       state.chainId = Number(chainSel.value);
       state.contextsReady = false; state.contextsError = false;
-      state.nftRoutes = {}; state.nftRoutesLoading = false;
-      state.nftCredits = 0n;
+      state.nftRoutes = {}; state.nftRoutesLoading = false; state.nftRoutesFor = null;
+      state.nftCredits = 0n; state.nftCreditsFor = null;
       // An amount typed for one token never becomes the same digits of another: it follows its asset's verified
       // twin on this chain (native, canonical USDC) once the accepted list is read, or it is cleared. A token
       // with no verified twin clears now, before anything is quoted for the new chain's default.
@@ -10225,7 +10287,7 @@ export function renderPayCard(project, cart) {
       if (payBtn) payBtn.disabled = true;
       return;
     }
-    if (checkoutTierIds().length && state.nftRoutesLoading) {
+    if (checkoutTierIds().length && state.nftRoutesLoading === true) {
       var checking = el('span', 'paybox-curr-static'); checking.textContent = 'Checking…'; currWrap.appendChild(checking);
       if (payBtn) payBtn.disabled = true;
       return;
@@ -10258,7 +10320,7 @@ export function renderPayCard(project, cart) {
       sel.addEventListener('change', function () {
         var t = shownTokens[Number(sel.value)];
         if (t) {
-          pendingSuggestion = acceptedSuggestion = null;
+          pendingSuggestion = null;
           state.token = t; state.tokenTouched = true; state.droppedToken = null; state.carry = null;
           rebuildCurrency();
         }
@@ -10286,8 +10348,9 @@ export function renderPayCard(project, cart) {
   amtInput.placeholder = '0.00';
   amtInput.addEventListener('input', function () {
     state.amount = amtInput.value.trim();
-    pendingSuggestion = acceptedSuggestion = null;
+    pendingSuggestion = null;
     manualPaymentCurrency = payCurrencyKey();
+    state.nftAmount = ''; // typed, so it no longer leaves with the cart
     schedulePreview();
   });
   field.appendChild(amtInput);
@@ -10302,18 +10365,24 @@ export function renderPayCard(project, cart) {
   // Wallet balance and shortfall update with the input. Its dollar value waits for a confirmed currency conversion.
   var amountHint = el('div', 'paybox-amount-hint');
   card.appendChild(amountHint);
-  var amountHintGen = 0;
+  var amountHintGen = 0, amountHintFor = '';
   function renderAmountHint() {
     if (!amountHint) return; // a read can land before the card is built
     var gen = ++amountHintGen;
-    amountHint.replaceChildren();
     var token = state.token, chainId = state.chainId, account = getAccount();
-    if (amountRow.hidden || !token) return;
+    var shown = amountRow.hidden || !token ? '' : [chainId, token.address, !!token.viaRouter, account, state.amount].join('|');
+    // Balance lines for the same wallet, token and amount stay until the balance is read again (a cart edit changes
+    // none of them). A conversion line belongs to one quote and always goes.
+    var kept = shown && shown === amountHintFor ? Array.from(amountHint.querySelectorAll('.short, .balance')) : [];
+    amountHint.replaceChildren.apply(amountHint, kept);
+    amountHintFor = shown;
+    if (!shown) return;
     var decimals = token.decimals == null ? 18 : token.decimals;
     var amountRaw = null;
     try { if (state.amount) amountRaw = parseAmount(state.amount, decimals); } catch (_) { amountRaw = null; }
     readWalletTokenBalance(chainId, token.address, account).then(function (balance) {
       if (gen !== amountHintGen || !card.isConnected) return;
+      kept.forEach(function (line) { line.remove(); });
       var hint = payAmountHint({
         amountRaw: amountRaw, decimals: decimals, balance: balance,
         symbol: (token.symbol || '').replace(/\s*\(native\)/i, ''), chainName: payChainName(chainId, chainNameOf(chainId)),
@@ -10437,6 +10506,8 @@ export function renderPayCard(project, cart) {
   // The selected NFTs, listed under "You get" with a small preview thumbnail (juicy-vision "+ Original").
   function nftBlock() {
     var sel = nftSelectionList();
+    var previous = selectedThumbnails;
+    selectedThumbnails = new Map();
     if (!sel.length) return null;
     var box = el('div', 'paybox-nft-list');
     // Tier ids repeat across collections: only the cart's own collection, once read, prices its rows.
@@ -10444,10 +10515,15 @@ export function renderPayCard(project, cart) {
     sel.forEach(function (s) {
       var row = el('div', 'paybox-nft-row');
       var plus = el('span', 'paybox-nft-plus'); plus.textContent = '+'; row.appendChild(plus);
-      var thumb = el('span', 'paybox-nft-thumb');
+      // Preserve the decoded image (or its gateway fallback) when a cart or quote update redraws this same item.
       var url = cart.image(s.id);
-      if (url) renderTierMediaInto(thumb, { image: url }, s.name, 'thumb');
-      row.appendChild(thumb);
+      var image = previous.get(s.id);
+      if (!image || image.url !== url || image.name !== s.name) {
+        image = { url: url, name: s.name, thumb: el('span', 'paybox-nft-thumb') };
+        if (url) renderTierMediaInto(image.thumb, { image: url }, s.name, 'thumb');
+      }
+      selectedThumbnails.set(s.id, image);
+      row.appendChild(image.thumb);
       var title = s.name + (s.qty > 1 ? ' ×' + s.qty : '');
       row.appendChild(checkoutTierText(title, s.qty, priced, s.id, state.chainId));
       box.appendChild(row);
@@ -10455,21 +10531,77 @@ export function renderPayCard(project, cart) {
     return box;
   }
 
-  function additionalNftPayment(amount, value, due, pricePerUnit) {
-    if (value <= due) return '';
-    var extra = amount - nftPaymentAmountFromPricing(due, nftPricing().decimals, pricePerUnit);
-    return formatAmount(extra, state.token.decimals) + ' ' + currencyLabel(state.token.symbol);
+  function readMintedReserves(shop, id) {
+    return clientFor(shop.chainId).readContract({ address: shop.store, abi: getABI('JB721TiersHookStore', shop.chainId),
+      blockNumber: shop.blockNumber, functionName: 'numberOfReservesMintedFor', args: [shop.hook, BigInt(id)] }).then(Number);
+  }
+
+  // The hook normalizes context.amount, charges the full discounted basket, then stores any excess for the
+  // beneficiary. A positive net increase covers even credit-restricted items with fresh funds.
+  function appendReceipt(labelled) {
+    var items = nftBlock(); if (items) feedback.appendChild(items);
+    var p = state.preview, shop = state.shop, token = state.token, chainId = state.chainId;
+    var surface = state.terminalSurfaceChain === chainId ? state.terminalSurface : null;
+    if (state.mode !== 'pay' || !payPreviewCanSubmit(state.phase, p) || p.quoteFailed || Date.now() - state.previewAt > 30000
+      || !state.contextsReady || !token || token.viaRouter || p.viaRouter || !sameAddr(p.terminal, getAddress('JBMultiTerminal', chainId))
+      || !surface?.hasDirect || surface.pausePay || startsAt > Date.now() / 1000 || !state.inventoryKnown || state.shopStatus !== 'ready'
+      || !shop?.purchasable || isNativeInventory(shop) || shop.configFlags?.preventOverspending !== false
+      || !p.payHooks?.some(function (hook) { return sameAddr(hook, shop.hook); })) return;
+    // The terminal measures ERC-20 funds received by balance delta. An arbitrary transfer-tax token could
+    // deliver less than previewPayFor assumes, so only display exact credits for identified standard assets.
+    if (!getChainTokens(chainId).some(function (t) { return sameAddr(t.address, token.address); })) return;
+    // A new quote cannot promise credit based on a stale basket price or collection flag.
+    if (state.previewAt - shop.stockCheckedAt > 30000) { refreshSuggestionShop(shop, chainId); return; }
+    var ids = Object.keys(cart.entries());
+    if (ids.length && (nftCheckoutBlock() || ids.some(function (id) {
+      var tier = nftTierById(Number(id));
+      return !tier || tier.price == null || cart.get(Number(id)) > tier.remaining;
+    }))) return;
+    var amount;
+    try { amount = parseAmount(state.amount, token.decimals); } catch (_) { return; }
+    if (amount <= 0n || p.identity !== payIdentity(amount, getEffectiveAccount())) return;
+    var pricing = shop.pricing;
+    if (pricing?.currency == null || pricing.decimals == null || !pricing.symbol) return;
+    var cost = nftTotalWei();
+    var price = state.creditRoute;
+    if (!price || price.preview !== p || price.shop !== shop) {
+      var route = ids.length ? nftRouteForToken(token) : readNftCheckoutRoute(chainId, token, pricing);
+      var verified = Promise.resolve(route);
+      if (ids.length) {
+        var availableUnits = sellableNftUnits(function (id) { return readMintedReserves(shop, id); });
+        var stock = ids.map(function (id) {
+          var qty = cart.get(Number(id));
+          return availableUnits(nftTierById(Number(id)), qty).then(function (max) { return qty <= max; });
+        });
+        verified = Promise.all([verified, ...stock]).then(function ([r, ...available]) {
+          return available.every(Boolean) ? r : null;
+        }).catch(function () { return null; });
+      }
+      price = state.creditRoute = { preview: p, shop: shop, route: verified };
+    }
+    var anchor = document.createComment('shop credits'); feedback.appendChild(anchor);
+    price.route.then(function (route) {
+      if (anchor.parentNode !== feedback || state.preview !== p || state.shop !== shop || !route?.supported || Date.now() - state.previewAt > 30000) return;
+      var value = nftPricingValueFromPayment(amount, pricing.decimals, route.pricePerUnit);
+      if (value == null || value <= cost) return;
+      if (!labelled) {
+        var label = el('div', 'paybox-yg-label'); label.textContent = 'You get'; anchor.before(label);
+      }
+      var line = el('div', 'paybox-conv paybox-shop-credits');
+      line.textContent = formatAmount(value - cost, pricing.decimals) + ' ' + pricing.symbol + ' of shop credits';
+      anchor.replaceWith(line);
+    });
   }
   // A cart kept at the typed amount is refused by an exact-payment collection while value is left over.
   function suggestedCartOverspends(value) {
-    if (value == null || !suggestedCartCurrency || suggestedCartCurrency !== payCurrencyKey()) return false;
+    if (value == null || !keepsTypedAmount()) return false;
     var breakdown = nftCheckoutBreakdown();
     return nftShopRefusesLeftover(state.shop, value - breakdown.due + breakdown.credits - breakdown.applied);
   }
   var EXACT_PAYMENT_TEXT = 'This shop only takes exact payments. Add the remaining suggested items, or change the amount or your cart.';
-  // acceptedSuggestion is the key of the offer the cart was partly filled from. Its other rows stay on offer until
-  // the amount, currency, account, credits or collection changes, or the payer edits the cart.
-  var suggestionRead = null, refreshingSuggestionShop = null, pendingSuggestion = null, acceptedSuggestion = null;
+  // An offer is worked out from the typed amount and the cart as it stands, so it only ever adds to the cart. It is
+  // read again whenever the amount, currency, account, credits, collection or the cart itself changes.
+  var suggestionRead = null, refreshingSuggestionShop = null, pendingSuggestion = null;
   function refreshSuggestionShop(shop, chainId) {
     if (refreshingSuggestionShop === shop) return;
     refreshingSuggestionShop = shop;
@@ -10480,44 +10612,40 @@ export function renderPayCard(project, cart) {
   }
   function renderNftSuggestion() {
     var shop = state.shop, token = state.token, chainId = state.chainId, currency = payCurrencyKey();
-    var partial = Object.keys(cart.entries()).length > 0;
+    // What the cart holds now, by tier. The offer is for exactly this cart: a click after any change to it is refused.
+    var held = Object.assign({}, cart.entries()), heldKey = JSON.stringify(held), partial = heldKey !== '{}';
     if (state.mode !== 'pay' || state.phase === 'idle' || !currency || currency !== manualPaymentCurrency || !state.amount
       || !state.inventoryKnown || !state.contextsReady || state.shopStatus !== 'ready' || !shop?.purchasable || token.viaRouter
       || isNativeInventory(shop) || !state.terminalSurface?.hasDirect || state.terminalSurfaceChain !== chainId || state.terminalSurface.pausePay
-      || startsAt > Date.now() / 1000 || state.nftCreditsLoading || state.nftCreditsError
-      || (partial && (!acceptedSuggestion || suggestedCartCurrency !== currency || !cart.matches(shop)))) return;
+      || startsAt > Date.now() / 1000 || state.nftCreditsLoading === true || state.nftCreditsError
+      || (partial && nftCheckoutBlock())) return;
     var amount;
     try { amount = parseAmount(state.amount, token.decimals); } catch (_) { return; }
     if (amount <= 0n || shop.blockNumber == null) return;
     var credits = state.nftCredits, pricing = nftPricing();
-    var key = [currency, nftTokenKey(token), amount, credits, getEffectiveAccount(), nftCollectionKey(shop)].join('|');
-    if (partial && acceptedSuggestion !== key) { acceptedSuggestion = null; return; }
-    // A partly accepted offer keeps its plan while the cart is reviewed: its next Add rechecks expired stock.
+    var heldRoute = partial ? nftRouteForToken(token) : null;
+    if (partial && !heldRoute?.supported) return;
+    var key = [currency, nftTokenKey(token), amount, credits, getEffectiveAccount(), nftCollectionKey(shop), heldKey, heldRoute?.pricePerUnit].join('|');
+    // A cart that holds items keeps its shop while it is reviewed: its next Add rechecks expired stock.
     if (!partial && Date.now() - shop.stockCheckedAt > 30000) { refreshSuggestionShop(shop, chainId); return; }
     if (!suggestionRead || suggestionRead.key !== key || suggestionRead.shop !== shop || (!partial && Date.now() - suggestionRead.at > 30000)) {
-      var result = readNftCheckoutRoute(chainId, token, pricing).then(function (route) {
+      var result = (heldRoute ? Promise.resolve(heldRoute) : readNftCheckoutRoute(chainId, token, pricing)).then(function (route) {
         if (!route.supported) return null;
         var value = nftPricingValueFromPayment(amount, pricing.decimals, route.pricePerUnit);
         return suggestNftCart(shop, value, credits, function (id) {
-          return clientFor(chainId).readContract({ address: shop.store, abi: getABI('JB721TiersHookStore', chainId),
-            blockNumber: shop.blockNumber, functionName: 'numberOfReservesMintedFor', args: [shop.hook, BigInt(id)] }).then(Number);
-        }).then(function (cartPlan) { return cartPlan && { cartPlan: cartPlan, value: value, pricePerUnit: route.pricePerUnit }; });
+          return readMintedReserves(shop, id);
+        }, held).then(function (cartPlan) { return cartPlan && { cartPlan: cartPlan, value: value, pricePerUnit: route.pricePerUnit }; });
       }).catch(function () { return null; });
       suggestionRead = { key: key, shop: shop, at: Date.now(), result: result };
     }
-    var slot = el('div', 'paybox-nft-summary'); slot.hidden = true; feedback.appendChild(slot);
+    // The slot marks the offer's place and takes its summary styling only once it has rows to show.
+    var slot = el('div'); slot.hidden = true; feedback.appendChild(slot);
     suggestionRead.result.then(function (quote) {
       if (slot.parentNode !== feedback) return;
-      var suggestion = quote && quote.cartPlan, held = cart.entries();
-      var remaining = suggestion ? suggestion.entries.filter(function (entry) { return !held[entry.id]; }) : [];
-      // The cart must be rows of this offer at their offered quantities. Changed stock or prices end the offer.
-      if (!suggestion || Object.keys(held).length + remaining.length !== suggestion.entries.length
-        || suggestion.entries.some(function (entry) { return held[entry.id] && held[entry.id] !== entry.qty; })) {
-        pendingSuggestion = acceptedSuggestion = null;
-        slot.remove();
-        return;
-      }
-      if (!remaining.length) { slot.remove(); return; }
+      var suggestion = quote && quote.cartPlan;
+      // Nothing more is affordable or in stock, or the held items cannot be priced: no offer, and nothing to replay.
+      if (!suggestion) { pendingSuggestion = null; slot.remove(); return; }
+      var remaining = suggestion.entries;
       if (!quote.loadingMedia) {
         quote.loadingMedia = true;
         suggestion.entries.forEach(function (entry) {
@@ -10531,43 +10659,46 @@ export function renderPayCard(project, cart) {
           }).catch(function () {});
         });
       }
-      var extra = additionalNftPayment(amount, quote.value, suggestion.due, quote.pricePerUnit);
-      // Replaying an expired row requires its own terms to match. Opposing discounts can leave the bundle total unchanged.
+      // Replaying an expired Add requires both the proposed and already-selected tiers' terms to match.
       function offerTerms() {
-        var rows = suggestion.entries.map(function (entry) {
-          var tier = shop.tiers.find(function (t) { return t.id === entry.id; });
-          return [entry.id, entry.qty, tierEffectivePrice(tier.price, tier.discountPercent), !!tier.flags?.cantBuyWithCredits].join(':');
-        });
+        function terms(id, qty) {
+          var tier = shop.tiers.find(function (t) { return t.id === Number(id); });
+          return [id, qty, tierEffectivePrice(tier.price, tier.discountPercent), !tier.flags || !!tier.flags.cantBuyWithCredits].join(':');
+        }
+        var rows = Object.keys(held).map(function (id) { return 'held:' + terms(id, held[id]); })
+          .concat(suggestion.entries.map(function (entry) { return terms(entry.id, entry.qty); }));
         return [pricing.currency, pricing.decimals, quote.pricePerUnit, shop.configFlags?.preventOverspending, ...rows].join('|');
       }
-      // Adds one row (its tier id) or every remaining row. Any cart change redraws the feedback, so a second click
-      // or a click on an older row finds its slot detached.
+      // Adds one row (its tier id) or every remaining row to the cart the offer was worked out for. Any cart change
+      // redraws the feedback, so a second click or a click on an older row finds its slot detached.
+      var checkingTerms = !!(state.nftCreditsLoading || state.nftRoutesLoading);
       function accept(id) {
+        if (state.nftCreditsLoading || state.nftRoutesLoading) return;
         var adding = id == null ? remaining : remaining.filter(function (entry) { return entry.id === id; });
-        if (slot.parentNode !== feedback || !card.isConnected || !adding.length) return;
+        if (slot.parentNode !== feedback || !card.isConnected || !adding.length || JSON.stringify(cart.entries()) !== heldKey) return;
         if (Date.now() - shop.stockCheckedAt > 30000) {
           pendingSuggestion = { key: key, terms: offerTerms(), id: id, at: Date.now() };
           slot.textContent = 'Refreshing shop availability…';
           refreshSuggestionShop(shop, chainId);
           return;
         }
-        suggestedCartCurrency = currency;
         state.tokenTouched = true;
-        acceptedSuggestion = key;
         cart.addSuggested(adding, shop);
       }
-      if (pendingSuggestion) {
+      if (pendingSuggestion && !checkingTerms) {
         var pending = pendingSuggestion;
         pendingSuggestion = null;
         if (Date.now() - pending.at <= 30000 && pending.key === key && pending.terms === offerTerms()) { accept(pending.id); return; }
       }
       function addButton(cls, text, id) {
         var button = el('button', 'paybox-shop-all ' + cls); button.type = 'button';
+        button.disabled = checkingTerms;
         button.textContent = text;
         button.addEventListener('click', function () { accept(id); });
         return button;
       }
-      var heading = el('div', 'paybox-yg-label'); heading.textContent = 'Paying could get you';
+      slot.className = 'paybox-nft-summary';
+      var heading = el('div', 'paybox-yg-label'); heading.textContent = 'Paying could also get you';
       slot.appendChild(heading);
       var items = el('div', 'paybox-nft-list');
       slot.appendChild(items);
@@ -10585,11 +10716,6 @@ export function renderPayCard(project, cart) {
         var image = cart.image(entry.id, shop);
         if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');
       });
-      if (extra) {
-        var remainder = el('div');
-        remainder.textContent = (partial ? 'If you add all remaining items, ' : '') + extra + ' additional project payment (earns shop credit)';
-        slot.appendChild(remainder);
-      }
       slot.appendChild(addButton('paybox-nft-suggestion', 'Add all'));
       slot.hidden = false;
     });
@@ -10640,7 +10766,7 @@ export function renderPayCard(project, cart) {
       );
     }
 
-    if (state.nftRoutesLoading) {
+    if (state.nftRoutesLoading === true) {
       row('Entered value', 'Checking payment currencies…', 'muted');
       return box;
     }
@@ -10656,9 +10782,6 @@ export function renderPayCard(project, cart) {
         row('Entered value', enteredPayment + ' = ' + formatShopPrice(state.shop, shopValue, state.chainId), shortfall > 0n ? 'short' : 'enough');
         if (suggestedCartOverspends(shopValue)) {
           var exact = el('div', 'paybox-nft-summary-row short'); exact.textContent = EXACT_PAYMENT_TEXT; box.appendChild(exact);
-        } else if (suggestedCartCurrency && suggestedCartCurrency === payCurrencyKey()) {
-          var extra = additionalNftPayment(entered, shopValue, breakdown.due, nftRouteForToken(state.token).pricePerUnit);
-          if (extra) row('Additional project payment (earns shop credit)', extra);
         }
         if (shortfall > 0n) row('Still needed', formatShopPrice(state.shop, shortfall, state.chainId), 'short');
       }
@@ -10738,8 +10861,7 @@ export function renderPayCard(project, cart) {
     // A verified payment can intentionally mint no project tokens (for example, a balance-funding project with
     // weight 0). Keep selected NFT receipts visible.
     if (!payTokenOutputVisible(project.ruleset && project.ruleset.weight, state.phase, p)) {
-      var zeroNfts = nftBlock();
-      if (zeroNfts) feedback.appendChild(zeroNfts);
+      appendReceipt(false);
       return;
     }
 
@@ -10750,8 +10872,7 @@ export function renderPayCard(project, cart) {
     var hasEnteredPay = enteredPay != null && enteredPay > 0n;
     var receivedNonZero = p && p.received != null && toBigInt(p.received) > 0n;
     if (!hasEnteredPay || (state.phase !== 'previewing' && !receivedNonZero && !(p && p.unavailable))) {
-      var idleNfts = nftBlock();
-      if (idleNfts) feedback.appendChild(idleNfts);
+      appendReceipt(false);
       return;
     }
 
@@ -10774,7 +10895,7 @@ export function renderPayCard(project, cart) {
     valRow.appendChild(val);
     feedback.appendChild(valRow);
 
-    var nb = nftBlock(); if (nb) feedback.appendChild(nb);
+    appendReceipt(true);
   }
 
   // The payment a preview or a loosened tolerance belongs to.
@@ -10802,7 +10923,12 @@ export function renderPayCard(project, cart) {
     return payInputsKey(amount, beneficiary) + '|' + paySlippageBps(amount, beneficiary);
   }
 
-  function schedulePreview() {
+  function schedulePreview() { queuePreview('idle'); }
+  // The checkout reads that settle behind a quote already shown as pending ("…") leave it pending for the quote
+  // that follows them, so its row and the offer beside it do not blink out between the reads of one cart edit.
+  function requote() { queuePreview(state.phase === 'previewing' ? 'previewing' : 'idle'); }
+  // Whatever the phase, the old quote is gone here: nothing prepared for earlier inputs can be shown or sent.
+  function queuePreview(phase) {
     renderAmountHint();
     previewGen++; // an in-flight preview for the old inputs can no longer land
     state.payerSlippage = null; // any input change ends a loosened tolerance; a retry sets it again after this
@@ -10810,17 +10936,21 @@ export function renderPayCard(project, cart) {
     if (previewTimer) clearTimeout(previewTimer);
     state.payAfterPreview = false;
     state.preview = null;
-    state.phase = 'idle';
+    state.phase = phase;
     renderFeedback();
     previewTimer = setTimeout(loadPreview, 400);
   }
 
   function loadPreview() {
-    if (!state.amount || !state.token) return;
+    if (!card.isConnected) return;
+    // A quote held as pending through a cart edit ends here unless a new one starts below.
+    var held = state.phase === 'previewing';
+    if (held) state.phase = 'idle';
+    if (!state.amount || !state.token) { if (held) renderFeedback(); return; }
     // Direct top-ups do not run the pay hook and do not mint project tokens.
     if (state.mode === 'addbalance' && !state.token.viaRouter) { state.phase = 'ready'; renderFeedback(); return; }
     var amt;
-    try { amt = parseAmount(state.amount, state.token.decimals == null ? 18 : state.token.decimals); } catch (_) { return; }
+    try { amt = parseAmount(state.amount, state.token.decimals == null ? 18 : state.token.decimals); } catch (_) { if (held) renderFeedback(); return; }
     var previewTierIds = state.mode === 'pay' ? selectedTierIds() : [];
     // A cart this chain cannot sell is never quoted, neither against this chain's items nor as a plain payment.
     if (previewTierIds.length && nftCheckoutBlock()) { state.preview = null; renderFeedback(); return; }
@@ -10878,6 +11008,10 @@ export function renderPayCard(project, cart) {
       state.phase = 'ready';
       state.preview = p;
       state.previewAt = Date.now();
+      if (waitingForPreviewText && status.textContent === waitingForPreviewText && payPreviewCanSubmit(state.phase, p)) {
+        status.textContent = '';
+        waitingForPreviewText = '';
+      }
       state.conversion = null;
       if (p.viaRouter && p.routerConvertsCurrency && !p.quoteFailed && !p.unavailable) showConversionHint(amt, p);
       renderFeedback();
@@ -10946,7 +11080,9 @@ export function renderPayCard(project, cart) {
     // A cart is bought from its own collection or not at all: it never falls through to a plain payment.
     if (tierIds.length && !(state.shop && state.shop.purchasable && cart.matches(state.shop))) { status.textContent = nftPurchasesUnavailableText(state.chainId); return; }
     if (tierIds.length) {
+      // A cart edit reads the routes and credits again behind the ones on screen: nothing is reviewed until both land.
       if (state.nftRoutesLoading) { status.textContent = 'Payment currencies are still being checked…'; return; }
+      if (state.nftCreditsLoading) { status.textContent = 'Your shop credit is still loading…'; return; }
       var nftRoute = nftRouteForToken(state.token);
       if (!nftRoute || !nftRoute.supported) {
         status.textContent = 'This payment token cannot be converted into the shop’s pricing currency. Choose a supported currency.';
@@ -10958,7 +11094,7 @@ export function renderPayCard(project, cart) {
         return;
       }
       if (amt < nftFloor) {
-        if (suggestedCartCurrency && suggestedCartCurrency === payCurrencyKey()) {
+        if (keepsTypedAmount()) {
           status.textContent = 'The selected items now cost more than your entered amount. Adjust the amount or your cart.';
           return;
         }
@@ -11006,10 +11142,11 @@ export function renderPayCard(project, cart) {
         status.className = 'paybox-status pending'; status.textContent = 'Refreshing the quote…';
         return;
       }
-      status.textContent = tierIds.length
+      waitingForPreviewText = tierIds.length
         ? 'A verified live quote is required before buying these items. Wait for the preview and try again.'
         : 'A verified live quote is required before paying. Wait for the preview and try again.';
-      schedulePreview();
+      status.textContent = waitingForPreviewText;
+      if (state.phase !== 'previewing') schedulePreview();
       return;
     }
     // A quote older than 30s (the webclients' query staleTime) is refetched first; a live one is used as is.

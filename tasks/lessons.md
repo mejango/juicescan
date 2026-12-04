@@ -37,3 +37,7 @@
 - **Recheck the terms of each suggested item on an individual Add.** Two discounts can change a row's cost while leaving the bundle total identical. The stale-row test covers this case. Keep the selected cart's remainder distinct from the amount left if all remaining items are added.
 
 - **Show tier unit prices from the cart's own collection.** Use the shop's applicable discount and currency before multiplying by quantity or applying credits. Preserve a verified price of zero and omit the price line when the tier or its currency is unavailable.
+
+- **Compute earned shop credits from the actual payment and selected basket.** Existing credits lower the amount due at checkout. The net credit receipt uses the full fresh funds delivered minus full selected item costs, and requires evidence that the selected terminal will call the shop hook.
+
+- **Keep the payer’s entered amount separate from a cart-generated amount.** Cart edits consume the entered budget and leave other affordable items available. Revalidate the selected basket’s terms before accepting an Add or reviewing a payment, and retain the displayed rows and artwork while that check runs.

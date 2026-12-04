@@ -270,6 +270,7 @@ export function prepareCardPay(opts) {
   return prepareUserPay(createPublicClientForChain(opts.chainId), {
     chainId: opts.chainId,
     terminal: opts.terminal,
+    includePayHooks: opts.terminal.toLowerCase() === String(getAddress('JBMultiTerminal', opts.chainId)).toLowerCase(),
     projectId: BigInt(opts.projectId),
     token: opts.token,
     amount: opts.amount,
@@ -280,6 +281,7 @@ export function prepareCardPay(opts) {
     slippageBps: opts.slippageBps == null ? PAY_DEFAULT_SLIPPAGE_BPS : BigInt(opts.slippageBps),
   }).then(function (r) {
     var out = { received: r.preview.beneficiaryTokenCount, reserved: r.preview.reservedTokenCount, minReturnedTokens: r.minReturnedTokens, metadata: r.metadata };
+    if (r.payHooks) out.payHooks = r.payHooks;
     if (r.routerConvertsCurrency) out.routerConvertsCurrency = true;
     return r.quoteFailed ? Object.assign(out, { quoteFailed: true, reason: PAY_QUOTE_FAILED_MESSAGE }) : out;
   }, function (error) {

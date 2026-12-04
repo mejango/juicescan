@@ -912,13 +912,16 @@ function liveShop() {
       case 'maxTierIdOf': return BigInt(live.tiers.length);
       case 'tiersOf': return live.tiers;
       case 'payCreditsOf': return live.credits;
+      case 'PRICES': return getAddress('JBPrices', 8453);
       case 'flagsOf': return { preventOverspending: !!live.preventOverspending };
       case 'pricePerUnitOf': return 10n ** BigInt(call.args[3]);
       default: return base(call);
     }
   });
-  runtime.prepare.mockImplementation(async (_, args) => (args.tiers
-    ? prepared(buildUserPayMetadata({ chainId: 8453, tiers: args.tiers, minimumSwapAmountOut: 0n }), 1n) : prepared('0xaa', 900n * 10n ** 18n)));
+  runtime.prepare.mockImplementation(async (_, args) => ({
+    ...(args.tiers ? prepared(buildUserPayMetadata({ chainId: 8453, tiers: args.tiers, minimumSwapAmountOut: 0n }), 1n) : prepared('0xaa', 900n * 10n ** 18n)),
+    payHooks: args.includePayHooks && live.useDataHookForPay ? [live.hook] : [],
+  }));
   return live;
 }
 async function shopCard(id, cart, tierCount = 2) {
@@ -935,7 +938,10 @@ async function addFirstItem() {
   await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1].tiers?.tierIdsToMint).toEqual([1n]), { timeout: 5000 });
   await settle(50); // the quote lands
 }
-it('adds suggested items only on click and reviews the original payment including the remaining shop credit', async () => {
+// The one line under "You get" naming the new shop credits the actual cart earns, or undefined.
+const newCredits = () => { const lines = document.querySelectorAll('.paybox-shop-credits'); expect(lines.length).toBeLessThan(2); return lines[0]?.textContent; };
+
+it('adds suggested items only on click and reviews the original payment with the net shop credits of the actual cart', async () => {
   const shop = liveShop(), cart = makeNftCart();
   shop.tiers = TIERS.map(t => ({ ...t, remainingSupply: 1 }));
   shop.credits = 2n * 10n ** 15n;
@@ -949,7 +955,7 @@ it('adds suggested items only on click and reviews the original payment includin
   const suggestion = () => document.querySelector('.paybox-nft-suggestion');
   await vi.waitFor(() => expect(suggestion()?.textContent).toBe('Add all'));
   const preview = suggestion().parentElement;
-  expect(preview.querySelector('.paybox-yg-label').textContent).toBe('Paying could get you');
+  expect(preview.querySelector('.paybox-yg-label').textContent).toBe('Paying could also get you');
   const [orange, other] = preview.querySelectorAll('.paybox-suggestion-item');
   expect(orange.lastChild.textContent).toBe('Add');
   expect(orange.lastChild.getAttribute('aria-label')).toBe('Add 1 × Orange');
@@ -969,7 +975,9 @@ it('adds suggested items only on click and reviews the original payment includin
     expect(blue.textContent).toContain('1 × Blue');
     expect(blue.querySelector('img').src).toBe('https://example.com/blue.png');
   });
-  expect(suggestion().parentElement.textContent).toContain('0.014 ETH additional project payment (earns shop credit)');
+  // Nothing is selected yet: the whole payment earns credits, and the 0.002 ETH already held is not new.
+  await vi.waitFor(() => expect(newCredits()).toBe('0.052 ETH of shop credits'));
+  expect(suggestion().parentElement.textContent).not.toMatch(/shop credit|additional project payment/i);
   expect(cart.entries()).toEqual({});
   expect(runtime.execute).not.toHaveBeenCalled();
   suggestion().click();
@@ -978,8 +986,9 @@ it('adds suggested items only on click and reviews the original payment includin
   await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
     amount: 52n * 10n ** 15n, tiers: { tierIdsToMint: [1n, 2n] },
   }));
-  const summary = document.querySelector('.paybox-nft-summary');
-  expect(summary.textContent).toContain('Additional project payment (earns shop credit)0.014 ETH');
+  // 0.052 paid less the full 0.04 of items: existing credits are not subtracted from the cost first.
+  await vi.waitFor(() => expect(newCredits()).toBe('0.012 ETH of shop credits'), { timeout: 5000 });
+  expect(document.querySelector('.paybox-feedback').textContent).not.toMatch(/additional project payment/i);
   expect(document.querySelector('.paybox-amount').value).toBe('0.052');
   await reviewed();
   expect(runtime.execute).not.toHaveBeenCalled();
@@ -1001,6 +1010,12 @@ const suggestedRows = () => [...document.querySelectorAll('.paybox-suggestion-it
 const suggestedLabels = () => suggestedRows().map(row => row.querySelector('.paybox-nft-label').textContent);
 const unitPrices = rows => [...document.querySelectorAll(rows + ' .paybox-nft-unit')].map(node => node.textContent);
 const addAll = () => document.querySelector('.paybox-nft-suggestion');
+const suggestionHeading = () => addAll()?.parentElement.querySelector('.paybox-yg-label').textContent;
+const checkoutSummary = () => [...document.querySelectorAll('.paybox-nft-summary')].at(-1).textContent;
+const amountValue = () => document.querySelector('.paybox-amount').value;
+const payStatus = () => document.querySelector('.paybox-status').textContent;
+const stripItem = index => document.querySelectorAll('.paybox-shop-item')[index];
+const COLLECTION = { chainId: 8453, hook: HOOK };
 // Three tiers with one unit each: 0.03, 0.02 and 0.01 ETH, offered in that order.
 function threeTiers(shop) {
   shop.tiers = [...TIERS, { ...TIERS[0], id: 3n, price: 2n * 10n ** 16n }].map(t => ({ ...t, remainingSupply: 1 }));
@@ -1029,7 +1044,10 @@ it('adds one suggested tier, keeps the others on offer at the entered amount, th
   first.click(); // a repeated click on the replaced row adds nothing
   expect(cart.entries()).toEqual({ 2: 1 });
   await vi.waitFor(() => expect(suggestedLabels()).toEqual(['1 × Item 3', '1 × Item 1']), { timeout: 5000 });
-  expect(addAll().parentElement.textContent).toContain('If you add all remaining items, 0.01 ETH additional project payment (earns shop credit)');
+  expect(suggestionHeading()).toBe('Paying could also get you');
+  // Only the item in the cart is charged: the two still on offer earn nothing until they are added.
+  await vi.waitFor(() => expect(newCredits()).toBe('0.04 ETH of shop credits'), { timeout: 5000 });
+  expect(addAll().parentElement.textContent).not.toMatch(/shop credit|additional project payment/i);
   expect(document.querySelector('.paybox-amount').value).toBe('0.07');
   const stale = addAll();
   stale.click();
@@ -1041,26 +1059,249 @@ it('adds one suggested tier, keeps the others on offer at the entered amount, th
   await settle(600);
   expect(addAll()).toBeNull();
   expect(document.querySelector('.paybox-amount').value).toBe('0.07');
-  expect([...document.querySelectorAll('.paybox-nft-summary')].at(-1).textContent).toContain('Additional project payment (earns shop credit)0.01 ETH');
+  expect(newCredits()).toBe('0.01 ETH of shop credits');
+  expect(document.querySelector('.paybox-feedback').textContent).not.toMatch(/additional project payment/i);
   expect(runtime.execute).not.toHaveBeenCalled();
 });
 
-it.each(['a manual cart edit', 'a retyped amount'])('ends a partly accepted offer after %s', async change => {
-  const shop = liveShop(), cart = makeNftCart();
+it.each(['a manual cart edit', 'a retyped amount'])('keeps the typed amount and offers what it still affords after %s', async change => {
+  const shop = liveShop(), cart = makeNftCart(), manual = change === 'a manual cart edit';
   threeTiers(shop);
-  await shopCard(change === 'a manual cart edit' ? 860 : 861, cart, 3);
+  await shopCard(manual ? 860 : 861, cart, 3);
   type('0.07');
   await vi.waitFor(() => expect(suggestedRows()).toHaveLength(3));
   suggestedRows()[0].querySelector('button').click();
   await vi.waitFor(() => expect(suggestedRows()).toHaveLength(2), { timeout: 5000 });
-  if (change === 'a manual cart edit') cart.set(3, 1, { chainId: 8453, hook: HOOK });
-  else type('0.07');
-  expect(addAll()).toBeNull();
-  await settle(600);
-  expect(addAll()).toBeNull();
-  expect(cart.entries()).toEqual(change === 'a manual cart edit' ? { 2: 1, 3: 1 } : { 2: 1 });
-  expect(document.querySelector('.paybox-amount').value).toBe(change === 'a manual cart edit' ? '0.05' : '0.07');
+  if (manual) cart.set(3, 1, COLLECTION);
+  else { type('0.05'); expect(addAll()).toBeNull(); } // the offer worked out for the old amount goes at once
+  await vi.waitFor(() => expect(suggestedLabels()).toEqual([manual ? '1 × Item 1' : '1 × Item 3']), { timeout: 5000 });
+  expect(suggestionHeading()).toBe('Paying could also get you');
+  expect(cart.entries()).toEqual(manual ? { 2: 1, 3: 1 } : { 2: 1 });
+  expect(amountValue()).toBe(manual ? '0.07' : '0.05');
+  await vi.waitFor(() => expect(newCredits()).toBe('0.02 ETH of shop credits'), { timeout: 5000 });
   expect(runtime.execute).not.toHaveBeenCalled();
+});
+
+it('offers more for the typed amount after an item is added, one is removed and the amount is edited, and pays that amount', async () => {
+  liveShop();
+  const cart = makeNftCart();
+  await shopCard(870, cart); // item 1 is 0.01 ETH, item 2 is 0.03 ETH
+  stripItem(0).querySelector('.paybox-shop-thumb').click();
+  stripItem(1).querySelector('.paybox-shop-thumb').click();
+  await vi.waitFor(() => expect(amountValue()).toBe('0.04'), { timeout: 5000 }); // never typed: the cart sets its own amount
+  stripItem(1).querySelector('.paybox-shop-stepbtn').click();
+  await vi.waitFor(() => expect(amountValue()).toBe('0.01'));
+  expect(cart.entries()).toEqual({ 1: 1 });
+  await settle(600);
+  expect(addAll()).toBeNull(); // no offer for an amount the payer never entered
+  type('0.075');
+  // 0.065 is left after the held item: two of the dearest item, and nothing more of the held one.
+  await vi.waitFor(() => { expect(suggestedLabels()).toEqual(['2 × Item 2']); expect(addAll().disabled).toBe(false); }, { timeout: 5000 });
+  expect(suggestionHeading()).toBe('Paying could also get you');
+  expect(addAll().parentElement.textContent).not.toMatch(/shop credits|additional project payment/i);
+  await vi.waitFor(() => expect(newCredits()).toBe('0.065 ETH of shop credits'), { timeout: 5000 });
+  expect(cart.entries()).toEqual({ 1: 1 });
+  suggestedRows()[0].querySelector('button').click();
+  expect(cart.entries()).toEqual({ 1: 1, 2: 2 });
+  expect(amountValue()).toBe('0.075');
+  type('0.085');
+  // The cart keeps what it holds. The new amount affords one more of an item it already has.
+  await vi.waitFor(() => { expect(suggestedLabels()).toEqual(['1 × Item 1']); expect(addAll().disabled).toBe(false); }, { timeout: 5000 });
+  addAll().click();
+  expect(cart.entries()).toEqual({ 1: 2, 2: 2 });
+  expect(amountValue()).toBe('0.085');
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
+    amount: 85n * 10n ** 15n, tiers: { tierIdsToMint: [1n, 1n, 2n, 2n] },
+  }), { timeout: 5000 });
+  await settle(50);
+  expect(addAll()).toBeNull();
+  await vi.waitFor(() => expect(newCredits()).toBe('0.005 ETH of shop credits'), { timeout: 5000 });
+  expect(runtime.execute).not.toHaveBeenCalled(); // no cart edit, Add or amount edit reached the wallet
+  await reviewed(); confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const tx = runtime.execute.mock.lastCall[0];
+  expect(tx.args[2]).toBe(85n * 10n ** 15n);
+  expect(mintedTierIds(tx.args[6])).toEqual([1, 1, 2, 2]);
+});
+
+it('keeps a typed amount that does not cover a manual selection, and says so instead of raising it', async () => {
+  liveShop();
+  const cart = makeNftCart();
+  await shopCard(877, cart);
+  type('0.02');
+  cart.set(2, 1, COLLECTION);
+  await vi.waitFor(() => expect(checkoutSummary()).toContain('Still needed0.01 ETH'), { timeout: 5000 });
+  await vi.waitFor(async () => {
+    payButton().click();
+    await settle(20);
+    expect(payStatus()).toBe('The selected items now cost more than your entered amount. Adjust the amount or your cart.');
+  }, { timeout: 5000 });
+  expect(amountValue()).toBe('0.02');
+  expect(addAll()).toBeNull();
+  expect(confirmButton()).toBeFalsy();
+  expect(runtime.execute).not.toHaveBeenCalled();
+});
+
+it('keeps the amount, currency and rows in place through a cart-only edit, and reviews nothing until its credits are read again', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  await shopCard(871, cart);
+  await addFirstItem();
+  expect(amountValue()).toBe('0.01');
+  const currency = () => document.querySelector('.paybox-curr-wrap').textContent;
+  const shown = currency();
+  const credits = deferred(); shop.credits = credits.promise;
+  stripItem(0).querySelectorAll('.paybox-shop-stepbtn')[1].click(); // a second one of the same item
+  // At the click, before any read lands: the cart's amount follows at the verified terms and nothing blanks out.
+  expect(cart.entries()).toEqual({ 1: 2 });
+  expect(amountValue()).toBe('0.02');
+  expect(currency()).toBe(shown);
+  expect(feedbackText()).not.toContain('still loading');
+  expect(feedbackText()).not.toContain('Checking');
+  expect(document.querySelector('.paybox-nft-row .paybox-nft-label').textContent).toContain('×2');
+  expect(checkoutSummary()).toContain('Items0.02 ETH');
+  expect(payButton().disabled).toBe(false);
+  // The quote for one item is not shown as the quote for two.
+  expect([...document.querySelectorAll('.paybox-yg-val')].map(node => node.textContent)).toEqual(['…']);
+  payButton().click();
+  await vi.waitFor(() => expect(payStatus()).toMatch(/Your shop credit is still loading|Payment currencies are still being checked/));
+  expect(confirmButton()).toBeFalsy();
+  credits.resolve(4n * 10n ** 15n); // the credit changed since it was shown
+  await vi.waitFor(() => expect(amountValue()).toBe('0.016'));
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
+    amount: 16n * 10n ** 15n, tiers: { tierIdsToMint: [1n, 1n] },
+  }), { timeout: 5000 });
+  expect(runtime.prepare.mock.calls.some(([, args]) => args.amount === 2n * 10n ** 16n)).toBe(false);
+  expect(runtime.execute).not.toHaveBeenCalled();
+});
+
+it('reads the price again behind the shown one on a cart edit, and never reviews at the old price', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.pricing = { currency: 2, decimals: 6 };
+  shop.tiers = TIERS.map((t, i) => ({ ...t, price: BigInt(i + 1) * 1_000_000n }));
+  let price = Promise.resolve(2n * 10n ** 15n); // 0.002 ETH per USD
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => call.functionName === 'pricePerUnitOf' ? price : base(call));
+  await shopCard(872, cart);
+  await addFirstItem();
+  expect(amountValue()).toBe('0.002');
+  const currency = () => document.querySelector('.paybox-curr-wrap').textContent;
+  const shown = currency();
+  const feed = deferred(); price = feed.promise;
+  stripItem(0).querySelectorAll('.paybox-shop-stepbtn')[1].click();
+  expect(amountValue()).toBe('0.004');
+  expect(currency()).toBe(shown);
+  expect(feedbackText()).not.toContain('Checking');
+  payButton().click();
+  await vi.waitFor(() => expect(payStatus()).toBe('Payment currencies are still being checked…'));
+  expect(confirmButton()).toBeFalsy();
+  feed.resolve(3n * 10n ** 15n);
+  await vi.waitFor(() => expect(amountValue()).toBe('0.006'));
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
+    amount: 6n * 10n ** 15n, tiers: { tierIdsToMint: [1n, 1n] },
+  }), { timeout: 5000 });
+  expect(runtime.execute).not.toHaveBeenCalled();
+});
+
+it('rechecks an expired offer against the items the cart already holds, and replays nothing when their terms changed', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  threeTiers(shop);
+  await shopCard(875, cart, 3);
+  cart.set(1, 1, COLLECTION);
+  await vi.waitFor(() => expect(amountValue()).toBe('0.01'), { timeout: 5000 });
+  type('0.06');
+  await vi.waitFor(() => expect(suggestedLabels()).toEqual(['1 × Item 2', '1 × Item 3']), { timeout: 5000 });
+  const oldAdd = suggestedRows()[0].querySelector('button');
+  // Only the held item's discount changes: the offered rows and their prices stay the same.
+  shop.tiers = shop.tiers.map(tier => tier.id === 1n ? { ...tier, discountPercent: 100 } : tier);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 31000);
+  try {
+    oldAdd.click();
+    await vi.waitFor(() => {
+      expect(suggestedLabels()).toEqual(['1 × Item 2', '1 × Item 3']);
+      expect(suggestedRows()[0].querySelector('button')).not.toBe(oldAdd);
+      expect(suggestedRows()[0].querySelector('button').disabled).toBe(false);
+    }, { timeout: 5000 });
+    expect(cart.entries()).toEqual({ 1: 1 });
+    expect(amountValue()).toBe('0.06');
+    suggestedRows()[0].querySelector('button').click();
+    expect(cart.entries()).toEqual({ 1: 1, 2: 1 });
+    expect(runtime.execute).not.toHaveBeenCalled();
+  } finally { clock.mockRestore(); }
+});
+
+it('offers a kept cart only additions an exact-payment shop would accept', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.preventOverspending = true;
+  shop.tiers = TIERS.map(t => ({ ...t, remainingSupply: 1 }));
+  await shopCard(876, cart);
+  cart.set(2, 1, COLLECTION);
+  await vi.waitFor(() => expect(amountValue()).toBe('0.03'), { timeout: 5000 });
+  type('0.045');
+  await vi.waitFor(() => expect(feedbackText()).toContain('This shop only takes exact payments.'), { timeout: 5000 });
+  await settle(600);
+  expect(addAll()).toBeNull(); // 0.005 would be left over whatever is added
+  type('0.04');
+  await vi.waitFor(() => expect(suggestedLabels()).toEqual(['1 × Item 1']), { timeout: 5000 });
+  expect(suggestionHeading()).toBe('Paying could also get you');
+  expect(amountValue()).toBe('0.04');
+  expect(cart.entries()).toEqual({ 2: 1 });
+});
+
+// A shop priced in currency ID 0 is not priced in ETH (currency 1). An ETH-denominated payment reaches it only
+// through a JBPrices feed from 1 to 0, never one to one.
+it.each([['no feed', false], ['a feed', true]])('prices a currency 0 shop for a currency 1 payment only through a verified feed: %s', async (_, hasFeed) => {
+  contexts = [{ token: NATIVE, decimals: 18, currency: 1 }];
+  const shop = liveShop(), cart = makeNftCart();
+  shop.pricing = { currency: 0, decimals: 18 };
+  const base = runtime.contractRead.getMockImplementation(), feeds = [];
+  runtime.contractRead.mockImplementation(call => {
+    if (call.functionName !== 'pricePerUnitOf') return base(call);
+    feeds.push(call.args.slice(1, 3));
+    return hasFeed ? Promise.resolve(2n * 10n ** 18n) : Promise.reject(new Error('JBPrices_PriceFeedNotFound'));
+  });
+  await shopCard(hasFeed ? 874 : 873, cart);
+  stripItem(0).querySelector('.paybox-shop-thumb').click(); // 0.01 of currency 0
+  if (hasFeed) {
+    await vi.waitFor(() => expect(amountValue()).toBe('0.02'), { timeout: 5000 }); // at 2 ETH per unit
+    await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
+      amount: 2n * 10n ** 16n, tiers: { tierIdsToMint: [1n] },
+    }), { timeout: 5000 });
+  } else {
+    await vi.waitFor(() => expect(document.querySelector('.paybox-curr-wrap').textContent).toBe('Unavailable'), { timeout: 5000 });
+    await settle(600); // past the quote debounce
+    expect(amountValue()).toBe('');
+    expect(payButton().disabled).toBe(true);
+    expect(runtime.prepare.mock.calls.some(([, args]) => args.tiers)).toBe(false);
+  }
+  expect(feeds.some(([from, to]) => from === 1n && to === 0n)).toBe(true);
+  expect(cart.entries()).toEqual({ 1: 1 });
+  expect(runtime.execute).not.toHaveBeenCalled();
+});
+
+it('adds only what a held cart leaves room for: its stock, funds, credits and share of the batch bound count once', async () => {
+  const tier = (id, price, remaining, extra = {}) => ({ id, price, remaining, initial: remaining, flags: {}, ...extra });
+  const shop = { purchasable: true, configFlags: { preventOverspending: false }, tiers: [
+    tier(1, 10n, 3), tier(2, 30n, 2), tier(3, 20n, 5, { flags: { cantBuyWithCredits: true } }),
+  ] };
+  const plan = async (value, credits, held) => { const p = await suggestNftCart(shop, value, credits, undefined, held); return p && [p.entries, p.due]; };
+  expect(await plan(75n, 0n, { 1: 1 })).toEqual([[{ id: 2, qty: 2 }], 70n]); // other tiers, dearest first
+  expect(await plan(25n, 0n, { 1: 1 })).toEqual([[{ id: 1, qty: 1 }], 20n]); // more of a tier it already holds
+  expect(await plan(100n, 0n, { 2: 2 })).toEqual([[{ id: 3, qty: 2 }], 100n]); // a held tier's stock is spent
+  // The held items take the eligible credit: it does not also pay toward a 30 item.
+  expect(await plan(20n, 20n, { 1: 2 })).toEqual([[{ id: 3, qty: 1 }], 20n]);
+  // A credit-restricted held item takes fresh funds only, and leaves the credit for an eligible addition.
+  expect(await plan(30n, 20n, { 3: 1 })).toEqual([[{ id: 2, qty: 1 }], 30n]);
+  expect(await plan(20n, 0n, { 2: 1 })).toBeNull(); // the amount does not cover what is held
+  expect(await plan(100n, 0n, { 2: 3 })).toBeNull(); // more held than is in stock
+  expect(await plan(100n, 0n, { 9: 1 })).toBeNull(); // not an item of this shop
+  shop.configFlags.preventOverspending = true;
+  expect(await plan(40n, 0n, { 1: 1 })).toEqual([[{ id: 2, qty: 1 }], 40n]);
+  expect(await plan(45n, 0n, { 1: 1 })).toBeNull(); // 5 would be left over
+  shop.configFlags.preventOverspending = false;
+  shop.tiers = [tier(1, 2n, 500)];
+  expect(await plan(10000n, 0n, { 1: 90 })).toEqual([[{ id: 1, qty: 9 }], 198n]); // 99 across held and added
+  expect(await plan(10000n, 0n, { 1: 99 })).toBeNull();
 });
 
 it('keeps the rest of an exact-payment offer addable, refuses a partial checkout, and pays the full offer', async () => {
@@ -1120,8 +1361,8 @@ it.each([false, true])('rechecks an expired suggestion on click, changed stock %
       await vi.waitFor(() => expect(cart.entries()).toEqual({ 1: 1, 2: 2 }));
       expect(document.querySelector('.paybox-amount').value).toBe('0.075');
       document.querySelectorAll('.paybox-shop-item')[1].querySelector('.paybox-shop-stepbtn').click();
-      await vi.waitFor(() => expect(document.querySelector('.paybox-amount').value).toBe('0.04'));
-      expect(document.querySelector('.paybox-nft-summary').textContent).not.toContain('Additional project payment');
+      expect(document.querySelector('.paybox-amount').value).toBe('0.075');
+      await vi.waitFor(() => expect(newCredits()).toBe('0.035 ETH of shop credits'), { timeout: 5000 });
     }
     expect(runtime.execute).not.toHaveBeenCalled();
     const stockReads = runtime.contractRead.mock.calls.map(([c]) => c).filter(c => c.functionName === 'tiersOf');
@@ -1155,21 +1396,133 @@ it('requires a new individual Add when discounts change the row price but preser
   } finally { clock.mockRestore(); }
 });
 
-it('uses the verified currency conversion for item choice and the additional payment', async () => {
+it('uses the verified currency conversion for item choice and the net shop credits', async () => {
   const shop = liveShop(), cart = makeNftCart();
   shop.pricing = { currency: 2, decimals: 6 };
   shop.tiers = TIERS.map((t, i) => ({ ...t, price: BigInt(i + 1) * 1_000_000n, remainingSupply: 1 }));
   const base = runtime.contractRead.getMockImplementation();
-  runtime.contractRead.mockImplementation(call => call.functionName === 'pricePerUnitOf' ? Promise.resolve(2n * 10n ** 15n) : base(call));
+  const oracle = '0x' + 'bd'.repeat(20);
+  runtime.contractRead.mockImplementation(call => {
+    if (call.functionName === 'PRICES') return Promise.resolve(oracle);
+    if (call.functionName === 'pricePerUnitOf') return Promise.resolve(call.address === oracle ? 2n * 10n ** 15n : 0n);
+    return base(call);
+  });
   await shopCard(856, cart);
   type('0.009');
   const button = () => document.querySelector('.paybox-nft-suggestion');
-  await vi.waitFor(() => expect(button()?.parentNode.textContent).toContain('0.003 ETH additional project payment'));
+  // 0.009 ETH at 0.002 ETH per USD is 4.5 USD, shown in the shop's own units.
+  await vi.waitFor(() => { expect(button()).toBeTruthy(); expect(newCredits()).toBe('4.5 USD of shop credits'); });
   button().click();
   await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
     amount: 9n * 10n ** 15n, tiers: { tierIdsToMint: [1n, 2n] },
   }));
-  expect(document.querySelector('.paybox-nft-summary').textContent).toContain('Additional project payment (earns shop credit)0.003 ETH');
+  await vi.waitFor(() => expect(newCredits()).toBe('1.5 USD of shop credits'), { timeout: 5000 });
+});
+
+it('refreshes an expired selected basket before quoting new shop credits for an edited amount', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  await shopCard(99608, cart);
+  await addFirstItem();
+  type('0.02');
+  await vi.waitFor(() => expect(newCredits()).toBe('0.01 ETH of shop credits'));
+  shop.tiers = TIERS.map(tier => tier.id === 1n ? { ...tier, price: 2n * 10n ** 16n } : tier);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 31000);
+  try {
+    type('0.03');
+    expect(newCredits()).toBeUndefined();
+    await vi.waitFor(() => expect(newCredits()).toBe('0.01 ETH of shop credits'), { timeout: 5000 });
+    expect(amountValue()).toBe('0.03');
+  } finally { clock.mockRestore(); }
+});
+
+it('offers no cross-currency items when the hook has no oracle, even if the project has a price', async () => {
+  const shop = liveShop();
+  shop.pricing = { currency: 2, decimals: 6 };
+  shop.tiers = TIERS.map(tier => ({ ...tier, price: 1_000_000n }));
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => {
+    if (call.functionName === 'PRICES') return Promise.resolve('0x' + '00'.repeat(20));
+    if (call.functionName === 'pricePerUnitOf') return Promise.resolve(10n ** 15n);
+    return base(call);
+  });
+  await shopCard(99606, makeNftCart());
+  type('0.004');
+  await quoted('900');
+  expect(suggestedLabels()).toEqual([]);
+  expect(newCredits()).toBeUndefined();
+});
+
+it('shows a credit-only receipt for a payment that issues no tokens, and drops it while a new quote is pending or for a top-up', async () => {
+  liveShop();
+  const next = deferred();
+  runtime.prepare.mockReset()
+    .mockResolvedValueOnce({ metadata: '0xaa', payHooks: [HOOK], minReturnedTokens: 0n, preview: { beneficiaryTokenCount: 0n, reservedTokenCount: 0n } })
+    .mockReturnValueOnce(next.promise).mockResolvedValue(prepared('0xaa', 900n * 10n ** 18n));
+  await shopCard(880, makeNftCart());
+  type('0.2');
+  await vi.waitFor(() => expect(newCredits()).toBe('0.2 ETH of shop credits'));
+  const feedback = document.querySelector('.paybox-feedback');
+  expect(feedback.querySelector('.paybox-yg-val')).toBeNull(); // no "0 tokens"
+  expect([...feedback.querySelectorAll('.paybox-yg-label')].map(l => l.textContent)).toContain('You get');
+  // A retyped amount: nothing is claimed for the old quote, nor while the new one is pending.
+  type('0.3');
+  expect(newCredits()).toBeUndefined();
+  await vi.waitFor(() => expect(runtime.prepare).toHaveBeenCalledTimes(2));
+  await settle(50);
+  expect(newCredits()).toBeUndefined();
+  next.resolve({ ...prepared('0xaa', 900n * 10n ** 18n), payHooks: [HOOK] });
+  await vi.waitFor(() => expect(newCredits()).toBe('0.3 ETH of shop credits'));
+  expect([...feedback.querySelectorAll('.paybox-yg-label')].map(l => l.textContent)).not.toContain('You get');
+  // Add to balance never runs the pay hook.
+  const mode = document.querySelector('.paybox-mode'); mode.value = 'addbalance'; mode.dispatchEvent(new Event('change'));
+  await settle(600);
+  expect(newCredits()).toBeUndefined();
+});
+
+it('claims no new credits for a cart paid at exactly its price', async () => {
+  const shop = liveShop(); shop.credits = 5n * 10n ** 15n;
+  await shopCard(881, makeNftCart());
+  await addFirstItem();
+  await settle(100);
+  expect(document.querySelector('.paybox-nft-row')).toBeTruthy();
+  expect(newCredits()).toBeUndefined();
+});
+
+it.each([
+  ['the listed router is the selected route', 882, '1,200', () => {
+    terminals = [terminal, registry];
+    runtime.prepare.mockImplementation(async (_, args) => ({ ...prepared('0xaa', (args.terminal === registry ? 1200n : 900n) * 10n ** 18n), payHooks: [HOOK] }));
+  }],
+  ['the payment has no verified price in the shop currency', 883, '900', shop => {
+    shop.pricing = { currency: 2, decimals: 6 };
+    const base = runtime.contractRead.getMockImplementation();
+    runtime.contractRead.mockImplementation(call => call.functionName === 'pricePerUnitOf' ? Promise.reject(new Error('No feed')) : base(call));
+  }],
+  ['the collection only takes exact payments', 884, '900', shop => { shop.preventOverspending = true; }],
+  ['only the fallback minimum could be quoted', 885, '900', () => {
+    runtime.prepare.mockResolvedValue({ ...prepared('0xaa', 900n * 10n ** 18n), payHooks: [HOOK], quoteFailed: true });
+  }],
+  ['the final quote skips the collection', 887, '900', () => {
+    runtime.prepare.mockResolvedValue({ ...prepared('0xaa', 900n * 10n ** 18n), payHooks: [] });
+  }],
+  ['the hook cannot use the quoted cross-currency price', 888, '900', shop => {
+    shop.pricing = { currency: 2, decimals: 6 };
+    const base = runtime.contractRead.getMockImplementation();
+    runtime.contractRead.mockImplementation(call => call.functionName === 'PRICES' ? Promise.resolve('0x' + '00'.repeat(20)) : base(call));
+  }],
+  ['an unknown ERC-20 can deliver less than its entered amount', 889, '900', () => {
+    contexts = [{ token: '0x' + 'ab'.repeat(20), decimals: 18, currency: 61166 }];
+  }],
+  ['the ruleset does not pay through the collection', 886, '900', shop => { shop.useDataHookForPay = false; }],
+])('quotes the payment but claims no shop credits when %s', async (_, id, tokens, arrange) => {
+  const shop = liveShop();
+  arrange(shop);
+  await shopCard(id, makeNftCart());
+  type('0.2');
+  await quoted(tokens);
+  await settle(100);
+  expect(newCredits()).toBeUndefined();
 });
 
 it('shows each checkout row’s discounted unit price in the shop currency, including a known zero', async () => {
@@ -1238,6 +1591,73 @@ it('ranks effective prices and tier IDs, uses eligible credits, and respects inv
   expect((await suggestNftCart(shop, 8n, 0n, async () => 2)).entries).toEqual([{ id: 1, qty: 2 }]);
   shop.purchasable = false;
   expect(await suggestNftCart(shop, 8n, 0n)).toBeNull();
+});
+
+it.each([0n, 3n])('withholds extra suggestions when already-selected reserved units cannot mint, tier price %s', async price => {
+  const shop = { purchasable: true, configFlags: { preventOverspending: false }, tiers: [
+    { id: 1, price, initial: 10, remaining: 2, reserveFrequency: 2, reserveBeneficiary: HOOK, flags: {} },
+    { id: 2, price: 1n, initial: 10, remaining: 10, flags: {} },
+  ] };
+  const reservesMinted = vi.fn().mockResolvedValue(2);
+  expect(await suggestNftCart(shop, 20n, 0n, reservesMinted, { 1: 2 })).toBeNull();
+  expect(reservesMinted).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+it('keeps new Add actions disabled until the held cart’s credit refresh settles', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.credits = 2n * 10n ** 16n;
+  await shopCard(867, cart);
+  type('0.02');
+  await vi.waitFor(() => expect(addAll()).toBeTruthy());
+  const freshCredits = deferred(), base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => call.functionName === 'payCreditsOf' ? freshCredits.promise : base(call));
+  cart.set(1, 1, { chainId: 8453, hook: HOOK });
+  await vi.waitFor(() => expect(addAll()?.disabled).toBe(true));
+  addAll().click();
+  freshCredits.resolve(0n);
+  await vi.waitFor(() => expect(suggestedLabels()).toEqual(['1 × Item 1']));
+  expect(cart.entries()).toEqual({ 1: 1 });
+  expect(addAll().disabled).toBe(false);
+  expect(runtime.execute).not.toHaveBeenCalled();
+});
+
+it('reprices top-ups from the verified route when the held basket changes', async () => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.pricing = { currency: 2, decimals: 6 };
+  shop.tiers = TIERS.map(tier => ({ ...tier, price: tier.id === 1n ? 1_000_000n : 3_000_000n }));
+  let price = 10n ** 15n;
+  const base = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => call.functionName === 'pricePerUnitOf' ? Promise.resolve(price) : base(call));
+  await shopCard(868, cart);
+  type('0.004');
+  await vi.waitFor(() => expect(suggestedLabels()).toEqual(['1 × Item 2', '1 × Item 1']));
+  price *= 2n;
+  cart.set(1, 1, { chainId: 8453, hook: HOOK });
+  await vi.waitFor(() => expect(suggestedLabels()).toEqual(['1 × Item 1']));
+  addAll().click();
+  expect(cart.entries()).toEqual({ 1: 2 });
+  expect(document.querySelector('.paybox-amount').value).toBe('0.004');
+});
+
+it.each([
+  [5901, 2, undefined],                    // Two were paid for already; the two left are both owed to reserves.
+  [5902, 4, '0.18 ETH of shop credits'],    // Two paid units and their reserves still fit.
+])('checks purchasable supply for the retained cart credit receipt (%i)', async (projectId, remainingSupply, expected) => {
+  const shop = liveShop(), cart = makeNftCart();
+  shop.tiers = [{ ...TIERS[0], initialSupply: 4, remainingSupply, reserveFrequency: 1, reserveBeneficiary: HOOK }];
+  const read = runtime.contractRead.getMockImplementation();
+  runtime.contractRead.mockImplementation(call => call.functionName === 'numberOfReservesMintedFor' ? Promise.resolve(0n) : read(call));
+  cart.set(1, 2, { chainId: 8453, hook: HOOK });
+  await shopCard(projectId, cart, 1);
+  type('0.2');
+  await vi.waitFor(() => expect(runtime.prepare.mock.lastCall?.[1]).toMatchObject({
+    amount: 2n * 10n ** 17n, tiers: { tierIdsToMint: [1n, 1n] },
+  }));
+  await quoted('1');
+  await settle(100);
+  expect(newCredits()).toBe(expected);
+  expect(cart.entries()).toEqual({ 1: 2 });
+  expect(runtime.execute).not.toHaveBeenCalled();
 });
 
 const UNAVAILABLE = 'NFT purchases are unavailable on Base.';

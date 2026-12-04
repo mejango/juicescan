@@ -121,6 +121,22 @@ describe('prepareUserPay matches the SDK 557a9fc golden vectors', () => {
     expect(result.minReturnedTokens).toBeGreaterThan(0n);
   });
 
+  it('reports only hooks called by the selected metadata, including a zero-amount hook', async () => {
+    const c = byName('a 721 spec with no registry hook');
+    const client = strictClient(c.reads, []);
+    const read = client.readContract;
+    const shop = '0x' + '34'.repeat(20), skipped = '0x' + '56'.repeat(20);
+    client.readContract = async p => {
+      const result = await read(p);
+      if (p.functionName !== 'previewPayFor') return result;
+      return [result[0], result[1], result[2], [...result[3],
+        { hook: shop, noop: false, amount: 0n, metadata: '0x' }, { hook: skipped, noop: true, amount: 0n, metadata: '0x' }]];
+    };
+    const result = await prepareUserPay(client, { ...c.input, includePayHooks: true });
+    expect(result.payHooks).toContain(shop);
+    expect(result.payHooks).not.toContain(skipped);
+  });
+
   it('identifies a necessary conversion when the accepted token and router entry are both listed', async () => {
     const c = byName('no buyback hook, two terminals');
     const client = strictClient(c.reads, []);
