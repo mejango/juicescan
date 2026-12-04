@@ -14851,7 +14851,8 @@ function orderedProjectChainIds(project) {
 function groupActivityRows(rows) {
   var buckets = {}, order = [];
   rows.forEach(function (r) {
-    var key = [r.type, (r.account || r.from || '').toLowerCase(), r.action, r.tokenAmount || '', r.baseAmount || '', r.memo || ''].join('|');
+    // Payments on separate chains are independent even when the amounts and recipients match.
+    var key = [r.type, (r.account || r.from || '').toLowerCase(), r.action, r.tokenAmount || '', r.baseAmount || '', r.memo || '', r.type === 'pay' ? r.chainId : ''].join('|');
     var list = buckets[key] || (buckets[key] = []);
     var g = null;
     for (var i = 0; i < list.length; i++) { if (!list[i]._seen[r.chainId]) { g = list[i]; break; } }
@@ -14890,7 +14891,10 @@ function activityRowPhrase(row, unit, distributed, fanOut) {
     return row.splitProjectId ? amount + ' to project #' + row.splitProjectId : { text: amount + ' to ', address: row.account };
   }
   // A fan-out (several pays in one tx) names who got what: the swap's payee, or an issuing pay's beneficiary.
-  if (fanOut && row.received) return { lead: row.type === 'swap' ? row.payee : row.account, text: ' got ' + row.received };
+  if (fanOut && row.received) {
+    var recipient = row.type === 'swap' ? row.payee : row.pay && row.pay.recipient;
+    return recipient ? { lead: recipient, text: ' got ' + row.received } : 'issued ' + row.received;
+  }
   if (row.nft) return { text: row.action, nft: row.nft };
   return row.action + (row.tokenAmount ? ' ' + row.tokenAmount + ' ' + unit : '');
 }
@@ -14993,6 +14997,20 @@ export function mergeSameTxActivityRows(rows, project) {
         ? formatActivityAmount(total, tokens[0].symbol, tokens[0].decimals)
         : indexedActivityAmount(usdKnown ? totalUsd : null);
     }
+    if (fanOut) {
+      // One row for several payments: a payer is named only when every payment has the same one, and the
+      // bullets already say who got what. Memos that differ belong to no single payer, so none is the headline.
+      merged.pay = fanOutPayRole(pays.map(function (r) { return r.pay; }));
+      merged.memo = payRoleLead(merged.pay) && pays.every(function (r) { return r.memo === pays[0].memo; }) ? pays[0].memo : '';
+    } else if (merged.type === 'pay' && merged.pay && !merged.pay.issued) {
+      // Only label a zero-issuance payment as delivering tokens when a paired buyback identifies the
+      // designated recipient. A standalone swap in the same transaction cannot prove delivery.
+      var bought = group.some(function (r) { return r.type === 'swap' && r.received && sameAddr(r.payee, merged.pay.recipient); });
+      if (bought) merged.pay = Object.assign({}, merged.pay, { issued: true });
+    }
+    // A merged row must keep its lead action's memo. A payment paired with a creation cannot
+    // attach the payer's words to the creator, or another action's words to a lone payer.
+    if (pays.length && (!fanOut || merged.type !== 'pay')) merged.memo = group[0].memo || '';
     return merged;
   });
 }
@@ -15020,6 +15038,71 @@ function chainAddrBubble(chainId, address) {
   a.className = 'activity-chain-link';
   a.appendChild(logo);
   return a;
+}
+
+// V6 Pay.caller is the effective sender of a normal pay. Fee and payout payments run through
+// terminal-only self-calls. The index records both source project IDs and caller; from is only
+// the transaction sender and can be a bundler. These roles need no additional network reads.
+function payContractLabel(address, chainId) {
+  var name = resolveContractName(address, chainId) || '';
+  if (/^JBRouterTerminal(?:Registry|Gateway)?(?:_deprecated[0-9]*)?$/.test(name)) return 'Juicebox Router';
+  if (/^JBMultiTerminal(?:_deprecated[0-9]*)?$/.test(name)) return 'Juicebox Terminal';
+  return '';
+}
+function payAddress(address) { return isAddr(address) && !isZeroishAddress(address) ? address : ''; }
+
+// A caller that differs from the submitter can be an intermediary. Name the route in that case.
+// An absent caller provides no payer evidence, including when the submitter is the beneficiary.
+function payAttribution(pay, event, issued) {
+  var chainId = Number(event.chainId), caller = payAddress(pay.caller);
+  var role = { chainId: chainId, recipient: payAddress(pay.beneficiary), issued: issued };
+  var sourceId = pay.feeFromProject || pay.distributionFromProjectId;
+  var source = typeof sourceId === 'number' || typeof sourceId === 'string' ? Number(sourceId) : 0;
+  if (Number.isSafeInteger(source) && source > 0) role.project = source;
+  else if (caller && (payContractLabel(caller, chainId) || !sameAddr(caller, pay.from || event.from))) role.via = caller;
+  else if (caller) role.payer = caller;
+  return role;
+}
+
+function payRoleLead(role) {
+  return !role ? '' : role.payer ? 'p' + role.payer.toLowerCase() : role.project ? '#' + role.project : role.via ? 'v' + role.via.toLowerCase() : '';
+}
+
+// Fan-out bullets identify individual token recipients. A single payer line applies to the whole
+// transaction only if every payment has the same confirmed role.
+function fanOutPayRole(roles) {
+  var first = roles[0], source = payRoleLead(first);
+  if (!source || !roles.every(function (role) { return payRoleLead(role) === source; })) return {};
+  return { chainId: first.chainId, payer: first.payer, via: first.via, project: first.project };
+}
+
+function payRoleLink(href, text, title) {
+  var a = document.createElement('a');
+  a.href = href; a.textContent = text;
+  if (title) a.title = title;
+  return a;
+}
+function payAccountLink(address) {
+  var a = payRoleLink('#account/' + address, truncAddr(address), address);
+  ensNameOf(address).then(function (name) { if (name) a.textContent = name; }).catch(function () {});
+  return a;
+}
+function payRoleLine(role) {
+  var line = el('div', 'activity-actor');
+  var lead;
+  if (role.payer) lead = payAccountLink(role.payer);
+  else if (role.project) lead = payRoleLink('#' + slugForChain(role.chainId) + ':' + role.project, 'project #' + role.project);
+  else if (role.via) {
+    var viaLabel = payContractLabel(role.via, role.chainId);
+    lead = viaLabel ? payRoleLink('#account/' + role.via, viaLabel, role.via) : payAccountLink(role.via);
+  }
+  if (lead) line.append(document.createTextNode(role.via ? 'Via ' : 'Paid by '), lead);
+  if (role.recipient && !sameAddr(role.recipient, role.payer)) {
+    var label = role.issued ? 'Tokens to ' : 'Beneficiary ';
+    line.append(document.createTextNode(lead ? ', ' + label.toLowerCase() : label), payAccountLink(role.recipient));
+  }
+  line.hidden = !line.firstChild;
+  return line;
 }
 
 export function renderActivityRow(row, project) {
@@ -15076,7 +15159,10 @@ export function renderActivityRow(row, project) {
 
   // "From" for outflows, "To" for inflows, "By" for everything else. A
   // title-less row already carries its actor in the title slot above.
-  if (!row.system && hasTitle) {
+  // Legacy rows without proven payment roles have no donor attribution.
+  if (row.type === 'pay') {
+    main.appendChild(payRoleLine(row.pay || {}));
+  } else if (!row.system && hasTitle) {
     var actorLine = el('div', 'activity-actor');
     var actorPrefix = el('span', '');
     actorPrefix.textContent = (row.direction === 'out' ? 'to ' : row.direction === 'in' ? 'from ' : 'by ');
@@ -15164,6 +15250,7 @@ export function activityRowFromEvent(event, project, swapOrdinal) {
       timestamp: Number(pay.timestamp || event.timestamp),
       account: pay.beneficiary || event.from || pay.from,
       from: pay.from || event.from,
+      pay: payAttribution(pay, event, minted > 0n),
       baseAmount: eventFlowAmount(project, chainId, pay, pay.amount, pay.amountUsd),
       rawAmount: pay.amount, rawAmountUsd: pay.amountUsd, rawEvent: pay,
       received: minted > 0n ? formatCompactTokenAmount(minted) + ' ' + payUnit : '',
@@ -22359,7 +22446,7 @@ export var BENDYSTRAW_ACTIVITY_OR = 'OR: [{ payEvent_not: null }, { cashOutToken
   + '{ operatorPermissionsSetEvent_not: null }, { addNftTierEvent_not: null }, { removeNftTierEvent_not: null }, '
   + '{ swapEvent_not: null }, { buybackPoolEvent_not: null }, { bridgeClaimEvent_not: null }]';
 export var BENDYSTRAW_ACTIVITY_ITEM_FIELDS = 'items { id chainId projectId timestamp txHash from type '
-  + 'payEvent { amount amountUsd token decimals tokenSymbol beneficiary memo newlyIssuedTokenCount from txHash timestamp } '
+  + 'payEvent { amount amountUsd token decimals tokenSymbol beneficiary memo newlyIssuedTokenCount caller feeFromProject distributionFromProjectId from txHash timestamp } '
   + 'cashOutTokensEvent { cashOutCount reclaimAmount reclaimAmountUsd token decimals tokenSymbol holder beneficiary from txHash timestamp } '
   + 'mintTokensEvent { beneficiary beneficiaryTokenCount caller from txHash timestamp } '
   + 'sendPayoutsEvent { amount amountPaidOut amountPaidOutUsd token decimals tokenSymbol fee caller from txHash timestamp } '
