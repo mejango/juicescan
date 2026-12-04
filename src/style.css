@@ -5233,6 +5233,8 @@ a.tier-media-badge:hover .tier-media-badge-ext { color: var(--c-teal); border-co
 .paybox-shop-stepbtn:disabled { color: var(--muted-3); cursor: default; }
 .paybox-shop-qty { font-size: 12px; font-weight: bold; color: var(--text); min-width: 14px; text-align: center; }
 .paybox-suggestion-item { display: flex; align-items: center; gap: 6px; margin: 3px 0; font-size: 12px; overflow-wrap: anywhere; }
+.paybox-suggestion-add { flex: 0 0 auto; margin-left: auto; padding: 6px 0 6px 8px; font-size: 12px; font-weight: bold; }
+.paybox-nft-suggestion { display: block; margin: 4px 0 0 auto; padding: 6px 0 6px 8px; font-size: 12px; font-weight: bold; }
 .paybox-nft-list { margin: 4px 0 2px; }
 .paybox-nft-row { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: bold; color: var(--c-teal); margin: 2px 0; }
 .paybox-nft-thumb { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 4px; overflow: hidden; background: var(--card-bg); display: inline-flex; align-items: center; justify-content: center; }

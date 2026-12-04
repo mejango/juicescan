@@ -33,3 +33,5 @@
 - **Display minimums and conversions from the selected quote.** A token guarantee uses the exact floor submitted for signing, truncated for compact display. A registry may forward to a custom terminal, or a router may pass an asset through. Show the conversion hint only with evidence from the selected route. The mounted payment tests and recorded quote scenarios cover these distinctions.
 
 - **Identify proposed shop items before Add.** Use the suggestion’s chain and collection when resolving each thumbnail. Keep quantity and name visible when artwork is missing, and keep the action independent of media availability.
+
+- **Recheck the terms of each suggested item on an individual Add.** Two discounts can change a row's cost while leaving the bundle total identical. The stale-row test covers this case. Keep the selected cart's remainder distinct from the amount left if all remaining items are added.
