@@ -3430,7 +3430,7 @@ function openTierDetail(project, shop, tier, cart, refreshers) {
   }).catch(function () { if (sup.isConnected) sup.textContent = 'Could not read supply.'; });
 
   var cfg = el('div', 'tier-detail-cfg');
-  var cfgH = el('div', 'tier-detail-section-h'); cfgH.textContent = 'Details'; cfg.appendChild(cfgH);
+  var cfgH = el('div', 'tier-detail-section-h'); cfgH.textContent = 'Info'; cfg.appendChild(cfgH);
   function fact(label, val) { var r = el('div', 'tier-detail-fact'); var l = el('span', 'tier-detail-fact-l'); l.textContent = label; var v = el('span'); v.textContent = val; r.appendChild(l); r.appendChild(v); cfg.appendChild(r); }
   fact('Item ID', '#' + tier.id);
   fact('Category', String(tier.category));
@@ -3469,9 +3469,19 @@ function openTierDetail(project, shop, tier, cart, refreshers) {
   var authority = projectAuthorityAddress(project);
   var acct = getEffectiveAccount();
   if (acct && authority) {
-    var opH = el('div', 'tier-detail-section-h'); opH.textContent = projectAuthorityLabel(project) || 'Project owner'; content.appendChild(opH);
+    var opH = el('div', 'tier-detail-section-h'); opH.textContent = projectAuthorityLabel(project) + ' actions'; content.appendChild(opH);
     var opBox = el('div', 'tier-detail-op');
     var opStatus = el('div', 'modal-status'); opStatus.style.display = 'none';
+    if (fl.allowOwnerMint && tier.remaining > 0) {
+      var mintBlock = el('div', 'tier-detail-op-action');
+      var mintBtn = el('button', 'create-btn small tier-detail-mint'); mintBtn.textContent = 'Mint to beneficiary';
+      mintBtn.addEventListener('click', function () { openMintTierModal(project, tier, nameEl.textContent || ('Item ' + tier.id)); });
+      mintBlock.appendChild(mintBtn);
+      var mintNote = el('div', 'tier-detail-op-note');
+      mintNote.textContent = 'Consumes inventory on one selected chain, collects no payment, and cannot be undone.';
+      mintBlock.appendChild(mintNote);
+      opBox.appendChild(mintBlock);
+    }
     var mediaEdit = el('button', 'create-btn small tier-detail-edit-media');
     mediaEdit.textContent = hasSelectedProjectAction(relayrActionScope(project, 'shop-media', tier.id)) ? 'Resume media update' : 'Edit media';
     mediaEdit.addEventListener('click', function () { openShopMediaEditor(project, tier); });
@@ -3488,16 +3498,6 @@ function openTierDetail(project, shop, tier, cart, refreshers) {
     if (editChains.length > 1) opBox.appendChild(chainChoice);
     function selectedEditChains() {
       return chainChoice.value === 'all' ? editChains : [{ id: Number(project.chainId), name: chainNameOf(project.chainId) }];
-    }
-    if (fl.allowOwnerMint && tier.remaining > 0) {
-      var mintBlock = el('div', 'tier-detail-op-action');
-      var mintBtn = el('button', 'create-btn small tier-detail-mint'); mintBtn.textContent = 'Mint to beneficiary';
-      mintBtn.addEventListener('click', function () { openMintTierModal(project, tier, nameEl.textContent || ('Item ' + tier.id)); });
-      mintBlock.appendChild(mintBtn);
-      var mintNote = el('div', 'tier-detail-op-note');
-      mintNote.textContent = 'Consumes inventory on one selected chain, collects no payment, and cannot be undone.';
-      mintBlock.appendChild(mintNote);
-      opBox.appendChild(mintBlock);
     }
     var dField = el('div', 'create-field tier-detail-discount-field');
     var dLab = el('label', 'create-label'); dLab.textContent = 'Discount (% off)'; dField.appendChild(dLab);

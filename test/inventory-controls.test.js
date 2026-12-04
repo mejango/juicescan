@@ -259,3 +259,40 @@ it('loads checkout on a Shop deep link and mounts the shared preview directly ab
   await vi.waitFor(() => expect(panel.scrollIntoView).toHaveBeenCalled());
   expect(panel.querySelector('.shop-tier[data-tier-id="7"] .shop-tier-qty').textContent).toBe('1');
 });
+
+it('heads item facts Info and puts the gated mint first under the role actions that follow Flags', async () => {
+  const account = '0x' + '11'.repeat(20);
+  runtime.read.mockResolvedValue({ protocol: 'jb721' });
+  async function detail(isRevnet, connected, tierPatch) {
+    document.body.innerHTML = ''; runtime.account = connected;
+    const p = { ...project(isRevnet ? 431 : 430), isRevnet, owner: account, operator: account };
+    const tier = { id: 7, price: 1000n, discountPercent: 0, remaining: 5, initial: 10, category: 1, reserveFrequency: 0, votingUnits: 0n, splitPercent: 0,
+      indexedMetadata: { metadata: { name: 'Orange Team' } }, flags: { allowOwnerMint: true, cantBeRemoved: true }, ...tierPatch };
+    document.body.append(renderShopSection(p, { hook: '0x' + '12'.repeat(20), pricing: { currency: 1, decimals: 18 }, purchasable: true, tiers: [tier] }, makeNftCart()));
+    await vi.waitFor(() => expect(document.querySelector('.shop-tier-name')).toBeTruthy());
+    document.querySelector('.shop-tier-name').click();
+    const root = document.querySelector('.tier-detail');
+    return { root, headings: [...root.querySelectorAll(':scope > .tier-detail-section-h, .tier-detail-cfg > .tier-detail-section-h')].map(x => x.textContent),
+      controls: [...root.querySelectorAll('.tier-detail-op button')].map(x => x.textContent) };
+  }
+  const owner = await detail(false, account);
+  expect(owner.headings).toEqual(['Info', 'Flags', 'Owner actions']);
+  expect(owner.controls).toEqual(['Mint to beneficiary', 'Edit media', 'Set', 'Cannot be removed']);
+  expect(owner.root.querySelector('.tier-detail-remove').disabled).toBe(true);
+  expect(owner.root.querySelector('.tier-detail-buy').textContent).toBe('−0+');
+  const actionsHeading = owner.root.querySelectorAll('.tier-detail-cfg')[1].nextElementSibling;
+  expect(actionsHeading.textContent).toBe('Owner actions');
+  expect(actionsHeading.nextElementSibling.querySelector('button').className).toContain('tier-detail-mint');
+  owner.root.querySelector('.tier-detail-mint').click();
+  expect(document.querySelector('.operator-edit-submit').textContent).toBe('Review free mint');
+  const operator = await detail(true, account);
+  expect(operator.headings).toEqual(['Info', 'Flags', 'Operator actions']);
+  expect(operator.controls[0]).toBe('Mint to beneficiary');
+  expect(operator.root.textContent).toContain('Revnet operator can mint');
+  expect((await detail(false, account, { flags: { cantBeRemoved: true } })).controls).toEqual(['Edit media', 'Set', 'Cannot be removed']);
+  const soldOut = await detail(false, account, { remaining: 0 });
+  expect(soldOut.controls).toEqual(['Edit media', 'Set', 'Cannot be removed']);
+  expect(soldOut.root.querySelector('.tier-detail-buy').textContent).toBe('−0+sold out');
+  const visitor = await detail(true, null);
+  expect(visitor.headings).toEqual(['Info', 'Flags']); expect(visitor.controls).toEqual([]);
+});
