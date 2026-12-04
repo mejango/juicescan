@@ -556,3 +556,20 @@ The narrow and desktop Chromium checks exercised the actual receipt decoder. One
 ### Review
 
 All 24 mounted inventory and mint tests passed, including the role headings, ordering, free-mint form, mint flag, available supply and disconnected visitor. The new regression failed on the original dialog. The item quantity row already shows just the stepper and sold-out state, with chain inventory in its own section. Source syntax, transaction inventory and production bundle budgets passed.
+
+## Project-specific audit prompt
+
+## Plan refinement
+
+- **Objective:** Give signed-out or connected supporters a Copy audit prompt action beside the project logo, with a muted 12px outlined label, a 44px target, visible keyboard focus and clear clipboard feedback.
+- **System fit:** The project header supplies its resolved route chain and chain-local ID. The prompt identifies that deployment and asks for verified project-specific evidence. The existing clipboard helper owns copying; the feature signs nothing and does no reads on click.
+- **Reuse and simplicity:** Share numeric routes with projectHash, preserve the actual hosting origin and deployment path and discard query parameters and mutable handles. Use existing CSS colors, focus styles and clipboard fallback. Keep protocol and transaction prompts separate.
+- **Evidence and unknowns:** Juicescan has no existing project audit action. The app may be served on an IPFS path or subdomain and chain-local IDs may differ. A missing verified ID must never result in the wrong project URL.
+- **Verification:** Test signed-out copy, a different sibling-chain ID, a stale handle/query, IPFS paths, rejection and retry. Render the real header at phone and desktop widths with a long project name, inspect focus and geometry, and measure bundle size before release. Check deployed asset identity read-only.
+- **Resource budget:** Use the existing project render and browser fixture without new RPC requests or dependencies. Review the diff before publishing the branch and merge the client PR after its suite passes.
+- [x] Implement the numeric-route prompt and accessible header action.
+- [x] Verify URL identity, copy recovery, responsive layout and release state.
+
+### Review
+
+All four responsive Chromium projects passed with a signed-out viewer on an IPFS path, a stale handle, mismatched home and route IDs, a denied clipboard, a successful retry and a missing verified route ID. Verified the 44px target, 12px outlined label, top alignment, focus and narrow-screen fit. All 33 related tests passed, alongside source syntax, wallet-boundary inventory and the production bundle size gates. The public gateway served revision a59c62f at verification time.

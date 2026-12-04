@@ -1,3 +1,4 @@
+import { getProjectAuditPrompt } from './prompts.js';
 import { markdownTools } from './markdown-edit.js';
 import { boundedMetadataJson } from './bounded-response.js';
 import { assertScheduleFresh, assertOrderedRulesetReceipt } from './ruleset-schedule.js';
@@ -14,7 +15,7 @@ import { confirmedProjectPayment } from './project-pay-receipt.js';
 import { createHookMetadata, hookMetadataId } from './hook-metadata.js';
 import { readProjectNftIdentity, clearProjectNftIdentity, projectFlavor, projectTokenType, rememberProjectInventory, readProjectNftInventory, isNativeInventory, nativeActionUnavailable, renderNativeInventory, requireGenericInventory } from './nft-inventory.js';
 import { createPublicClient, http, keccak256, stringToHex, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodePacked, formatEther, toEventSelector } from 'viem';
-import { busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
+import { copyPlainText, busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
 import { CHAINS, chainNameFor, getChainTokens, IPFS_PATH_GATEWAYS, usdcByChain, equivalentTokenAddress } from './chain.js';
 import { splitHookProblem } from './split-hook-check.js';
 import { bucketPoolReserves, downsampleTimeSeries, smoothPriceSeries } from './time-series.js';
@@ -9167,11 +9168,13 @@ function statItem(label, value) {
 // URL-safe slug for a detail tab name (e.g. "Rulesets & Funds" → "rulesetsfunds").
 function tabSlug(name) { return String(name).toLowerCase().replace(/[^a-z0-9]+/g, ''); }
 
+function numericProjectHash(project) {
+  var chainId = Number(project._urlChainId ?? project.chainId);
+  return '#' + slugForChain(chainId) + ':' + pidOn(project, chainId);
+}
+
 function projectHash(project, tabName, subTab) {
-  var routeChainId = project._urlChainId == null ? project.chainId : project._urlChainId;
-  var h = project._urlHandle
-    ? '#@' + encodeURIComponent(project._urlHandle)
-    : ('#' + slugForChain(routeChainId) + ':' + pidOn(project, routeChainId).toString());
+  var h = project._urlHandle ? '#@' + encodeURIComponent(project._urlHandle) : numericProjectHash(project);
   if (tabName) { h += '/' + tabSlug(tabName); if (subTab) h += '/' + tabSlug(subTab); }
   return h;
 }
@@ -11527,7 +11530,7 @@ function renderDetailHeader(project) {
   }
 
   // Top: logo + project title, vertically centered to each other.
-  var topRow = el('div', 'detail-head-top');
+  var topRow = el('div', 'detail-head-top detail-project-identity');
   topRow.appendChild(renderLogo(project, 'detail-logo'));
   var titleCol = el('div', 'detail-head-titlecol');
 
@@ -11553,6 +11556,25 @@ function renderDetailHeader(project) {
   appendHeaderStats(statLine, project);
   titleCol.appendChild(statLine);
   topRow.appendChild(titleCol);
+  var audit = el('button', 'detail-audit-action');
+  audit.type = 'button';
+  var label = el('span'); label.textContent = 'Copy audit prompt'; label.setAttribute('aria-live', 'polite');
+  audit.appendChild(label);
+  var resetLabel;
+  audit.addEventListener('click', async function () {
+    clearTimeout(resetLabel);
+    try {
+      var url = new URL(location.href);
+      url.username = ''; url.password = ''; url.search = '';
+      url.hash = numericProjectHash(project);
+      await copyPlainText(getProjectAuditPrompt(url.href));
+      label.textContent = 'Copied';
+    } catch (_) {
+      label.textContent = 'Couldn’t copy';
+    }
+    resetLabel = setTimeout(function () { label.textContent = 'Copy audit prompt'; }, 2000);
+  });
+  topRow.appendChild(audit);
   header.appendChild(topRow);
 
   // Meta line: type | chains | owner/operator | site.

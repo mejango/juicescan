@@ -78,6 +78,17 @@ var CONTRACT_DESCRIPTIONS = {
   JBHeldFees: 'External library for held-fee storage operations used by JBMultiTerminal during the 28-day fee hold.',
 };
 
+export function getProjectAuditPrompt(url) {
+  return [
+    'Audit the Juicebox V6 project at ' + url + ' for someone considering paying it or holding its tokens. Start with the exact chain and numeric project ID in the link.',
+    'Use Juicescan project views and its contract directory to identify the deployed controller, terminals, hooks and rulesets. Confirm material claims against contract reads or events, citing the chain, address, block and function. Separate verified configuration from indexed activity and project-authored metadata. Identify any unavailable evidence.',
+    'Identify the owner or Revnet operator and delegated permissions. What can they mint, pause, migrate or change? Compare the active and queued rules, approval hooks and notice periods.',
+    'Trace a payment through fees, payout limits, surplus allowances, splits and reserved issuance. Explain what the payer and beneficiary receive, including any buyback, shop conditions or custom hook.',
+    'Explain how holders can cash out, current tax and surplus, and any restrictions. Verify linked deployments and local IDs across chains before comparing balances, terms or authority. Flag unknown contracts and changes that could affect supporters.',
+    'Close with a short verdict on what I receive, who controls the funds, the largest evidenced risk and questions still open.',
+  ].join('\n\n');
+}
+
 // Mirrors AUDIT_BODY in juicebox-money src/lib/audit-prompt.ts; keep the two in sync.
 export function getAuditPrompt() {
   return [
