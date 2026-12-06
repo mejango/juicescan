@@ -22,7 +22,7 @@ test('malformed creator artwork falls back without rewriting it or breaking vali
     const valid = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150"><rect width="150" height="150" fill="blue"/></svg>');
     for (const mode of ['preview', 'full', 'detail']) {
       const box = document.createElement('div'); box.dataset.mode = mode; main.append(box);
-      window.renderMedia(box, { image: mode === 'preview' ? '/recoverable-art.svg' : broken }, 'Blue Team', mode);
+      window.renderMedia(box, { image: mode === 'preview' ? 'https://art.example/recoverable-art.svg' : broken }, 'Blue Team', mode);
     }
     // Both checkout row types in a narrow card: missing art in the selected row, real art in the suggested one.
     const card = document.createElement('div'); card.style.width = '220px'; main.append(card);
