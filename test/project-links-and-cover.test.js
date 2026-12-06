@@ -18,6 +18,16 @@ describe('project links', () => {
     expect(links({ whatsapp: 'javascript:alert(1)', instagram: 'https://evil.example/x' })).toBeNull();
     expect(links({ whatsapp: 'http://chat.whatsapp.com/abc' })).toBeNull();
   });
+  it('drops cleartext http and malformed schemes across website and social links and sets noreferrer', () => {
+    expect(links({
+      infoUri: 'http://evil.example',
+      twitter: 'http://evil.example/x',
+      discord: 'httpfoo:bar',
+      telegram: 'javascript:alert(1)',
+    })).toBeNull();
+    const row = renderProjectLinks({ infoUri: 'juicebox.money', twitter: '@juiceboxETH' });
+    expect(Array.from(row.querySelectorAll('a')).every(a => a.rel === 'noopener noreferrer')).toBe(true);
+  });
 });
 
 describe('a background metadata refresh', () => {
