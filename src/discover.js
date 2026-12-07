@@ -4843,9 +4843,23 @@ function paySurfaceAllows(surface, terminal) {
 
 // The pay review reads in plain rows first; the decoded call and raw payload stay behind "Show raw data".
 // The project's payment notice is shown before the payer agrees.
+// The review's Items value: each bought item on its own line beside its artwork ("#id" until it loads).
+// `items` is [{ id, qty, name, image }].
+export function renderPayReviewItems(items) {
+  var list = el('span', 'pay-review-items');
+  items.forEach(function (s) {
+    var line = el('span', 'pay-review-item');
+    var thumb = el('span', 'shop-cust-thumb'); thumb.setAttribute('aria-hidden', 'true');
+    var ph = el('span', 'shop-tier-ph'); ph.textContent = '#' + s.id; thumb.appendChild(ph);
+    if (s.image) renderTierMediaInto(thumb, { image: s.image, mediaType: 'image' }, '', 'thumb');
+    var text = el('span'); text.textContent = s.qty + '× ' + s.name;
+    line.append(thumb, text); list.appendChild(line);
+  });
+  return list;
+}
 export function payReviewRows(r) {
   var rows = [['Send', r.amount], ['On', r.chain]];
-  if (r.items) rows.push(['Items', r.items]);
+  if (r.items) rows.push(r.itemsView ? ['Items', r.items, r.itemsView] : ['Items', r.items]);
   if (!r.addBalance && r.minimum) rows.push(['You get at least', r.minimum]);
   if (r.lands) rows.push(['Lands', r.lands]);
   if (!r.addBalance) rows.push(['Beneficiary', r.beneficiary]);
@@ -11341,13 +11355,12 @@ export function renderPayCard(project, cart) {
     if (!payNotices) noticeView.failed = false; // still reading
     var symClean = (reviewedToken.symbol || '').replace(/\s*\(native\)/i, '');
     var human = formatAmount(amt, reviewedToken.decimals == null ? 18 : reviewedToken.decimals) + ' ' + symClean;
-    // Human-readable summary of the NFTs this pay will mint (the raw `metadata` hex below is unreadable),
-    // surfaced near the top of the args so the NFT purchase is clearly visible in the confirm preview.
-    // selectedTierIds() repeats each id by qty, so tierIds.length is the total NFT count.
+    // The items this pay buys, in plain words (the raw `metadata` hex below is unreadable): shown in the
+    // review's rows and near the top of the decoded args.
     var confirmArgs = { projectId: reviewedProjectId.toString(), token: reviewedToken.address };
+    var reviewedItemArt = reviewedNfts.map(function (s) { return { id: s.id, qty: s.qty, name: s.name, image: cart.image(s.id) }; });
     if (tierIds.length) {
-      confirmArgs.mints = reviewedNfts.map(function (s) { return s.name + ' ×' + s.qty; }).join(', ')
-        + ': ' + tierIds.length + ' NFT' + (tierIds.length > 1 ? 's' : '') + ' minted by the 721 hook';
+      confirmArgs.items = reviewedNfts.map(function (s) { return s.qty + '× ' + s.name; }).join(', ');
       confirmArgs.itemTotal = formatShopPrice(state.shop, reviewedNftCheckout.subtotal, reviewedChainId);
       if (reviewedNftCheckout.applied > 0n) confirmArgs.shopCreditApplied = formatShopPrice(state.shop, reviewedNftCheckout.applied, reviewedChainId);
       confirmArgs.amountDue = formatShopPrice(state.shop, reviewedNftCheckout.due, reviewedChainId);
@@ -11387,7 +11400,8 @@ export function renderPayCard(project, cart) {
       summary: { action: addBalance ? 'Add to balance' : 'Pay', rows: payReviewRows({
         amount: human, chain: chainName, addBalance: addBalance,
         minimum: addBalance ? null : formatTokenCount(minTokens) + ' ' + sym,
-        items: tierIds.length ? confirmArgs.mints : null,
+        items: tierIds.length ? confirmArgs.items : null,
+        itemsView: tierIds.length ? function () { return renderPayReviewItems(reviewedItemArt); } : null,
         lands: confirmArgs.landsOnChain || null,
         beneficiary: beneficiary, memo: reviewedMemo, quoteFailed: !!(reviewedPreview && reviewedPreview.quoteFailed),
         notice: noticeView.notice,

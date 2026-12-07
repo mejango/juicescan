@@ -1,6 +1,7 @@
 // The pay review reads in plain rows, and shows the project's payment notice before the payer agrees.
 import { describe, it, expect } from 'vitest';
-import { payReviewRows, payNoticeView, renderPayNoticeNote, PAYMENTS_PAUSED_MESSAGE } from '../src/discover.js';
+import { renderFriendlySummary } from '../src/component-base.js';
+import { payReviewRows, renderPayReviewItems, payNoticeView, renderPayNoticeNote, PAYMENTS_PAUSED_MESSAGE } from '../src/discover.js';
 
 const base = { amount: '1 ETH', chain: 'Base', minimum: '990 TKN', beneficiary: '0x' + '11'.repeat(20), memo: '' };
 describe('pay review rows', () => {
@@ -18,6 +19,15 @@ describe('pay review rows', () => {
   it('add to balance has no minimum or beneficiary, and keeps the notice', () => {
     const rows = payReviewRows({ ...base, addBalance: true, lands: '≈ 1 USDC after swap', notice: 'Notice' });
     expect(rows.map(r => r[0])).toEqual(['Send', 'On', 'Lands', 'Project notice']);
+  });
+  it('draws each bought item beside its artwork, and keeps the plain reading', () => {
+    const items = [{ id: 3, qty: 2, name: 'Astronaut Head', image: 'https://example.com/a.png' }, { id: 4, qty: 1, name: 'Hat' }];
+    const row = payReviewRows({ ...base, items: '2× Astronaut Head, 1× Hat', itemsView: () => renderPayReviewItems(items) })[2];
+    expect(row.slice(0, 2)).toEqual(['Items', '2× Astronaut Head, 1× Hat']);
+    const lines = renderFriendlySummary({ rows: [row] }).querySelectorAll('.pay-review-item');
+    expect(Array.from(lines, l => l.textContent)).toEqual(['2× Astronaut Head', '#41× Hat']);
+    expect(lines[0].querySelector('img')).not.toBeNull();
+    expect(lines[1].querySelector('img')).toBeNull();
   });
   it('words a pause the same as juicebox.money', () => {
     expect(PAYMENTS_PAUSED_MESSAGE).toBe('Payments are paused under the current rules.');
