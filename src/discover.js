@@ -1,7 +1,7 @@
 import { getProjectAuditPrompt } from './prompts.js';
 import { projectShareUrl } from './juicescan-share.js';
 import { markdownTools } from './markdown-edit.js';
-import { boundedMetadataJson } from './bounded-response.js';
+import { boundedMetadataJson, boundedResponseBytes } from './bounded-response.js';
 import { assertScheduleFresh, assertOrderedRulesetReceipt } from './ruleset-schedule.js';
 // src/discover.js
 // Discover tab: live project cards + detail page. Transaction-critical state is read from V6 contracts;
@@ -1233,10 +1233,11 @@ function tierMediaKind(m) {
   return m.image ? 'image' : (m.animationUrl ? 'file' : '');
 }
 function tierMediaBadge(label, alt, url) {
-  var safe = safeMediaUrl(url); // never let a javascript:/data:text URL become a clickable href
-  var node = safe ? document.createElement('a') : el('div', 'tier-media-badge');
+  var safe = safeMediaUrl(url);
+  var href = safe ? (ipfsPath(safe) ? ipfsGatewayUrls(safe)[0] : httpsUrlOnly(safe)) : '';
+  var node = href ? document.createElement('a') : el('div', 'tier-media-badge');
   node.className = 'tier-media-badge';
-  if (safe) { node.href = safe; node.target = '_blank'; node.rel = 'noopener'; }
+  if (href) { node.href = href; node.target = '_blank'; node.rel = 'noopener noreferrer'; }
   var t = el('span', 'tier-media-badge-ext'); t.textContent = label; node.appendChild(t);
   node.title = alt || '';
   return node;
@@ -1414,36 +1415,51 @@ function loadPdfjs() {
   }
   return _pdfjsPromise;
 }
-var _pdfDocCache = {};
+var _pdfDocCache = new Map();
+var MAX_PDF_BYTES = 15 * 1024 * 1024;
+var PDF_FETCH_TIMEOUT_MS = 15000;
+var MAX_PDF_CACHE_ENTRIES = 8;
+var MAX_PDF_CANVAS_PX = 4096;
 function loadPdfDocument(media) {
   var safe = safeMediaUrl(media);
   if (!safe) return Promise.reject(new Error('unsafe media url'));
-  if (_pdfDocCache[safe]) return _pdfDocCache[safe];
-  var candidates = ipfsPath(safe) ? ipfsGatewayUrls(safe) : (httpUrlOnly(safe) ? [httpUrlOnly(safe)] : []);
+  if (_pdfDocCache.has(safe)) return _pdfDocCache.get(safe);
+  var candidates = ipfsPath(safe) ? ipfsGatewayUrls(safe) : (httpsUrlOnly(safe) ? [httpsUrlOnly(safe)] : []);
   var i = 0;
   function next() {
     if (i >= candidates.length) return Promise.reject(new Error('no reachable PDF source'));
-    return fetch(candidates[i++]).then(function (r) {
+    var signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(PDF_FETCH_TIMEOUT_MS) : undefined;
+    return fetch(candidates[i++], { signal: signal }).then(function (r) {
       if (!r.ok) throw new Error('http ' + r.status);
-      return r.arrayBuffer();
+      return boundedResponseBytes(r, MAX_PDF_BYTES, signal);
     }).catch(next);
   }
-  _pdfDocCache[safe] = next().then(function (buf) {
-    if (String.fromCharCode.apply(null, new Uint8Array(buf.slice(0, 5))) !== '%PDF-') throw new Error('not a PDF');
+  var pending = next().then(function (bytes) {
+    if (bytes.byteLength < 5 || String.fromCharCode.apply(null, bytes.subarray(0, 5)) !== '%PDF-') throw new Error('not a PDF');
     return loadPdfjs().then(function (lib) {
-      return lib.getDocument({ data: buf, isEvalSupported: false }).promise;
+      return lib.getDocument({ data: bytes, isEvalSupported: false }).promise;
     });
   });
-  _pdfDocCache[safe].catch(function () { delete _pdfDocCache[safe]; });
-  return _pdfDocCache[safe];
+  while (_pdfDocCache.size >= MAX_PDF_CACHE_ENTRIES) {
+    var oldestKey = _pdfDocCache.keys().next().value;
+    var oldestDoc = _pdfDocCache.get(oldestKey);
+    _pdfDocCache.delete(oldestKey);
+    if (oldestDoc) oldestDoc.then(function (doc) { if (doc && doc.destroy) doc.destroy(); }).catch(function () {});
+  }
+  _pdfDocCache.set(safe, pending);
+  pending.catch(function () { if (_pdfDocCache.get(safe) === pending) _pdfDocCache.delete(safe); });
+  return pending;
 }
 function renderPdfPageCanvas(doc, pageNum, cssWidth) {
   return doc.getPage(pageNum).then(function (page) {
     var base = page.getViewport({ scale: 1 });
-    var scale = Math.max(0.2, (cssWidth * (window.devicePixelRatio || 1)) / base.width);
+    var rawScale = (cssWidth * (window.devicePixelRatio || 1)) / Math.max(base.width || 1, 1);
+    var dimScale = Math.min(MAX_PDF_CANVAS_PX / Math.max(base.width || 1, 1), MAX_PDF_CANVAS_PX / Math.max(base.height || 1, 1));
+    var scale = Math.max(0.2, Math.min(4, rawScale, dimScale));
     var viewport = page.getViewport({ scale: scale });
     var canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+    canvas.width = Math.min(MAX_PDF_CANVAS_PX, Math.max(1, Math.ceil(viewport.width)));
+    canvas.height = Math.min(MAX_PDF_CANVAS_PX, Math.max(1, Math.ceil(viewport.height)));
     return page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport }).promise.then(function () {
       return canvas;
     });
@@ -6085,14 +6101,41 @@ function optionalWithin(promise, timeoutMs, fallback) {
 }
 
 // Tier media URLs (image / animation_url, or an href pulled out of a metadata SVG) are attacker-controlled.
-// Block script-bearing schemes before they reach a src/href. safeMediaUrl keeps http(s)/ipfs-gateway and
-// data:image|video|audio, dropping javascript:/vbscript:/blob: and data:text|application (HTML/script payloads).
+// Enforce a strict allowlist: HTTPS URLs, IPFS URIs, raster/audio/video data URIs, and inert inline SVGs.
+var SAFE_DATA_MEDIA_RE = /^data:(?:image\/(?:png|jpeg|jpg|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)|(?:audio|video)\/[a-z0-9.+-]+)[;,]/i;
+var UNSAFE_INLINE_SVG_RE = /<(?:[a-z0-9_-]+:)?(?:script|foreignObject|iframe|object|embed|image|use|set|animate|animateTransform|animateMotion|animateColor|handler|listener|a)\b|<[a-z0-9_-]+:|\b(?:on[a-z]+|href|src)\s*=|url\s*\(|@import|<!doctype|<\?xml-stylesheet/iu;
+function decodeInlineSvgDataUri(u) {
+  var m = /^data:image\/svg\+xml([^,]*),([\s\S]*)$/i.exec(u);
+  if (!m) return null;
+  try {
+    if (m[1].toLowerCase().split(';').indexOf('base64') !== -1) {
+      var bin = atob(m[2].replace(/\s+/g, ''));
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder().decode(bytes);
+    }
+    return decodeURIComponent(m[2]);
+  } catch (_) {
+    return null;
+  }
+}
+export function httpsUrlOnly(url) {
+  var u = (url || '').trim();
+  if (!/^https:\/\//i.test(u) || /\s/.test(u)) return '';
+  try { return new URL(u).protocol === 'https:' ? u : ''; } catch (_) { return ''; }
+}
 export function safeMediaUrl(url) {
   var u = (url || '').trim();
   if (!u) return '';
-  if (/^(javascript|vbscript|blob):/i.test(u)) return '';
-  if (/^data:/i.test(u) && !/^data:(image|video|audio)\//i.test(u)) return '';
-  return u;
+  if (/^data:/i.test(u)) {
+    if (SAFE_DATA_MEDIA_RE.test(u)) return u;
+    var svg = decodeInlineSvgDataUri(u);
+    return svg !== null && svg.length <= 256000 && !UNSAFE_INLINE_SVG_RE.test(svg) ? u : '';
+  }
+  if (/^ipfs:\/\//i.test(u)) {
+    return !/\s/.test(u) && u.indexOf('..') === -1 ? u : '';
+  }
+  return httpsUrlOnly(u);
 }
 // An <iframe> executes whatever its src resolves to — require a real http(s) URL (no data:/blob:/javascript:).
 export function httpUrlOnly(url) { var u = (url || '').trim(); return /^https?:\/\//i.test(u) ? u : ''; }
@@ -11628,12 +11671,14 @@ function renderDetailHeader(project) {
     row1.appendChild(mkPair('On: ', [logos]));
   }
   if (project.infoUri) {
-    var href = project.infoUri.indexOf('http') === 0 ? project.infoUri : ('https://' + project.infoUri);
-    var a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener';
-    a.className = 'detail-head-url';
-    a.textContent = project.infoUri.replace(/^https?:\/\//, '');
-    row1.appendChild(document.createTextNode(' '));
-    row1.appendChild(mkPair('Site: ', [a]));
+    var href = httpsProjectUrl(project.infoUri);
+    if (href) {
+      var a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.className = 'detail-head-url';
+      a.textContent = href.replace(/^https:\/\//, '');
+      row1.appendChild(document.createTextNode(' '));
+      row1.appendChild(mkPair('Site: ', [a]));
+    }
   }
   header.appendChild(row1);
   // Flag when the controlling account is not the same on every chain (owner for custom projects, operator for revnets).
@@ -11693,22 +11738,36 @@ function renderAboutCard(project) {
   return card;
 }
 
+function httpsProjectUrl(raw) {
+  var s = String(raw || '').trim();
+  if (!s || /\s/.test(s) || s.indexOf('//') === 0) return '';
+  if (/^[a-z][a-z\d+.-]*:/i.test(s) && !/^https:\/\//i.test(s)) return '';
+  return httpsUrlOnly(/^https:\/\//i.test(s) ? s : ('https://' + s.replace(/^\/+/, '')));
+}
 // Website + socials as a row of small underlined links. Returns null when none are set.
 export function renderProjectLinks(project) {
   var entries = [];
-  if (project.infoUri) entries.push(['Website', project.infoUri.indexOf('http') === 0 ? project.infoUri : ('https://' + project.infoUri)]);
-  if (project.twitter) { var h = String(project.twitter).replace(/^@/, ''); entries.push(['X', /^https?:/.test(h) ? h : ('https://x.com/' + h)]); }
-  if (project.discord) entries.push(['Discord', /^https?:/.test(project.discord) ? project.discord : ('https://' + String(project.discord).replace(/^\/+/, ''))]);
-  if (project.telegram) { var tg = String(project.telegram); entries.push(['Telegram', /^https?:/.test(tg) ? tg : (tg.indexOf('t.me') === 0 ? 'https://' + tg : 'https://t.me/' + tg.replace(/^@/, ''))]); }
+  if (project.infoUri) { var siteUrl = httpsProjectUrl(project.infoUri); if (siteUrl) entries.push(['Website', siteUrl]); }
+  if (project.twitter) {
+    var h = String(project.twitter).trim().replace(/^@/, '');
+    var twUrl = /^[a-z][a-z\d+.-]*:/i.test(h) ? httpsUrlOnly(h) : (/^[\w.]{1,30}$/.test(h) ? 'https://x.com/' + h : '');
+    if (twUrl) entries.push(['X', twUrl]);
+  }
+  if (project.discord) { var dcUrl = httpsProjectUrl(project.discord); if (dcUrl) entries.push(['Discord', dcUrl]); }
+  if (project.telegram) {
+    var tg = String(project.telegram).trim();
+    var tgUrl = /^[a-z][a-z\d+.-]*:/i.test(tg) ? httpsUrlOnly(tg) : (tg.indexOf('t.me') === 0 ? httpsProjectUrl(tg) : (/^@?[\w.]{1,64}$/.test(tg) ? 'https://t.me/' + tg.replace(/^@/, '') : ''));
+    if (tgUrl) entries.push(['Telegram', tgUrl]);
+  }
   // As juicebox.money: WhatsApp only as an https link, Instagram only as a plain handle.
-  if (project.whatsapp && /^https:\/\//.test(String(project.whatsapp))) entries.push(['WhatsApp', String(project.whatsapp)]);
+  if (project.whatsapp) { var waUrl = httpsUrlOnly(String(project.whatsapp)); if (waUrl) entries.push(['WhatsApp', waUrl]); }
   if (project.instagram) { var ig = String(project.instagram).replace(/^@/, '').trim(); if (/^[\w.]{1,30}$/.test(ig)) entries.push(['Instagram', 'https://instagram.com/' + ig]); }
   if (!entries.length) return null;
   var row = el('div', 'detail-about-links');
   entries.forEach(function (e) {
     var item = el('div', 'about-link-row');
     var k = el('span', 'about-link-key'); k.textContent = e[0] + ':'; item.appendChild(k);
-    var a = document.createElement('a'); a.className = 'about-link-url'; a.href = e[1]; a.target = '_blank'; a.rel = 'noopener'; a.textContent = e[1];
+    var a = document.createElement('a'); a.className = 'about-link-url'; a.href = e[1]; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = e[1];
     item.appendChild(a);
     row.appendChild(item);
   });
@@ -22127,32 +22186,40 @@ function mountChart(wrap, sorted, now, years, sym, amm, cashout, past, cashoutHi
       var frac = (plotR > plotL) ? (x - plotL) / (plotR - plotL) : 0;
       var t = g.t0 + frac * (g.t1 - g.t0);
       var iss = issuanceAtTime(ch.sorted, t); var issP = iss > 0 ? 1 / iss : null;
-      function row(label, val, color) {
-        return '<div class="chart-tip-row"><span class="chart-tip-dot" style="background:' + color + '"></span>'
-          + label + ' ' + (val ? formatPrice(val) : '—') + '</div>';
+      // Build tooltip with DOM nodes + textContent — ch.sym and ch.pairSym are project-controlled ERC-20 symbols.
+      function appendRow(parent, label, val, color) {
+        var r = el('div', 'chart-tip-row');
+        var dot = el('span', 'chart-tip-dot'); dot.style.background = color;
+        r.appendChild(dot);
+        r.appendChild(document.createTextNode(label + ' ' + (val ? formatPrice(val) : '—')));
+        parent.appendChild(r);
       }
-      var html = '<div class="chart-tip-date">' + formatDate(t) + '</div>' + row('Issuance', issP, '#6ec4c4');
+      wrap._tip.textContent = '';
+      var dateRow = el('div', 'chart-tip-date'); dateRow.textContent = formatDate(t); wrap._tip.appendChild(dateRow);
+      appendRow(wrap._tip, 'Issuance', issP, '#6ec4c4');
       var ammVal = seriesValueAt(ch.ammHistory || [], t) || ch.amm;
-      if (ammVal) html += row('AMM', ammVal, '#b8602e');
+      if (ammVal) appendRow(wrap._tip, 'AMM', ammVal, '#b8602e');
       var floor = seriesValueAt(ch.cashoutHistory || [], t) || ch.cashout;
-      if (floor) html += row('Cash out', floor, '#c43550');
+      if (floor) appendRow(wrap._tip, 'Cash out', floor, '#c43550');
       var minAt = seriesValueAt(ch.minHistory || [], t);
-      if (minAt) html += row('Cash out asymptote', minAt, 'rgba(196,53,80,0.55)');
+      if (minAt) appendRow(wrap._tip, 'Cash out asymptote', minAt, 'rgba(196,53,80,0.55)');
       var floorPoint = seriesPointAt(ch.cashoutHistory || [], t);
       // What the pool held at the hovered moment: the last replayed reserve point at or before it.
       var held = null;
       for (var ri = 0; ri < ch.reserves.length && ch.reserves[ri].timestamp <= t; ri++) held = ch.reserves[ri];
       if (held && (held.tokenAmount > 0 || held.pairAmount > 0)) {
         var reserve = function (n) { return formatCompactNumber(n) || formatPrice(n); };
-        html += '<div class="chart-tip-row">Pool liquidity: '
-          + '<span class="chart-tip-swatch" style="background:' + POOL_TOKEN_SWATCH + '"></span>' + reserve(held.tokenAmount) + ' ' + ch.sym
-          + ' + <span class="chart-tip-swatch" style="background:' + POOL_PAIR_SWATCH + '"></span>' + reserve(held.pairAmount) + ' ' + ch.pairSym
-          + '</div>';
+        var liqRow = el('div', 'chart-tip-row');
+        liqRow.appendChild(document.createTextNode('Pool liquidity: '));
+        var sw1 = el('span', 'chart-tip-swatch'); sw1.style.background = POOL_TOKEN_SWATCH; liqRow.appendChild(sw1);
+        liqRow.appendChild(document.createTextNode(reserve(held.tokenAmount) + ' ' + ch.sym + ' + '));
+        var sw2 = el('span', 'chart-tip-swatch'); sw2.style.background = POOL_PAIR_SWATCH; liqRow.appendChild(sw2);
+        liqRow.appendChild(document.createTextNode(reserve(held.pairAmount) + ' ' + ch.pairSym));
+        wrap._tip.appendChild(liqRow);
       }
       if (floorPoint && floorPoint.reason) {
-        html += '<div class="chart-tip-reason">' + floorPoint.reason + '</div>';
+        var reasonRow = el('div', 'chart-tip-reason'); reasonRow.textContent = floorPoint.reason; wrap._tip.appendChild(reasonRow);
       }
-      wrap._tip.innerHTML = html;
       wrap._guide.style.display = ''; wrap._guide.style.left = x + 'px';
       wrap._tip.style.display = '';
       var tipWidth = wrap._tip.offsetWidth;
@@ -29962,7 +30029,7 @@ function buildLoanModal(project, requestClose) {
     var hr = chartHolder.getBoundingClientRect();
     cursor.style.display = ''; cursor.style.left = (cx - hr.left) + 'px'; cursor.style.top = (plotT - hr.top) + 'px'; cursor.style.height = (plotB - plotT) + 'px';
     dot.style.display = ''; dot.style.left = (cx - hr.left) + 'px'; dot.style.top = (cy - hr.top) + 'px';
-    var head = '<div class="loan-fee-tip-t">Year ' + t.toFixed(1) + '</div>';
+    // Build tooltip with DOM nodes + textContent — fmtBorrow includes onchain ERC-20 symbols.
     var bodyTxt;
     if (t <= pdY) {
       bodyTxt = 'Prepaid window: repay just the principal, no extra fee to unlock.';
@@ -29970,7 +30037,9 @@ function buildLoanModal(project, requestClose) {
       var amt = (state.borrowable && state.borrowable > 0n) ? (' | ~' + fmtBorrow(state.borrowable * BigInt(Math.round(frac * 1e6)) / 1000000n)) : '';
       bodyTxt = 'Extra fee to unlock: ' + (frac * 100).toFixed(1) + '% of your borrow' + amt;
     }
-    tip.innerHTML = head + '<div>' + bodyTxt + '</div>';
+    tip.textContent = '';
+    var tipHead = el('div', 'loan-fee-tip-t'); tipHead.textContent = 'Year ' + t.toFixed(1); tip.appendChild(tipHead);
+    var tipBody = document.createElement('div'); tipBody.textContent = bodyTxt; tip.appendChild(tipBody);
     tip.style.display = '';
     tip.style.left = Math.max(2, Math.min((cx - hr.left) + 10, hr.width - tip.offsetWidth - 2)) + 'px';
     tip.style.top = (plotT - hr.top + 2) + 'px';
