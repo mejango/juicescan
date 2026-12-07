@@ -256,15 +256,24 @@ export function makeStatusSetter(elem, baseClass) {
 
 // --- URL hash helpers ---
 
+var BLOCKED_HASH_DEFAULT_KEYS = { beneficiary: true, operator: true, __proto__: true, constructor: true, prototype: true };
+
 export function parseHashDefaults(prefix) {
   var hash = window.location.hash || '';
   if (hash.indexOf('#' + prefix) !== 0) return {};
   var qs = hash.indexOf('?') !== -1 ? hash.slice(hash.indexOf('?') + 1) : '';
   if (!qs) return {};
-  var params = {};
+  var params = Object.create(null);
   qs.split('&').forEach(function(pair) {
-    var parts = pair.split('=');
-    if (parts.length === 2) params[decodeURIComponent(parts[0])] = decodeURIComponent(parts[1]);
+    var eq = pair.indexOf('=');
+    if (eq <= 0) return;
+    try {
+      var key = decodeURIComponent(pair.slice(0, eq));
+      if (!key || BLOCKED_HASH_DEFAULT_KEYS[key]) return;
+      params[key] = decodeURIComponent(pair.slice(eq + 1));
+    } catch (_) {
+      // Ignore malformed percent-encoding in untrusted hash fragments.
+    }
   });
   return params;
 }

@@ -48,6 +48,14 @@ describe('view-as store', () => {
     expect(localStorage.getItem(KEY)).toBeNull();
   });
 
+  it('ignores non-address values in localStorage or setViewAs', async () => {
+    localStorage.setItem(KEY, '<script>alert(1)</script>');
+    const store = await fresh();
+    expect(store.getViewAs()).toBeNull();
+    store.setViewAs('not-an-address');
+    expect(store.getViewAs()).toBeNull();
+  });
+
   it('notifies listeners on change, supports unsubscribe, and isolates listener failures', async () => {
     const store = await fresh();
     const seen = [];

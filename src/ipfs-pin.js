@@ -30,12 +30,22 @@ function getPinataJwt() {
 
 
 var CENTER_PINS = 'https://juicebox.center/v1/pins/';
+var PIN_TIMEOUT_MS = 30_000;
 // The CID of zero bytes: a file that uploaded as empty.
 var EMPTY_FILE_CID = 'QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH';
 
+function pinSignal() {
+  return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(PIN_TIMEOUT_MS)
+    : undefined;
+}
+
 async function pinThroughCenter(path, init) {
   var res;
-  try { res = await fetch(CENTER_PINS + path, init); }
+  try {
+    var signal = init && init.signal ? init.signal : pinSignal();
+    res = await fetch(CENTER_PINS + path, signal ? Object.assign({}, init, { signal: signal }) : init);
+  }
   catch (_) { throw new Error('Could not reach Juicebox Center to pin. Nothing was sent. Try again.'); }
   if (res.status === 429) throw new Error('The pin limit is reached for now. Wait a few minutes and try again.');
   var body = null;
@@ -62,7 +72,7 @@ export async function pinFile(file, name) {
   form.append('file', file, fname);
   form.append('network', 'public');
   form.append('name', name || fname);
-  var res = await fetch(UPLOAD_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + jwt }, body: form });
+  var res = await fetch(UPLOAD_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + jwt }, body: form, signal: pinSignal() });
   return await readPinResponse(res);
 }
 
@@ -84,7 +94,7 @@ export async function pinJson(obj, name) {
   form.append('file', blob, base + '.unixfs');
   form.append('network', 'public');
   form.append('name', base);
-  var res = await fetch(UPLOAD_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + jwt }, body: form });
+  var res = await fetch(UPLOAD_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + jwt }, body: form, signal: pinSignal() });
   return dagPbUriFromRawUpload(await readPinResponse(res));
 }
 

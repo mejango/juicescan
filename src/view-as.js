@@ -9,10 +9,17 @@ var listeners = [];
 
 export var VIEW_AS_TX_ERROR = "You're viewing the site as another account, exit View as to transact.";
 
+var VIEW_AS_ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
+
+function normalizeViewAs(value) {
+  var trimmed = value ? String(value).trim() : '';
+  return VIEW_AS_ADDR_RE.test(trimmed) ? trimmed : null;
+}
+
 function readStored() {
   try {
     var v = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null;
-    return v || null;
+    return normalizeViewAs(v);
   } catch (_) { return null; }
 }
 
@@ -23,7 +30,7 @@ export function getViewAs() {
 }
 
 export function setViewAs(address) {
-  var next = (address && String(address).trim()) || null;
+  var next = normalizeViewAs(address);
   if (next === current) return;
   current = next;
   try {

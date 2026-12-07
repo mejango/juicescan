@@ -16,6 +16,7 @@ async function renderGuides(dist) {
     const title = guide === 'learn' ? 'Learn Juicebox' : 'Build with Juicebox';
     const dom = new JSDOM(`<!doctype html><html lang="en"><head>
       <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'self'; form-action 'none'">
       <title>${title} | Juicescan</title><link rel="stylesheet" href="style.css">
       </head><body class="guide-static"><a href="#main">Skip to guide</a><main id="main" tabindex="-1">
       <h1>${title}</h1><p><a href="./#${guide}">Open the interactive guide</a></p>

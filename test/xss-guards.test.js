@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { safeMediaUrl, httpUrlOnly, httpsUrlOnly, mountIssuancePriceChart } from '../src/discover.js';
+import { parseHashDefaults } from '../src/component-base.js';
 
 describe('safeMediaUrl — strict allowlist for media URLs', () => {
   it('drops javascript:/vbscript:/blob:/http:/protocol-relative/relative/custom schemes', () => {
@@ -28,6 +29,7 @@ describe('safeMediaUrl — strict allowlist for media URLs', () => {
     expect(safeMediaUrl('data:image/svg+xml,' + encodeURIComponent('<svg><script>alert(1)</script></svg>'))).toBe('');
     expect(safeMediaUrl('data:image/svg+xml,' + encodeURIComponent('<svg xmlns:x="http://www.w3.org/1999/xhtml"><x:script>alert(1)</x:script></svg>'))).toBe('');
     expect(safeMediaUrl('data:image/svg+xml,' + encodeURIComponent('<svg><set attributeName="onbegin" to="alert(1)"/></svg>'))).toBe('');
+    expect(safeMediaUrl('data:image/svg+xml,' + encodeURIComponent('<svg><style>body{display:none}</style></svg>'))).toBe('');
   });
   it('keeps https, ipfs, raster/video/audio data URIs, and inert inline SVGs', () => {
     expect(safeMediaUrl('https://gw/ipfs/Qm')).toBe('https://gw/ipfs/Qm');
@@ -46,10 +48,24 @@ describe('httpsUrlOnly & CSP frame-src', () => {
     expect(httpsUrlOnly('http://x/doc.pdf')).toBe('');
     expect(httpsUrlOnly('data:image/svg+xml,<svg/>')).toBe('');
   });
-  it('locks down frame-src to none in index.html', () => {
+  it('locks down frame-src to none and form-action to self in index.html', () => {
     const html = readFileSync('src/index.html', 'utf8');
     expect(html).toContain("frame-src 'none'");
+    expect(html).toContain("form-action 'self'");
     expect(html).not.toContain('frame-src https:');
+  });
+});
+
+describe('parseHashDefaults — blocks beneficiary/operator spoofing and malformed encoding', () => {
+  it('strips beneficiary, operator, and prototype keys while keeping benign fields', () => {
+    window.location.hash = '#pay?projectId=7&amount=1&beneficiary=0x1111111111111111111111111111111111111111&operator=0x2222222222222222222222222222222222222222&__proto__=x&bad=%ZZ';
+    const parsed = parseHashDefaults('pay');
+    expect(parsed.projectId).toBe('7');
+    expect(parsed.amount).toBe('1');
+    expect(parsed.beneficiary).toBeUndefined();
+    expect(parsed.operator).toBeUndefined();
+    expect(Object.getPrototypeOf(parsed)).toBeNull();
+    window.location.hash = '';
   });
 });
 
