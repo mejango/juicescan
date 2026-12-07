@@ -22,18 +22,18 @@ describe('pay review rows', () => {
   });
   it('draws each bought item beside its artwork under what the payer gets, with no row of its own', () => {
     const items = [{ id: 3, qty: 2, name: 'Astronaut Head', image: 'https://example.com/a.png' }, { id: 4, qty: 1, name: 'Hat' }];
-    const rows = payReviewRows({ ...base, items: '2× Astronaut Head, 1× Hat', itemsView: () => renderPayReviewItems(items) });
+    const rows = payReviewRows({ ...base, items: '2 Astronaut Head, 1 Hat', itemsView: () => renderPayReviewItems(items) });
     expect(rows.map(r => r[0])).toEqual(['Send', 'On', 'You get at least', 'Beneficiary']);
     expect(rows[2][1]).toBe('990 TKN');
     const value = renderFriendlySummary({ rows: [rows[2]] }).querySelector('.tx-decoded-argval');
     expect(value.firstChild.firstChild.textContent).toBe('990 TKN');
     const lines = value.querySelectorAll('.pay-review-item');
-    expect(Array.from(lines, l => l.textContent)).toEqual(['2× Astronaut Head', '#41× Hat']);
+    expect(Array.from(lines, l => l.textContent)).toEqual(['2 Astronaut Head', '#41 Hat']);
     expect(lines[0].querySelector('img')).not.toBeNull();
     expect(lines[1].querySelector('img')).toBeNull();
   });
   it('keeps an Items row when no tokens are issued', () => {
-    expect(payReviewRows({ ...base, addBalance: true, items: '1× Hat' })).toContainEqual(['Items', '1× Hat']);
+    expect(payReviewRows({ ...base, addBalance: true, items: '1 Hat' })).toContainEqual(['Items', '1 Hat']);
   });
   it('words a pause the same as juicebox.money', () => {
     expect(PAYMENTS_PAUSED_MESSAGE).toBe('Payments are paused under the current rules.');

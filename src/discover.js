@@ -4852,7 +4852,7 @@ export function renderPayReviewItems(items) {
     var thumb = el('span', 'shop-cust-thumb'); thumb.setAttribute('aria-hidden', 'true');
     var ph = el('span', 'shop-tier-ph'); ph.textContent = '#' + s.id; thumb.appendChild(ph);
     if (s.image) renderTierMediaInto(thumb, { image: s.image, mediaType: 'image' }, '', 'thumb');
-    var text = el('span'); text.textContent = s.qty + '× ' + s.name;
+    var text = el('span'); text.textContent = s.qty + ' ' + s.name;
     line.append(thumb, text); list.appendChild(line);
   });
   return list;
@@ -11365,7 +11365,7 @@ export function renderPayCard(project, cart) {
     var confirmArgs = { projectId: reviewedProjectId.toString(), token: reviewedToken.address };
     var reviewedItemArt = reviewedNfts.map(function (s) { return { id: s.id, qty: s.qty, name: s.name, image: cart.image(s.id) }; });
     if (tierIds.length) {
-      confirmArgs.items = reviewedNfts.map(function (s) { return s.qty + '× ' + s.name; }).join(', ');
+      confirmArgs.items = reviewedNfts.map(function (s) { return s.qty + ' ' + s.name; }).join(', ');
       confirmArgs.itemTotal = formatShopPrice(state.shop, reviewedNftCheckout.subtotal, reviewedChainId);
       if (reviewedNftCheckout.applied > 0n) confirmArgs.shopCreditApplied = formatShopPrice(state.shop, reviewedNftCheckout.applied, reviewedChainId);
       confirmArgs.amountDue = formatShopPrice(state.shop, reviewedNftCheckout.due, reviewedChainId);
