@@ -4859,8 +4859,13 @@ export function renderPayReviewItems(items) {
 }
 export function payReviewRows(r) {
   var rows = [['Send', r.amount], ['On', r.chain]];
-  if (r.items) rows.push(r.itemsView ? ['Items', r.items, r.itemsView] : ['Items', r.items]);
-  if (!r.addBalance && r.minimum) rows.push(['You get at least', r.minimum]);
+  // Bought items come with the tokens: drawn with their artwork, they sit under what the payer gets. With no
+  // tokens to sit under, or as plain text, they keep a row of their own.
+  var under = !!(r.items && r.itemsView && !r.addBalance && r.minimum);
+  if (r.items && !under) rows.push(r.itemsView ? ['Items', r.items, r.itemsView] : ['Items', r.items]);
+  if (!r.addBalance && r.minimum) rows.push(under ? ['You get at least', r.minimum, function () {
+    var value = el('span'); value.append(r.minimum, r.itemsView()); return value;
+  }] : ['You get at least', r.minimum]);
   if (r.lands) rows.push(['Lands', r.lands]);
   if (!r.addBalance) rows.push(['Beneficiary', r.beneficiary]);
   if (r.memo && String(r.memo).trim()) rows.push(['Note', String(r.memo).trim()]);
