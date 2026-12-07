@@ -559,7 +559,9 @@ function init() {
   mountHeldWrites();
   initTabs();
   initAuditPrompt();
-  renderDiscoverTab();
+  // Defer fetching the 4-chain Discover project grid until the user actually views Discover
+  // (so deep links like #eth:1, #@handle, #learn, or #account/... never trigger an ecosystem RPC storm).
+  renderDiscoverTab({ deferGrid: true });
   renderAdminTab();
   onViewAsChange(function () {
     applyHash(); // re-render the active route so every "your …" read reflects the new effective account

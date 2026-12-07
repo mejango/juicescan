@@ -8343,11 +8343,12 @@ function ensureGroups() {
   });
 }
 
-export function renderDiscoverTab() {
+export function renderDiscoverTab(options) {
   _container = document.getElementById('tab-discover');
   if (!_container) return;
   _container.innerHTML = '';
-  renderGrid();
+  _gridWrapper = null;
+  if (!(options && options.deferGrid)) renderGrid();
 }
 
 var _discoverRouteSeq = 0;
@@ -8576,7 +8577,8 @@ async function resolveProjectHandleRoute(parsed, shouldContinue) {
 export function applyDiscoverRoute(route, routeContext) {
   if (!route) {
     cancelDiscoverRoute();
-    if (_activeDetail || (_container && _container.querySelector('.project-detail'))) showProjectGrid(true);
+    if (!_gridWrapper) renderGrid();
+    else if (_activeDetail || (_container && _container.querySelector('.project-detail'))) showProjectGrid(true);
     return;
   }
   if (String(route).charAt(0) === '@') {
@@ -8877,18 +8879,31 @@ function renderGrid() {
     grid.innerHTML = '';
     if (!groups.length) { grid.textContent = 'No projects found.'; return; }
     pendingCards = groups.length;
-    groups.forEach(function (g) {
+    var queue = groups.map(function (g) {
       var card = renderSkeletonCard(g.id);
       card.dataset.search = g.chains.map(function (chain) {
         return 'id:' + chain.projectId + ' ' + chain.projectId;
       }).join(' ');
       card.dataset.projectIds = g.chains.map(function (chain) { return String(chain.projectId); }).join(',');
       grid.appendChild(card);
-      loadGroupCard(g, card, grid, function () {
+      return { group: g, card: card };
+    });
+    // Bound concurrent card loads so opening Discover does not burst all projects at once.
+    var CARD_CONCURRENCY = 6;
+    var nextIndex = 0;
+    function pump() {
+      if (!grid.isConnected || nextIndex >= queue.length) return;
+      var item = queue[nextIndex++];
+      var settled = false;
+      loadGroupCard(item.group, item.card, grid, function () {
+        if (settled) return;
+        settled = true;
         pendingCards--;
         applySearch();
+        pump();
       }, applySearch);
-    });
+    }
+    for (var i = 0; i < Math.min(CARD_CONCURRENCY, queue.length); i++) pump();
     applySearch();
   }).catch(function () {
     grid.innerHTML = '';
@@ -9268,7 +9283,7 @@ function showProjectDetail(project, initialTab, fromRoute, initialSubTab, keepUn
   if (project._urlChainId == null) {
     project._urlChainId = defaultChainId(project.chains || [{ id: project.chainId }]);
   }
-  _gridWrapper.style.display = 'none';
+  if (_gridWrapper) _gridWrapper.style.display = 'none';
   endDetailHandoff();
   var existing = _container.querySelector('.project-detail');
   if (existing && keepUntilLoaded) {
@@ -9283,7 +9298,7 @@ function showProjectDetail(project, initialTab, fromRoute, initialSubTab, keepUn
 function showProjectGrid(fromRoute) {
   removeProjectDetails();
   _activeDetail = null;
-  if (!_groups) {
+  if (!_groups || !_gridWrapper) {
     renderDiscoverTab();
     if (!fromRoute) routerSetHash('#discover');
     return;
