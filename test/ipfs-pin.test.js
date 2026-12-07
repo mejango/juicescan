@@ -62,9 +62,15 @@ describe('pinning through Juicebox Center with no key', () => {
     const fetchMock = vi.fn(async () => reply(201, { cid: CIDV0, status: 'queued', uri: 'ipfs://' + CIDV0 }));
     vi.stubGlobal('fetch', fetchMock);
     await expect(pinJson({ a: 1 }, 'project')).resolves.toBe('ipfs://' + CIDV0);
-    expect(fetchMock).toHaveBeenCalledWith('https://juicebox.center/v1/pins/json', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"a":1}',
-    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://juicebox.center/v1/pins/json',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{"a":1}',
+        signal: expect.any(AbortSignal),
+      }),
+    );
   });
 
   it('posts an image as the file field', async () => {

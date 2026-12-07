@@ -39,13 +39,29 @@ var SAFE_TX_BASE = {
 // Sepolia (`arb1-sep`) genuinely 404 and are deliberately absent.
 var SAFE_PREFIX = { 1: 'eth', 10: 'oeth', 8453: 'base', 42161: 'arb1', 11155111: 'sep', 84532: 'basesep' };
 
+function safeHttpsBase(raw) {
+  if (typeof raw !== 'string') return null;
+  var trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    var parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    return trimmed;
+  } catch (_) {
+    return null;
+  }
+}
+
 // PRIMARY = Safe's unified gateway. The per-network `safe-transaction-<net>.safe.global` hosts now
 // 308-redirect to this gateway, and cross-origin redirects break browser CORS — so hit the gateway
 // directly (returns 200 for all chains, no API key). Legacy hosts kept as a fallback.
 function txBase(chainId) {
   try {
     var o = JSON.parse(localStorage.getItem('jb-safe-tx-base') || 'null');
-    if (o && o[chainId]) return String(o[chainId]).replace(/\/$/, '');
+    if (o && Object.prototype.hasOwnProperty.call(o, chainId)) {
+      var override = safeHttpsBase(o[chainId]);
+      if (override) return override;
+    }
   } catch (_) {}
   var p = SAFE_PREFIX[chainId];
   return p ? ('https://api.safe.global/tx-service/' + p) : (SAFE_TX_BASE[chainId] || null);
@@ -1232,7 +1248,11 @@ export function safeServiceChainIds() {
   Object.keys(SAFE_TX_BASE).forEach(add);
   try {
     var override = JSON.parse(localStorage.getItem('jb-safe-tx-base') || 'null');
-    if (override) Object.keys(override).forEach(add);
+    if (override && typeof override === 'object') {
+      Object.keys(override).forEach(function (k) {
+        if (safeHttpsBase(override[k])) add(k);
+      });
+    }
   } catch (_) {}
   chainList().forEach(function (c) { add(c.id); });
   // Same-address redeploys are overwhelmingly a testnet flow, and the creation record is chain-independent —

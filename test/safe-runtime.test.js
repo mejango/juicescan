@@ -105,6 +105,19 @@ describe('Safe runtime fail-closed boundaries', () => {
     expect(safeServiceChainIds()).toContain(421614);
   });
 
+  it('ignores non-https or credentialed localStorage tx-service overrides', () => {
+    localStorage.setItem(
+      'jb-safe-tx-base',
+      JSON.stringify({
+        421614: 'http://evil.invalid/tx',
+        11155420: 'https://user:pass@evil.invalid/tx',
+      }),
+    );
+    const ids = safeServiceChainIds();
+    expect(ids).not.toContain(421614);
+    expect(ids).not.toContain(11155420);
+  });
+
   it('uses explicit supported links and returns terminal nulls for unknown service chains', () => {
     expect(safeQueueLink(1, SAFE)).toContain(`safe=eth:${SAFE}`);
     expect(safeTxLink(8453, SAFE, HASH)).toContain(`multisig_${SAFE}_${HASH}`);

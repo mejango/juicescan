@@ -6103,7 +6103,7 @@ function optionalWithin(promise, timeoutMs, fallback) {
 // Tier media URLs (image / animation_url, or an href pulled out of a metadata SVG) are attacker-controlled.
 // Enforce a strict allowlist: HTTPS URLs, IPFS URIs, raster/audio/video data URIs, and inert inline SVGs.
 var SAFE_DATA_MEDIA_RE = /^data:(?:image\/(?:png|jpeg|jpg|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)|(?:audio|video)\/[a-z0-9.+-]+)[;,]/i;
-var UNSAFE_INLINE_SVG_RE = /<(?:[a-z0-9_-]+:)?(?:script|foreignObject|iframe|object|embed|image|use|set|animate|animateTransform|animateMotion|animateColor|handler|listener|a)\b|<[a-z0-9_-]+:|\b(?:on[a-z]+|href|src)\s*=|url\s*\(|@import|<!doctype|<\?xml-stylesheet/iu;
+var UNSAFE_INLINE_SVG_RE = /<(?:[a-z0-9_-]+:)?(?:script|style|foreignObject|iframe|object|embed|image|use|set|animate|animateTransform|animateMotion|animateColor|handler|listener|a)\b|<[a-z0-9_-]+:|\b(?:on[a-z]+|href|src)\s*=|url\s*\(|@import|<!doctype|<\?xml-stylesheet/iu;
 function decodeInlineSvgDataUri(u) {
   var m = /^data:image\/svg\+xml([^,]*),([\s\S]*)$/i.exec(u);
   if (!m) return null;
