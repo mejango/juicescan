@@ -173,6 +173,7 @@ describe('production app entry point', () => {
     expect(entry.applySavedFont).toHaveBeenCalledOnce();
     expect(entry.mountFontSelector).toHaveBeenCalledOnce();
     expect(entry.renderDiscoverTab).toHaveBeenCalledOnce();
+    expect(entry.renderDiscoverTab).toHaveBeenCalledWith({ deferGrid: true });
     expect(entry.renderAdminTab).toHaveBeenCalledOnce();
     // Only the active guide renders at startup; the others wait for their tab.
     await vi.waitFor(() => expect(entry.renderLearnTab).toHaveBeenCalledOnce());
