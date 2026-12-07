@@ -1136,7 +1136,8 @@ export function renderFriendlySummary(summary, tx) {
   (summary.rows || []).forEach(function (row) {
     var r = el('div', 'tx-decoded-arg');
     var k = el('span', 'tx-decoded-argname'); k.textContent = row[0] + ': '; r.appendChild(k);
-    var v = el('span', 'tx-decoded-argval'); v.textContent = row[1]; r.appendChild(v);
+    // A row may carry a third entry that draws its value as more than text; row[1] stays its plain reading.
+    var v = el('span', 'tx-decoded-argval'); if (row[2]) v.appendChild(row[2]()); else v.textContent = row[1]; r.appendChild(v);
     call.appendChild(r);
   });
   wrap.appendChild(call);
