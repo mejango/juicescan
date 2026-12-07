@@ -11341,13 +11341,11 @@ export function renderPayCard(project, cart) {
     if (!payNotices) noticeView.failed = false; // still reading
     var symClean = (reviewedToken.symbol || '').replace(/\s*\(native\)/i, '');
     var human = formatAmount(amt, reviewedToken.decimals == null ? 18 : reviewedToken.decimals) + ' ' + symClean;
-    // Human-readable summary of the NFTs this pay will mint (the raw `metadata` hex below is unreadable),
-    // surfaced near the top of the args so the NFT purchase is clearly visible in the confirm preview.
-    // selectedTierIds() repeats each id by qty, so tierIds.length is the total NFT count.
+    // The items this pay buys, in plain words (the raw `metadata` hex below is unreadable): shown in the
+    // review's rows and near the top of the decoded args.
     var confirmArgs = { projectId: reviewedProjectId.toString(), token: reviewedToken.address };
     if (tierIds.length) {
-      confirmArgs.mints = reviewedNfts.map(function (s) { return s.name + ' ×' + s.qty; }).join(', ')
-        + ': ' + tierIds.length + ' NFT' + (tierIds.length > 1 ? 's' : '') + ' minted by the 721 hook';
+      confirmArgs.items = reviewedNfts.map(function (s) { return s.qty + '× ' + s.name; }).join(', ');
       confirmArgs.itemTotal = formatShopPrice(state.shop, reviewedNftCheckout.subtotal, reviewedChainId);
       if (reviewedNftCheckout.applied > 0n) confirmArgs.shopCreditApplied = formatShopPrice(state.shop, reviewedNftCheckout.applied, reviewedChainId);
       confirmArgs.amountDue = formatShopPrice(state.shop, reviewedNftCheckout.due, reviewedChainId);
@@ -11387,7 +11385,7 @@ export function renderPayCard(project, cart) {
       summary: { action: addBalance ? 'Add to balance' : 'Pay', rows: payReviewRows({
         amount: human, chain: chainName, addBalance: addBalance,
         minimum: addBalance ? null : formatTokenCount(minTokens) + ' ' + sym,
-        items: tierIds.length ? confirmArgs.mints : null,
+        items: tierIds.length ? confirmArgs.items : null,
         lands: confirmArgs.landsOnChain || null,
         beneficiary: beneficiary, memo: reviewedMemo, quoteFailed: !!(reviewedPreview && reviewedPreview.quoteFailed),
         notice: noticeView.notice,
