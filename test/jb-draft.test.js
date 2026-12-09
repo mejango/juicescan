@@ -144,7 +144,6 @@ describe('the shared .jb file on Juicescan', () => {
     // Read and written again, the file says the same thing.
     expect(createDraftObject(back)).toEqual(createDraftObject(state));
     expect(back.step).toBe(0);
-    expect(back.tos).toBe(false);
   });
 
   it('writes plain units: a 0 to 1 tax, percents, seconds, real chain ids', () => {

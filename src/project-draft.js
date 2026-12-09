@@ -728,6 +728,6 @@ export async function buildProjectCreateDraft(project) {
   if ((Number(sources[0].metadata.metadata || 0) & ~1) !== 0) warnings.push('The live ruleset contains additional custom metadata bits. They are preserved by the .jb draft but are not directly editable.');
   await applyDraftShop(state, project, sources, warnings);
   if (state.shopEnabled && state.collection.useForRedemptions) state.stages.forEach(function (stage) { stage.cashOutEnabled = false; });
-  state.step = 0; state.tos = false;
+  state.step = 0;
   return { state: state, warnings: warnings };
 }

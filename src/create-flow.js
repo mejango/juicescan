@@ -401,7 +401,6 @@ function initState() {
       opCanAdjustTiers: true, opCanUpdateMetadata: true, opCanMint: true, opCanIncreaseDiscount: true,
     },
     chainIds: allChains,
-    tos: false,
     deploying: false, statusLines: [], done: false, quoteChoice: null,
   };
 }
@@ -629,7 +628,6 @@ export function parseCreateDraftJson(input) {
       // The form re-prices a draft whose currencies its accepted tokens cannot use. A file is refused instead.
       if (merged._importNotice) throw jbDraftUnsupported('Juicescan', 'amounts counted in a currency its accepted tokens cannot use here');
       merged.step = 0;
-      merged.tos = false; // every new deployment must re-acknowledge the risk confirmation
       return merged;
     } catch (error) { if (!firstError) firstError = error; }
   }
@@ -3606,17 +3604,13 @@ function renderDeploy(state, render) {
     wrap.appendChild(infoNote('This launch pins its start time now (about 10 minutes out) so every chain encodes the same value, that shared value is what links your chains together. If your multisig executes days later, stage 1 will already have begun and some of its scheduled issuance cuts may have passed. Execute promptly, or re-create the launch when you are ready to sign.'));
   }
 
-  // ToS + launch
-  var tos = el('label', 'create-tos');
-  var cb = el('input', ''); cb.type = 'checkbox'; cb.checked = state.tos;
-  cb.addEventListener('change', function () { state.tos = cb.checked; updateLaunch(); });
-  tos.appendChild(cb);
+  // The risks launching accepts. The one confirmation is the review that opens before anything is signed.
+  var tos = el('div', 'create-tos');
   var tosContent = el('span', '');
-  tosContent.appendChild(document.createTextNode(' I understand the risks '));
+  tosContent.appendChild(document.createTextNode((isRev ? 'By deploying' : 'By launching') + ', you accept these risks '));
   var auditLink = el('button', 'create-audit-link'); auditLink.textContent = '[copy system audit prompt]';
-  // preventDefault stops the surrounding label from toggling the checkbox when the link is clicked.
   auditLink.addEventListener('click', function (e) {
-    e.preventDefault(); e.stopPropagation();
+    e.preventDefault();
     var p = getAuditPrompt();
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(p).then(function () {
@@ -3815,7 +3809,7 @@ function renderDeploy(state, render) {
   wrap.appendChild(exportRow);
   var launch = el('button', 'create-btn primary big');
   function updateLaunch() {
-    launch.disabled = state.deploying || !state.tos || !state.chainIds.length || !state.details.name || needTicker || needOwner || needOperator || needCustomToken || !!recipBad || !!totalBad || !!approvalBad || !!deadlineBad || !!lpBad || !!mediaBad || !!linkBad || !!leadBad || !!noticeBad || feeds.status !== 'ok' || !!durationBad || startBad !== -1 || bad !== -1;
+    launch.disabled = state.deploying || !state.chainIds.length || !state.details.name || needTicker || needOwner || needOperator || needCustomToken || !!recipBad || !!totalBad || !!approvalBad || !!deadlineBad || !!lpBad || !!mediaBad || !!linkBad || !!leadBad || !!noticeBad || feeds.status !== 'ok' || !!durationBad || startBad !== -1 || bad !== -1;
   }
   launch.textContent = state.deploying ? (isRev ? 'Deploying…' : 'Launching…') : (isRev ? 'Deploy revnet' : 'Launch project');
   launch.addEventListener('click', function () { deploy(state, render); });
@@ -3848,7 +3842,6 @@ function renderDeploy(state, render) {
   if (startBad !== -1) wrap.appendChild(warnNote('Ruleset #' + (startBad + 1) + ' needs a valid start: a whole number of cycles or a date, on the Rulesets step.'));
   if (!state.chainIds.length) wrap.appendChild(warnNote('Select at least one chain on the Flavor step before deploying.'));
   if (bad !== -1) wrap.appendChild(warnNote('Stage ' + (bad + 1) + ' has no duration but isn’t the last stage. Give it a duration on the Stages step so Stage ' + (bad + 2) + ' starts when its cycle ends.'));
-  if (!state.tos) wrap.appendChild(infoNote('Tick "I understand the risks" above before ' + (isRev ? 'deploying.' : 'launching.')));
 
   return wrap;
 }
@@ -5119,8 +5112,8 @@ function deploy(state, render) {
   if (accepts.indexOf('usdc') !== -1 && (state.chainIds || []).some(function (cid) { return !USDC_BY_CHAIN[cid]; })) {
     state.statusLines.push({ text: 'USDC is not configured on every selected chain.', err: true }); render(); return;
   }
-  if (!state.tos || !(state.chainIds || []).length || !state.details.name) {
-    state.statusLines.push({ text: 'Complete the required deploy fields and risk confirmation before launching.', err: true }); render(); return;
+  if (!(state.chainIds || []).length || !state.details.name) {
+    state.statusLines.push({ text: 'Complete the required deploy fields before launching.', err: true }); render(); return;
   }
   if (new Set(state.chainIds.map(Number)).size !== state.chainIds.length) {
     state.statusLines.push({ text: 'Select each destination chain only once.', err: true }); render(); return;

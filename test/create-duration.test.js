@@ -40,7 +40,6 @@ describe('custom duration conversion and draft/transaction behavior', () => {
       expect(durationIssue(state)).toMatch(/Ruleset #1/);
       expect(() => buildQueueRulesetConfigs(state, 1, 0)).toThrow(/duration/);
       expect(() => buildLaunchArgs(state, 1, OWNER, '', '0x' + '00'.repeat(32), 0)).toThrow(/duration/);
-      state.tos = true;
       const deployment = renderDeploy(state, () => {});
       expect([...deployment.querySelectorAll('button')].find(button => button.textContent === 'Launch project').disabled).toBe(true);
       expect(deployment.textContent).toContain('Ruleset #1:');
