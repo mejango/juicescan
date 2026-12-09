@@ -37,6 +37,17 @@ describe('markdown rendering', () => {
     expect(html('<img src=x onerror=alert(1)> snake_case_name ![x](http://a/b.png)')).toBe(
       '<p class="detail-about-para">&lt;img src=x onerror=alert(1)&gt; snake_case_name </p>');
   });
+  it('handles links with parentheses, bold italic, numbered starts, and fences whole lines', () => {
+    expect(html('[page](https://en.wikipedia.org/wiki/Juicebox_(software))')).toContain('href="https://en.wikipedia.org/wiki/Juicebox_(software)"');
+    expect(html('***both*** and _one_ in a_b_c')).toBe('<p class="detail-about-para"><strong><em>both</em></strong> and <em>one</em> in a_b_c</p>');
+    expect(html('3. three\n4. four')).toContain('<ol class="detail-about-list" start="3">');
+    expect(applyMarkdown('Before first\nsecond after', 7, 19, 'code').value).toBe('```\nBefore first\nsecond after\n```');
+  });
+  it('stays fast on hostile input', () => {
+    const started = Date.now();
+    html('['.repeat(50000)); html('*'.repeat(50000)); html('_a'.repeat(25000)); html('`'.repeat(50000));
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
   it('previews in place of the textarea', () => {
     const box = document.createElement('div'), area = document.createElement('textarea');
     area.value = '## Title'; box.appendChild(markdownTools(area)); box.appendChild(area);

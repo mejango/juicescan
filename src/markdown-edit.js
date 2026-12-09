@@ -14,6 +14,11 @@ export function applyMarkdown(value, start, end, tool) {
   }
   var selected = value.slice(start, end);
   if (tool === 'code' && selected.indexOf('\n') !== -1) {
+    // A fence stands on its own lines, so it takes every line the selection touches.
+    start = value.lastIndexOf('\n', start - 1) + 1;
+    var fenceEnd = value.indexOf('\n', end);
+    end = fenceEnd === -1 ? value.length : fenceEnd;
+    selected = value.slice(start, end);
     return { value: value.slice(0, start) + '```\n' + selected + '\n```' + value.slice(end), start: start + 4, end: start + 4 + selected.length };
   }
   if (WRAPS[tool]) {
@@ -38,26 +43,37 @@ export function applyMarkdown(value, start, end, tool) {
 // Markdown as DOM nodes: headings, bold, italic, code, links, images, lists and quotes. Project text is
 // untrusted, so every node is built here and text only ever becomes a text node. Links open http(s) and
 // mailto addresses; images load from https or IPFS only.
-var INLINE = /(`[^`\n]+`)|(!?)\[([^\]\n]*)\]\(([^)\s]+)\)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^*\n]+)\*|(?:^|(?<=\W))_([^_\n]+)_(?=\W|$)/g;
+// Every run is bounded and stays on its line, so hostile text cannot make a match rescan the whole description.
+var INLINE = new RegExp([
+  '(?<code>`[^`\\n]{1,2000}`)',
+  '(?<bang>!?)\\[(?<label>[^\\]\\n]{0,500})\\]\\((?<url>(?:[^()\\s]|\\([^()\\s]{0,500}\\)){1,2000})\\)',
+  '\\*\\*\\*(?<both>[^\\n]{1,2000}?)\\*\\*\\*',
+  '\\*\\*(?<bold>[^\\n]{1,2000}?)\\*\\*',
+  '__(?<bold2>[^\\n]{1,2000}?)__',
+  '\\*(?<em>[^*\\n]{1,2000})\\*',
+  '(?<pre>^|[^A-Za-z0-9_])_(?<em2>[^_\\n]{1,2000})_(?![A-Za-z0-9_])',
+].join('|'), 'g');
 function inlineInto(parent, text, imageSrc) {
   var last = 0, m;
   var re = new RegExp(INLINE.source, 'g');
   function plain(to) { if (to > last) parent.appendChild(document.createTextNode(text.slice(last, to))); }
-  function wrap(tag, inner) { var n = document.createElement(tag); inlineInto(n, inner.trim(), imageSrc); parent.appendChild(n); }
+  function wrap(tag, inner, into) { var n = document.createElement(tag); inlineInto(n, inner.trim(), imageSrc); (into || parent).appendChild(n); return n; }
   while ((m = re.exec(text))) {
-    plain(m.index);
-    if (m[1]) { var c = document.createElement('code'); c.textContent = m[1].slice(1, -1); parent.appendChild(c); }
-    else if (m[4] !== undefined) {
-      if (m[2]) {
-        var src = imageSrc ? imageSrc(m[4]) : '';
-        if (src) { var img = document.createElement('img'); img.src = src; img.alt = m[3]; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; parent.appendChild(img); }
-      } else if (/^(https?:\/\/|mailto:)/i.test(m[4])) {
-        var a = document.createElement('a'); a.href = m[4]; a.target = '_blank'; a.rel = 'noopener noreferrer';
-        inlineInto(a, m[3], imageSrc); parent.appendChild(a);
-      } else parent.appendChild(document.createTextNode(m[3]));
+    var g = m.groups;
+    plain(m.index + (g.pre ? g.pre.length : 0));
+    if (g.code) { var c = document.createElement('code'); c.textContent = g.code.slice(1, -1); parent.appendChild(c); }
+    else if (g.url !== undefined) {
+      if (g.bang) {
+        var src = imageSrc ? imageSrc(g.url) : '';
+        if (src) { var img = document.createElement('img'); img.src = src; img.alt = g.label; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; parent.appendChild(img); }
+      } else if (/^(https?:\/\/|mailto:)/i.test(g.url)) {
+        var a = document.createElement('a'); a.href = g.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        inlineInto(a, g.label, imageSrc); parent.appendChild(a);
+      } else parent.appendChild(document.createTextNode(g.label));
     }
-    else if (m[5] !== undefined || m[6] !== undefined) wrap('strong', m[5] !== undefined ? m[5] : m[6]);
-    else wrap('em', m[7] !== undefined ? m[7] : m[8]);
+    else if (g.both !== undefined) { var strong = document.createElement('strong'); wrap('em', g.both, strong); parent.appendChild(strong); }
+    else if (g.bold !== undefined || g.bold2 !== undefined) wrap('strong', g.bold !== undefined ? g.bold : g.bold2);
+    else wrap('em', g.em !== undefined ? g.em : g.em2);
     last = m.index + m[0].length;
   }
   plain(text.length);
@@ -92,11 +108,15 @@ export function renderMarkdownInto(container, source) {
       close();
       var h = document.createElement('h' + Math.min(6, m[1].length + 2)); h.className = 'detail-about-heading';
       inlineInto(h, m[2].replace(/\s+#+\s*$/, ''), imageSrc); container.appendChild(h);
-    } else if ((m = /^\s*(?:([-*+])|\d+[.)])\s+(.*)$/.exec(line))) {
+    } else if ((m = /^\s*(?:([-*+])|(\d{1,9})[.)])\s+(.*)$/.exec(line))) {
+      // ponytail: nested items list flat, at one level. Nest them when descriptions need outlines.
       flush(); quote = null;
       var tag = m[1] ? 'ul' : 'ol';
-      if (!list || list.tagName.toLowerCase() !== tag) { list = document.createElement(tag); list.className = 'detail-about-list'; container.appendChild(list); }
-      var li = document.createElement('li'); li.className = 'detail-about-li'; inlineInto(li, m[2], imageSrc); list.appendChild(li);
+      if (!list || list.tagName.toLowerCase() !== tag) {
+        list = document.createElement(tag); list.className = 'detail-about-list'; container.appendChild(list);
+        if (m[2] && m[2] !== '1') list.start = Number(m[2]);
+      }
+      var li = document.createElement('li'); li.className = 'detail-about-li'; inlineInto(li, m[3], imageSrc); list.appendChild(li);
     } else if ((m = /^\s*>\s?(.*)$/.exec(line))) {
       list = null;
       if (!quote) { flush(); quote = document.createElement('blockquote'); container.appendChild(quote); }

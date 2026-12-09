@@ -6189,8 +6189,8 @@ function htmlToText(html) {
 // `<ul>`/`<ol>` keep their bullets/numbers instead of flattening to plain lines. Untrusted onchain
 // content: parse into a detached node and copy only text + list structure (never inject raw HTML).
 function renderRichTextInto(container, html) {
-  // Descriptions are written as markdown. One saved as HTML by an older editor keeps the path below.
-  if (!/<\/?(p|br|div|ul|ol|li|h[1-6]|blockquote|strong|em|a|span)\b/i.test(String(html || ''))) return renderMarkdownInto(container, html);
+  // Descriptions are written as markdown. One saved as HTML by an older editor opens with a block tag and keeps the path below.
+  if (!/^\s*<(p|div|ul|ol|h[1-6]|blockquote)\b/i.test(String(html || ''))) return renderMarkdownInto(container, html);
   var tmp = parseInertHtml(html);
   var rendered = false;
   for (var i = 0; i < tmp.children.length; i++) {
