@@ -1448,7 +1448,7 @@ function renderDetails(state, render) {
     var area = textArea(d.description, 'What is your project about?', function (v) { d.description = v; });
     area.setAttribute('aria-label', 'Description');
     var box = el('div', '');
-    box.appendChild(markdownTools(area)); box.appendChild(area);
+    box.appendChild(markdownTools(area, 'create-description')); box.appendChild(area);
     return box;
   })()));
 
@@ -6748,7 +6748,7 @@ export const __test = {
   deploySalt, storeUnit, splitLockAllowed, tsToDateInput, FOREVER_SECONDS, pcAddrSet, approvalIssue,
   recomputeCustomDuration, durationIssue, stageSummaryRaw,
   verifyLaunchFeedCoverage, launchBaseCurrencies, revnetBaseCurrencyId,
-  lpHookIssue, deadlinePresetIssue, approvalIssue, resolveStages, payoutRemainderNote, perChainOpen, appendRecipientPicker, payoutRow, payoutKindRow, itemSplits, mergeDraft, noticeClashIssue, stageStarts, stepsFor,
+  lpHookIssue, deadlinePresetIssue, resolveStages, payoutRemainderNote, perChainOpen, appendRecipientPicker, payoutRow, payoutKindRow, itemSplits, mergeDraft, noticeClashIssue, stageStarts, stepsFor,
   surplusTokenLabel, itemCashOutOn, anyTokenCashOut, buildMetadata, storeCategoryName, itemDraft, renderRevnetStages,
   // Hand-written ABI fragments, exposed so the ABI-parity suite can diff them against data/abis/*.json.
   revDeployAbi, revDeploy721Abi, deployer721Abi, omnichainAbi, omnichain721Abi,

@@ -3176,7 +3176,8 @@ input[type="checkbox"].field {
 .detail-about-heading { margin: 14px 0 8px; font-weight: 600; line-height: 1.3; }
 h3.detail-about-heading { font-size: 1.3em; }
 h4.detail-about-heading { font-size: 1.15em; }
-h5.detail-about-heading, h6.detail-about-heading { font-size: 1em; }
+h5.detail-about-heading { font-size: 1.08em; }
+h6.detail-about-heading { font-size: 1em; }
 .detail-about-heading:first-child { margin-top: 0; }
 .detail-about-desc strong { font-weight: 600; }
 .detail-about-desc code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: var(--card-bg); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
@@ -3185,7 +3186,7 @@ h5.detail-about-heading, h6.detail-about-heading { font-size: 1em; }
 .detail-about-desc blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 2px solid var(--border); }
 .detail-about-desc img { max-width: 100%; border-radius: 6px; }
 .detail-about-desc a { text-decoration: underline; overflow-wrap: anywhere; }
-.markdown-preview { min-height: 96px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; }
+.markdown-preview { min-height: 96px; padding: 10px 12px; border: 1px solid var(--c-orange-light); }
 .detail-about-list { margin: 0 0 10px; padding-left: 22px; }
 .detail-about-list:last-child { margin-bottom: 0; }
 .detail-about-li { margin: 0 0 5px; }

@@ -87,7 +87,7 @@ function markdownImageSrc(url) {
 export function renderMarkdownInto(container, source) {
   var imageSrc = markdownImageSrc;
   var lines = String(source || '').slice(0, 50000).replace(/\r\n?/g, '\n').split('\n');
-  var para = [], list = null, quote = null;
+  var para = [], lists = [], quote = null;
   function flush() {
     if (para.length) {
       var p = document.createElement('p'); p.className = 'detail-about-para';
@@ -95,7 +95,7 @@ export function renderMarkdownInto(container, source) {
       (quote || container).appendChild(p); para = [];
     }
   }
-  function close() { flush(); list = null; quote = null; }
+  function close() { flush(); lists = []; quote = null; }
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i], m;
     if (/^\s*```/.test(line)) {
@@ -108,29 +108,36 @@ export function renderMarkdownInto(container, source) {
       close();
       var h = document.createElement('h' + Math.min(6, m[1].length + 2)); h.className = 'detail-about-heading';
       inlineInto(h, m[2].replace(/\s+#+\s*$/, ''), imageSrc); container.appendChild(h);
-    } else if ((m = /^\s*(?:([-*+])|(\d{1,9})[.)])\s+(.*)$/.exec(line))) {
-      // ponytail: nested items list flat, at one level. Nest them when descriptions need outlines.
+    } else if ((m = /^(\s*)(?:([-*+])|(\d{1,9})[.)])\s+(.*)$/.exec(line))) {
       flush(); quote = null;
-      var tag = m[1] ? 'ul' : 'ol';
-      if (!list || list.tagName.toLowerCase() !== tag) {
-        list = document.createElement(tag); list.className = 'detail-about-list'; container.appendChild(list);
-        if (m[2] && m[2] !== '1') list.start = Number(m[2]);
+      // An item indented further than the list above it starts a list inside that list's last item.
+      var indent = m[1].replace(/\t/g, '    ').length, tag = m[2] ? 'ul' : 'ol';
+      while (lists.length && lists[lists.length - 1].indent > indent) lists.pop();
+      var top = lists[lists.length - 1];
+      if (!top || top.indent < indent || top.node.tagName.toLowerCase() !== tag) {
+        var node = document.createElement(tag); node.className = 'detail-about-list';
+        if (m[3] && m[3] !== '1') node.start = Number(m[3]);
+        if (top && top.indent < indent) top.node.lastChild.appendChild(node);
+        else { if (top) lists.pop(); (lists.length ? lists[lists.length - 1].node.lastChild : container).appendChild(node); }
+        top = { indent: indent, node: node }; lists.push(top);
       }
-      var li = document.createElement('li'); li.className = 'detail-about-li'; inlineInto(li, m[3], imageSrc); list.appendChild(li);
+      var li = document.createElement('li'); li.className = 'detail-about-li'; inlineInto(li, m[4], imageSrc); top.node.appendChild(li);
     } else if ((m = /^\s*>\s?(.*)$/.exec(line))) {
-      list = null;
+      lists = [];
       if (!quote) { flush(); quote = document.createElement('blockquote'); container.appendChild(quote); }
       if (m[1].trim()) para.push(m[1]); else flush();
     } else if (!line.trim()) close();
-    else { if (quote && !para.length) quote = null; list = null; para.push(line); }
+    else { if (quote && !para.length) quote = null; lists = []; para.push(line); }
   }
   close();
 }
 
 // The formatting buttons for a description textarea, with a preview of what the project page will show.
 // Each edit fires `input`, so the field's own listeners see it like typing. Append the returned node, then
-// the textarea: the preview takes the textarea's place while it is on.
-export function markdownTools(area) {
+// the textarea: the preview takes the textarea's place while it is on. A view that rebuilds itself passes
+// a `key`, so the editor comes back in the mode it was left in.
+var previewing = {};
+export function markdownTools(area, key) {
   var tools = document.createElement('div');
   tools.className = 'create-chip-row';
   var preview = document.createElement('div');
@@ -148,6 +155,7 @@ export function markdownTools(area) {
     modes[0].setAttribute('aria-pressed', String(!on)); modes[1].setAttribute('aria-pressed', String(on));
     buttons.forEach(function (b) { b.hidden = on; });
     area.hidden = on; preview.hidden = !on;
+    if (key) previewing[key] = on;
     if (!on) return;
     preview.textContent = '';
     if (area.value.trim()) renderMarkdownInto(preview, area.value); else preview.textContent = 'Nothing to preview.';
@@ -164,6 +172,9 @@ export function markdownTools(area) {
     });
     tools.appendChild(b); buttons.push(b);
   });
+  var resume = !!(key && previewing[key]);
   show(false);
+  // The textarea is attached after this returns, and the preview sits beside it.
+  if (resume) { previewing[key] = true; queueMicrotask(function () { if (area.parentNode) show(true); }); }
   return tools;
 }
