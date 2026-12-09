@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { __test } from '../src/create-flow.js';
 
+const { approvalIssue, resolveStages, payoutRemainderNote, perChainOpen, FOREVER_SECONDS } = __test;
 const { initState, recipientIssue, splitTotalIssue, applyAccountingDefaults, currentPayoutKinds, surplusTokenLabel, buildMetadata, lpHookIssue, deadlinePresetIssue, splitState, itemSplits } = __test;
 const BOB = '0x2222222222222222222222222222222222222222';
 const DAI = '0x6B175474E89094C44Da98b954EedeAC495271d0F';
@@ -59,9 +60,23 @@ describe('recipientIssue — blocks splits/payouts/auto-issuance with a value bu
     expect(recipientIssue(s)).toBeNull();
   });
   it('flags an auto-issuance with a count but no recipient', () => {
-    const s = custom();
+    const s = custom(); s.projectType = 'revnet';
     s.stages[0].autoIssuances = [{ count: '100', address: '' }];
     expect(recipientIssue(s)).toMatch(/auto-issuance/i);
+  });
+  it('ignores rows the builder does not encode, which the form hides', () => {
+    const s = custom();
+    s.stages[0].autoIssuances = [{ count: '100', address: '' }]; // only a revnet encodes these
+    expect(recipientIssue(s)).toBeNull();
+    s.stages[0].reservedRecipients = [{ type: 'wallet', address: '', percent: 60 }, { type: 'wallet', address: '', percent: 60 }];
+    s.stages[0].tokenMode = 'none'; // no issuance: reserved rows are hidden and not encoded
+    expect(recipientIssue(s)).toBeNull();
+    expect(splitTotalIssue(s)).toBeNull();
+    s.stages[0].tokenMode = 'custom';
+    expect(splitTotalIssue(s)).toMatch(/over 100%/);
+    const r = custom(); r.projectType = 'revnet';
+    r.stages[0].payoutRecipients = [{ type: 'wallet', address: '', percent: 50 }]; // a revnet has no payouts
+    expect(recipientIssue(r)).toBeNull();
   });
 });
 
@@ -237,5 +252,39 @@ describe('itemSplits — per-row rounding must never sum above 1e9', () => {
     const sp = itemSplits(d, null, 1, 0);
     expect(sp.splits.map(x => x.percent)).toEqual([600000000, 400000000]);
     expect(sp.splitPercent).toBe(1000000000);
+  });
+});
+
+describe('the launch reads only what the form shows', () => {
+  it('skips a custom approval address where none is encoded', () => {
+    const s = custom();
+    s.stages[0].deadline = 'custom'; s.stages[0].durationSeconds = 86400; s.approvalAddress = '';
+    expect(approvalIssue(s)).toMatch(/valid contract address/);
+    s.stages[0].durationSeconds = FOREVER_SECONDS;
+    expect(approvalIssue(s)).toBeNull();
+    s.stages[0].durationSeconds = 86400; s.projectType = 'revnet';
+    expect(approvalIssue(s)).toBeNull();
+  });
+  it('keeps the standby ruleset on the cash out terms the last ruleset encodes', () => {
+    const s = custom(); s.afterMode = 'wait';
+    Object.assign(s.stages[0], { durationSeconds: 86400, cashOutEnabled: true, cashOutTaxRate: 30, payoutMode: 'none' });
+    expect(resolveStages(s)[1].cashOutEnabled).toBe(true);
+    s.stages[0].payoutMode = 'unlimited'; // pays out everything: the form shows cash outs off
+    expect(resolveStages(s)[1].cashOutEnabled).toBe(false);
+  });
+  it('shows a per-chain override set for the only selected chain', () => {
+    const s = custom();
+    expect(perChainOpen(s, 'owner')).toBe(false);
+    s.perChain = { 1: { addr: { owner: BOB } } };
+    expect(perChainOpen(s, 'owner')).toBe(true);
+  });
+  it('names who receives unclaimed payouts', () => {
+    const s = custom();
+    s.details.owner = BOB;
+    expect(payoutRemainderNote(s, 'ETH')).toBe('Any ETH not allocated above goes to the project owner: ' + BOB + '.');
+    s.details.owner = '0xdead000000000000000000000000000000000000';
+    expect(payoutRemainderNote(s, 'ETH')).toMatch(/0xdead, where it’s lost/);
+    s.perChain = { 1: { addr: { owner: BOB } } }; // the chain's own owner wins over the default
+    expect(payoutRemainderNote(s, 'ETH')).toBe('Any ETH not allocated above goes to the project owner: set per chain.');
   });
 });

@@ -1309,19 +1309,20 @@ function resolveStages(state) {
   var stages = state.stages;
   if (!afterApplies(state)) return stages;
   var last = stages[stages.length - 1];
-  if (state.afterMode === 'wait') return stages.concat([standbyStage(last)]);
+  if (state.afterMode === 'wait') return stages.concat([standbyStage(last, stageHasNoSurplus(state, last))]);
   if (state.afterMode === 'terminal') return stages.concat([terminalStage(last)]);
   return stages; // 'cycle'
 }
 // Standby: zero issuance, no payouts/surplus, payments paused, no expiry; cash outs preserved so holders can exit.
-function standbyStage(s1) {
+function standbyStage(s1, noSurplus) {
   var s = createStage();
   s.durationSeconds = 0;            // never expires — sits in standby
   s.baseCurrency = s1.baseCurrency;
   s.deadline = s1.deadline;
   s.tokenMode = 'custom';           // explicit zero issuance
   s.weight = '0'; s.reservedPercent = 0; s.weightCutPercent = 0; s.allowOwnerMinting = false;
-  s.cashOutEnabled = s1.cashOutEnabled; s.cashOutTaxRate = s1.cashOutTaxRate; // keep exit liquidity
+  // Keep the exit terms the last ruleset encodes: paying out everything shows and encodes cash outs off.
+  s.cashOutEnabled = s1.cashOutEnabled && !noSurplus; s.cashOutTaxRate = s1.cashOutTaxRate;
   s.payoutMode = 'none';            // no payouts, no surplus allowance
   s.pausePay = true;                // paused payments
   return s;
@@ -1493,8 +1494,10 @@ function renderDetails(state, render) {
   // Page customizations
   wrap.appendChild(collapse(d, 'customOpen', 'Project page customizations', true, render, function () {
     var c = el('div', '');
-    c.appendChild(fieldBlock('Cover image', true, renderImagePicker(d.coverImageUri, false, d, 'cover', function (uri) { d.coverImageUri = uri; render(); })));
-    c.appendChild(infoNote('2208 × 352 px works best.'));
+    var cover = el('div', '');
+    cover.appendChild(infoNote('Banner across your project page. 2208 × 352 px works best.'));
+    cover.appendChild(renderImagePicker(d.coverImageUri, false, d, 'cover', function (uri) { d.coverImageUri = uri; render(); }));
+    c.appendChild(fieldBlock('Cover image', true, cover));
     c.appendChild(fieldBlock('Payment notice', true, textArea(d.payDisclosure, 'Shown to payers before they pay.', function (v) { d.payDisclosure = v; })));
     return c;
   }));
@@ -1648,6 +1651,8 @@ export function renderStages(state, render, opts) {
       var op = el('option', ''); op.value = o[0]; op.textContent = o[1]; if (state.afterMode === o[0]) op.selected = true; sel.appendChild(op);
     });
     sel.addEventListener('change', function () {
+      // The issuance cut's only control sits under "Cycle": leaving it clears the cut the builder would encode.
+      if (sel.value !== 'cycle' && state.projectType !== 'revnet') state.stages.forEach(function (st) { st.issuanceCutOn = false; st.weightCutPercent = 0; });
       if (sel.value === 'custom') { addRuleset(); state.afterMode = 'wait'; render(); } // adds an editable Ruleset #2
       else { state.afterMode = sel.value; render(); }
     });
@@ -2160,11 +2165,11 @@ function stageSummaryRaw(stage, idx, state) {
     var uRecips = (stage.payoutRecipients || []).filter(function (r) { return Number(r.percent) > 0; });
     if (!uRecips.length) {
       // No splits → everything goes to the owner; say so directly instead of "all funds" + "remainder → owner".
-      parts.push('pays out all funds to the project owner');
+      parts.push('pays out all funds to the ' + remainderOwner(state));
     } else {
       parts.push('pays out all funds');
       uRecips.forEach(function (r) { parts.push(round2(Number(r.percent)) + '% → ' + recipient(r, 'p', stage.payoutRecipients.indexOf(r))); });
-      parts.push('remainder → project owner');
+      parts.push('remainder → ' + remainderOwner(state));
     }
   } else if (stage.payoutMode === 'limited') {
     var pc = fundAccessCurrencyLabel(stage.payoutCurrency, state);
@@ -2469,6 +2474,45 @@ function payoutKindRow(pk, kind, rec, idx, render, state, stage) {
   var klk = splitLockRow(stage, rec, render); if (klk) wrap.appendChild(klk);
   return wrap;
 }
+// What to call whoever receives an unclaimed share. A project launched without an owner sends it to 0xdead.
+// Whether the launch sets no owner on every one of these chains (the per-chain owner, else the default).
+function launchesOwnerless(state, chainIds) {
+  var d = state && state.details;
+  if (!d || state.queueEditor || !(chainIds || []).length) return false;
+  return chainIds.every(function (cid) {
+    return String(pcAddrGet(state, cid, 'owner', d.owner) || '').trim().toLowerCase() === PERMANENTLY_DISABLED_AUTHORITY;
+  });
+}
+function remainderOwner(state, chainId) {
+  return launchesOwnerless(state, chainId != null ? [chainId] : state && state.chainIds)
+    ? '0xdead (no owner, so it’s lost)' : 'project owner';
+}
+// A stage whose every accepted token pays out everything has no surplus: the builder encodes cash outs off.
+function stageHasNoSurplus(state, stage) {
+  var kinds = currentPayoutKinds(state);
+  return kinds
+    ? kinds.every(function (k) { return ((stage.payoutByKind || {})[k.key] || {}).mode === 'unlimited'; })
+    : stage.payoutMode === 'unlimited';
+}
+// The builder encodes reserved rows for a revnet, and for a project only while the stage issues tokens.
+function reservedRowsEncoded(state, stage) {
+  return state.projectType === 'revnet' || stage.tokenMode === 'custom';
+}
+// Where the terminal sends payouts no split claims (JBMultiTerminal _sendPayoutsOf): the project
+// owner. Names that owner as the launch will set it, so "leave it empty" is never a guess.
+function payoutRemainderNote(state, what) {
+  var lead = 'Any ' + what + ' not allocated above ';
+  var d = state && state.details;
+  if (!d || state.queueEditor) return lead + 'goes to the project owner.';
+  if (launchesOwnerless(state, state.chainIds)) return lead + 'is sent to 0xdead, where it’s lost: this project has no owner.';
+  var account = getAccount && getAccount();
+  var who = createsSafe(state) ? 'the new multisig'
+    : perChainOpen(state, 'owner') ? 'set per chain'
+    : d.owner ? d.owner
+    : account ? account + ' (connected wallet)'
+    : 'the wallet connected at launch';
+  return lead + 'goes to the project owner: ' + who + '.';
+}
 // A "Payout <SYM> funds" block for one accounting context.
 function payoutKindBlock(stage, kind, render, state) {
   var pk = pkState(stage, kind.key);
@@ -2476,12 +2520,12 @@ function payoutKindBlock(stage, kind, render, state) {
   wrap.appendChild(toggleRow('Payout ' + kind.symbol + ' funds', dz('Routing some of the project’s ' + kind.symbol + ' to other accounts or projects.', 'All ' + kind.symbol + ' stays in the project for cash outs / later cycles.'), pk.mode !== 'none', function (v) { pk.mode = v ? 'unlimited' : 'none'; render(); }));
   if (pk.mode !== 'none') {
     var card = el('div', 'create-subcard');
-    card.appendChild(toggleRow('Payout all received ' + kind.symbol, dz('Paying out everything received; recipients get a percentage and the rest goes to the project owner.', 'Paying out fixed amounts; anything else stays in the project.'), pk.mode === 'unlimited', function (v) { pk.mode = v ? 'unlimited' : 'limited'; if (!v && !pk.recipients.length) pk.recipients.push({ type: 'wallet', address: '', projectId: 0, percent: 0, amountEth: '' }); render(); }));
+    card.appendChild(toggleRow('Payout all received ' + kind.symbol, dz('Paying out everything received; recipients get a percentage and the rest goes to the ' + remainderOwner(state) + '.', 'Paying out fixed amounts; anything else stays in the project.'), pk.mode === 'unlimited', function (v) { pk.mode = v ? 'unlimited' : 'limited'; if (!v && !pk.recipients.length) pk.recipients.push({ type: 'wallet', address: '', projectId: 0, percent: 0, amountEth: '' }); render(); }));
     pk.recipients.forEach(function (rec, i) { card.appendChild(payoutKindRow(pk, kind, rec, i, render, state, stage)); });
     var add = el('button', 'operator-cta create-add-link'); add.textContent = '+ Add payout'; add.style.marginTop = pk.recipients.length ? '14px' : '4px';
     add.addEventListener('click', function (e) { e.preventDefault(); pk.recipients.push({ type: 'wallet', address: '', projectId: 0, percent: 0, amountEth: '' }); render(); });
     card.appendChild(add);
-    if (pk.mode === 'unlimited') { var on = el('div', 'create-hint'); on.style.marginTop = '10px'; on.textContent = 'Any ' + kind.symbol + ' not allocated above goes to the project owner.'; card.appendChild(on); }
+    if (pk.mode === 'unlimited') { var on = el('div', 'create-hint'); on.style.marginTop = '10px'; on.textContent = payoutRemainderNote(state, kind.symbol); card.appendChild(on); }
     wrap.appendChild(card);
   }
   return wrap;
@@ -2532,7 +2576,7 @@ function payoutsSection(stage, render, state) {
 
   if (stage.payoutMode !== 'none') {
     var card = el('div', 'create-subcard');
-    card.appendChild(toggleRow('Payout all received funds', dz('Paying out everything received; recipients get a percentage and the rest goes to the project owner.', 'Paying out fixed amounts; anything else stays in the project.'), stage.payoutMode === 'unlimited', function (v) {
+    card.appendChild(toggleRow('Payout all received funds', dz('Paying out everything received; recipients get a percentage and the rest goes to the ' + remainderOwner(state) + '.', 'Paying out fixed amounts; anything else stays in the project.'), stage.payoutMode === 'unlimited', function (v) {
       stage.payoutMode = v ? 'unlimited' : 'limited';
       // A specific (limited) payout needs at least one entry to fill in.
       if (!v && !stage.payoutRecipients.length) stage.payoutRecipients.push({ type: 'wallet', address: '', projectId: 0, percent: 0, amountEth: '' });
@@ -2547,7 +2591,7 @@ function payoutsSection(stage, render, state) {
     // Make the default-to-owner behavior explicit (unlimited only).
     if (stage.payoutMode === 'unlimited') {
       var ownerNote = el('div', 'create-hint'); ownerNote.style.marginTop = '10px';
-      ownerNote.textContent = 'Any payouts not allocated above go to the project owner.';
+      ownerNote.textContent = payoutRemainderNote(state, 'funds');
       card.appendChild(ownerNote);
     }
     wrap.appendChild(card);
@@ -2795,10 +2839,9 @@ function stickyFields(col, sub, rec, render) {
 }
 // Whether the per-chain control for `key` is expanded (explicitly opened, or has any stored override).
 function perChainOpen(state, key, chains) {
-  if ((state.chainIds || []).length < 2) return false;
-  if (state._pcOpen && state._pcOpen[key]) return true;
   var ids = (chains && chains.length ? chains : state.chainIds) || [];
-  return ids.some(function (cid) { var pc = perChainPeek(state, cid); return pc && pc.addr && pc.addr[key]; });
+  if (ids.some(function (cid) { var pc = perChainPeek(state, cid); return pc && pc.addr && pc.addr[key]; })) return true;
+  return (state.chainIds || []).length > 1 && !!(state._pcOpen && state._pcOpen[key]);
 }
 
 function reservedSplitRow(t, rec, idx, render, onTotal, state, stageIdx) {
@@ -3569,7 +3612,7 @@ function renderDeploy(state, render) {
   cb.addEventListener('change', function () { state.tos = cb.checked; updateLaunch(); });
   tos.appendChild(cb);
   var tosContent = el('span', '');
-  tosContent.appendChild(document.createTextNode(' I understand this is a public protocol that can’t be changed and accept the risks of deploying. '));
+  tosContent.appendChild(document.createTextNode(' I understand the risks '));
   var auditLink = el('button', 'create-audit-link'); auditLink.textContent = '[copy system audit prompt]';
   // preventDefault stops the surrounding label from toggling the checkbox when the link is clicked.
   auditLink.addEventListener('click', function (e) {
@@ -3583,6 +3626,14 @@ function renderDeploy(state, render) {
     }
   });
   tosContent.appendChild(auditLink);
+  var risks = el('ul', 'create-tos-risks');
+  [
+    'Juicebox is experimental onchain software.',
+    'The protocol is public and can’t be changed.',
+    'Your project is controlled by its rules and its owner, not by Juicebox.',
+    'A launch can’t be undone.',
+  ].forEach(function (text) { var li = el('li', ''); li.textContent = text; risks.appendChild(li); });
+  tosContent.appendChild(risks);
   tos.appendChild(tosContent);
   wrap.appendChild(tos);
 
@@ -3777,7 +3828,7 @@ function renderDeploy(state, render) {
   if (needOperator) wrap.appendChild(infoNote('Set the operator on each chain, or leave empty for your wallet.'));
   if (needCustomToken) wrap.appendChild(warnNote('Your custom accounting token isn’t verified on every selected chain yet, fix it on the Flavor step (same address, symbol, and decimals on each chain).'));
   if (recipBad) wrap.appendChild(warnNote(capitalize(recipBad) + ' Fix or remove it before deploying. A split with no recipient pays whoever sends the distribution: to mean that, choose “' + CALLER_RECIPIENT_LABEL + '”.'));
-  if (totalBad) wrap.appendChild(warnNote(capitalize(totalBad) + ' Reduce a share on the ' + (isRev ? 'Stages' : 'Rulesets') + ' step (anything not allocated already goes to the project owner).'));
+  if (totalBad) wrap.appendChild(warnNote(capitalize(totalBad) + ' Reduce a share on the ' + (isRev ? 'Stages' : 'Rulesets') + ' step (anything not allocated already goes to the ' + remainderOwner(state) + ').'));
   if (approvalBad) wrap.appendChild(warnNote(approvalBad + ' Without it the approval condition silently becomes “none” (no review window for edits).'));
   if (deadlineBad) wrap.appendChild(warnNote(deadlineBad));
   if (lpBad) wrap.appendChild(warnNote(lpBad));
@@ -3797,7 +3848,7 @@ function renderDeploy(state, render) {
   if (startBad !== -1) wrap.appendChild(warnNote('Ruleset #' + (startBad + 1) + ' needs a valid start: a whole number of cycles or a date, on the Rulesets step.'));
   if (!state.chainIds.length) wrap.appendChild(warnNote('Select at least one chain on the Flavor step before deploying.'));
   if (bad !== -1) wrap.appendChild(warnNote('Stage ' + (bad + 1) + ' has no duration but isn’t the last stage. Give it a duration on the Stages step so Stage ' + (bad + 2) + ' starts when its cycle ends.'));
-  if (!state.tos) wrap.appendChild(infoNote('Check the box above to confirm you accept the risks before ' + (isRev ? 'deploying.' : 'launching.')));
+  if (!state.tos) wrap.appendChild(infoNote('Tick "I understand the risks" above before ' + (isRev ? 'deploying.' : 'launching.')));
 
   return wrap;
 }
@@ -3808,7 +3859,9 @@ function capitalize(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; 
 // A blank / mistyped / unresolved-ENS value would silently encode approvalHook = address(0) — no review
 // window for owner edits — with nothing else to catch it, so it's a hard deploy gate.
 function approvalIssue(state) {
-  if (!(state.stages || []).some(function (s) { return s.deadline === 'custom'; })) return null;
+  // Revnets configure no approval hook, and a ruleset that lasts forever encodes none.
+  if (state.projectType === 'revnet') return null;
+  if (!(state.stages || []).some(function (s) { return s.deadline === 'custom' && s.durationSeconds !== FOREVER_SECONDS; })) return null;
   var def = pickResolved(state.approvalAddress, { resolvedAddress: state.approvalAddressResolved, resolvedFor: state.approvalAddressResolvedFor });
   var bad = (state.chainIds || []).filter(function (cid) { return !isAddr(chainAddr(state, cid, 'approval', def)); });
   if (!bad.length) return null;
@@ -3823,10 +3876,12 @@ function lpHookIssue(state) {
   function hasLp(recips) {
     return (recips || []).some(function (r) { return r && r.type === 'lphook' && ((Number(r.percent) || 0) > 0 || (Number(r.amountEth) || 0) > 0); });
   }
+  var kinds = currentPayoutKinds(state);
   var uses = (state.stages || []).some(function (st) {
-    if (hasLp(st.reservedRecipients) || hasLp(st.payoutRecipients)) return true;
-    var byKind = st.payoutByKind || {};
-    return Object.keys(byKind).some(function (k) { return byKind[k] && hasLp(byKind[k].recipients); });
+    if (reservedRowsEncoded(state, st) && hasLp(st.reservedRecipients)) return true;
+    if (state.projectType === 'revnet') return false; // a revnet has no payouts
+    if (!kinds) return st.payoutMode !== 'none' && hasLp(st.payoutRecipients);
+    return kinds.some(function (k) { var pk = (st.payoutByKind || {})[k.key]; return pk && pk.mode !== 'none' && hasLp(pk.recipients); });
   });
   if (!uses) return null;
   var bad = (state.chainIds || []).filter(function (cid) { return !getAddress('JBP6FeeLPSplitHook', cid); });
@@ -3869,7 +3924,7 @@ function splitTotalIssue(state) {
   function over(recips) { return (recips || []).reduce(function (s, r) { return s + (Number(r.percent) || 0); }, 0); }
   for (var si = 0; si < stages.length; si++) {
     var st = stages[si]; var pre = stages.length > 1 ? ('stage ' + (si + 1) + ' ') : '';
-    var rTot = over(st.reservedRecipients);
+    var rTot = reservedRowsEncoded(state, st) ? over(st.reservedRecipients) : 0;
     if (rTot > 100.0001) return pre + 'reserved-token splits total ' + round2(rTot) + '%, over 100%.';
     var kinds = currentPayoutKinds(state);
     if (kinds && st.payoutByKind) {
@@ -3949,11 +4004,13 @@ function recipientIssue(state) {
     var pre = stages.length > 1 ? ('on stage ' + (si + 1) + ', ') : '';
     var kinds = currentPayoutKinds(state);
     var slot = function (prefix, amt) { return function (i) { return { addr: prefix + ':' + i, pid: prefix.replace(/^(\w+)/, '$1pid') + ':' + i, amt: amt ? amt + ':' + i : null }; }; };
-    var checks = [badSplit(st.reservedRecipients, 'reserved-token split', false, slot('r:' + si))];
-    if (kinds && st.payoutByKind) kinds.forEach(function (k) { var pk = st.payoutByKind[k.key]; checks.push(pk && pk.mode !== 'none' && badSplit(pk.recipients, 'payout split', true, slot('pk:' + k.key, pk.mode === 'limited' && 'pkamt:' + k.key))); });
+    var checks = [reservedRowsEncoded(state, st) && badSplit(st.reservedRecipients, 'reserved-token split', false, slot('r:' + si))];
+    if (state.projectType === 'revnet') { /* a revnet has no payouts */ }
+    else if (kinds && st.payoutByKind) kinds.forEach(function (k) { var pk = st.payoutByKind[k.key]; checks.push(pk && pk.mode !== 'none' && badSplit(pk.recipients, 'payout split', true, slot('pk:' + k.key, pk.mode === 'limited' && 'pkamt:' + k.key))); });
     else checks.push(st.payoutMode !== 'none' && badSplit(st.payoutRecipients, 'payout split', true, slot('p:' + si, st.payoutMode === 'limited' && 'pamt:' + si)));
     for (var c = 0; c < checks.length; c++) if (checks[c]) return pre + checks[c];
-    for (var a = 0; a < (st.autoIssuances || []).length; a++) {
+    // Only a revnet encodes auto-issuances.
+    for (var a = 0; state.projectType === 'revnet' && a < (st.autoIssuances || []).length; a++) {
       var ai = st.autoIssuances[a];
       if (!((Number(ai.count) || 0) > 0)) continue;
       // Validate the address the ENCODER will resolve: the per-chain override for the row's mint
@@ -4114,13 +4171,14 @@ function perChainSupplyControl(state, render, key, defStr) {
 // already consumes (pamt/pkamt, p/pk, ppid/pkpid).
 function perChainPayoutRowControl(state, render, rec, keys, defaults) {
   var wrap = el('div', 'create-pcaddr');
-  if ((state.chainIds || []).length < 2) return wrap;
   if (!state._pcOpen) state._pcOpen = {};
   var allKeys = [keys.amt, keys.addr, keys.pid].filter(Boolean);
-  var hasOverrides = state.chainIds.some(function (cid) {
+  var hasOverrides = (state.chainIds || []).some(function (cid) {
     var pc = perChainPeek(state, cid);
     return pc && pc.addr && allKeys.some(function (k) { return pc.addr[k]; });
   });
+  // One chain has nothing to differ, but an override the launch reads for it stays on screen.
+  if ((state.chainIds || []).length < 2 && !hasOverrides) return wrap;
   var open = !!state._pcOpen[keys.amt] || hasOverrides;
   if (!open) {
     wrap.classList.add('create-pcaddr-collapsed');
@@ -4159,10 +4217,11 @@ function perChainPayoutRowControl(state, render, rec, keys, defaults) {
 // row's ONE mint chain, where fields for the other chains would be dead inputs the encoder ignores.
 function perChainControl(state, render, key, defStr, fieldFn, linkLabel, chains) {
   var wrap = el('div', 'create-pcaddr');
-  if ((state.chainIds || []).length < 2) return wrap; // single chain — nothing to differ
   var ids = (chains && chains.length ? chains : state.chainIds) || [];
   if (!state._pcOpen) state._pcOpen = {};
   var hasOverrides = ids.some(function (cid) { var pc = perChainPeek(state, cid); return pc && pc.addr && pc.addr[key]; });
+  // One chain has nothing to differ, but an override the launch reads for it stays on screen.
+  if ((state.chainIds || []).length < 2 && !hasOverrides) return wrap;
   var open = !!state._pcOpen[key] || hasOverrides;
   if (!open) {
     wrap.classList.add('create-pcaddr-collapsed'); // right-align the link under the field
@@ -4365,7 +4424,7 @@ export function launchChainReview(state, chainId, plan) {
     lines.push((rs.weight === 1n && i ? 'Keeps the previous ruleset’s issuance' : rs.weight > 0n ? 'Issues ' + formatUnits(rs.weight, 18) + ' tokens per ' + currency(m.baseCurrency) : 'No issuance') + (rs.weightCutPercent ? ', cut ' + rs.weightCutPercent / 1e7 + '% each cycle' : ''));
     if (m.reservedPercent) {
       lines.push(m.reservedPercent / 100 + '% of issued tokens reserved:');
-      lines = lines.concat(reviewSplitLines((rs.splitGroups.filter(function (g) { return g.groupId === 1n; })[0] || {}).splits, chainId, null, 'project owner'));
+      lines = lines.concat(reviewSplitLines((rs.splitGroups.filter(function (g) { return g.groupId === 1n; })[0] || {}).splits, chainId, null, remainderOwner(state, chainId)));
     }
     lines.push(m.cashOutTaxRate >= 10000 ? 'Cash outs off' : 'Cash outs on, ' + cashOutTaxValue(m.cashOutTaxRate) + ' tax');
     var paying = false;
@@ -4379,7 +4438,7 @@ export function launchChainReview(state, chainId, plan) {
         lines.push(all ? 'Pays out all ' + token + ':' : 'Pays out ' + formatUnits(limit.amount, decimals) + ' ' + currency(limit.currency) + (currency(limit.currency) === token ? '' : ' of ' + token) + ' each cycle:');
         lines = lines.concat(reviewSplitLines(splits, chainId, all ? null : function (share) {
           return formatUnits(limit.amount * BigInt(share) / BigInt(SPLITS_TOTAL), decimals) + ' ' + currency(limit.currency);
-        }, 'project owner'));
+        }, remainderOwner(state, chainId)));
       });
       group.surplusAllowances.forEach(function (allowance) {
         lines.push(allowance.amount >= UINT224_MAX ? 'Owner can withdraw all ' + token + ' surplus'
@@ -5948,8 +6007,7 @@ function assembleRuleset(state, stage, userStageIdx, chainId, mustStartAtOrAfter
   // Multi-accounting-context (queue): payouts are per token (stage.payoutByKind). There's surplus to cash
   // out / withdraw unless EVERY accepted token pays out everything (all unlimited).
   var pkAll = currentPayoutKinds(state);
-  var allKindsUnlimited = pkAll ? pkAll.every(function (k) { return ((stage.payoutByKind || {})[k.key] || {}).mode === 'unlimited'; }) : false;
-  var noSurplus = pkAll ? allKindsUnlimited : (stage.payoutMode === 'unlimited');
+  var noSurplus = stageHasNoSurplus(state, stage);
   rs.weight = custom ? (stage.weight || '0') : '0';
   rs.reservedPercent = custom ? Math.max(0, Math.min(100, reservedTotalPct)) : 0;
   rs.weightCutPercent = custom ? Math.max(0, Math.min(100, Number(stage.weightCutPercent) || 0)) : 0;
@@ -6690,7 +6748,7 @@ export const __test = {
   deploySalt, storeUnit, splitLockAllowed, tsToDateInput, FOREVER_SECONDS, pcAddrSet, approvalIssue,
   recomputeCustomDuration, durationIssue, stageSummaryRaw,
   verifyLaunchFeedCoverage, launchBaseCurrencies, revnetBaseCurrencyId,
-  lpHookIssue, deadlinePresetIssue, appendRecipientPicker, payoutRow, payoutKindRow, itemSplits, mergeDraft, noticeClashIssue, stageStarts, stepsFor,
+  lpHookIssue, deadlinePresetIssue, approvalIssue, resolveStages, payoutRemainderNote, perChainOpen, appendRecipientPicker, payoutRow, payoutKindRow, itemSplits, mergeDraft, noticeClashIssue, stageStarts, stepsFor,
   surplusTokenLabel, itemCashOutOn, anyTokenCashOut, buildMetadata, storeCategoryName, itemDraft, renderRevnetStages,
   // Hand-written ABI fragments, exposed so the ABI-parity suite can diff them against data/abis/*.json.
   revDeployAbi, revDeploy721Abi, deployer721Abi, omnichainAbi, omnichain721Abi,
