@@ -17,7 +17,7 @@ function choose(select, value) { select.value = value; select.dispatchEvent(new 
 function type(input, value) { input.value = value; input.dispatchEvent(new Event('input')); }
 const subSelect = (host) => host.querySelector('.create-split-subsel');
 const stateWith = (projectType, reserved, payouts) => ({
-  projectType, chainIds: [1], stages: [{ reservedRecipients: reserved || [], payoutRecipients: payouts || [], autoIssuances: [] }],
+  projectType, chainIds: [1], stages: [{ tokenMode: 'custom', reservedRecipients: reserved || [], payoutRecipients: payouts || [], autoIssuances: [] }],
 });
 
 describe('Sticky in the recipient picker', () => {
