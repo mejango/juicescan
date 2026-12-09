@@ -48,6 +48,21 @@ describe('markdown rendering', () => {
     html('['.repeat(50000)); html('*'.repeat(50000)); html('_a'.repeat(25000)); html('`'.repeat(50000));
     expect(Date.now() - started).toBeLessThan(1000);
   });
+  it('nests an indented item inside the item above it', () => {
+    expect(html('- Operations\n  - Hosting\n  - Audits\n- Grants\n\n1. a\n   - b')).toBe(
+      '<ul class="detail-about-list"><li class="detail-about-li">Operations<ul class="detail-about-list"><li class="detail-about-li">Hosting</li><li class="detail-about-li">Audits</li></ul></li><li class="detail-about-li">Grants</li></ul>'
+      + '<ol class="detail-about-list"><li class="detail-about-li">a<ul class="detail-about-list"><li class="detail-about-li">b</li></ul></li></ol>');
+  });
+  it('comes back in Preview when its view is rebuilt', async () => {
+    const mount = () => { const box = document.createElement('div'), area = document.createElement('textarea'); area.value = '# T'; box.appendChild(markdownTools(area, 'k')); box.appendChild(area); return box; };
+    const pick = (box, label) => [...box.querySelectorAll('button')].find((b) => b.textContent === label);
+    pick(mount(), 'Preview').click();
+    const again = mount(); await Promise.resolve();
+    expect(again.querySelector('.markdown-preview h3').textContent).toBe('T');
+    pick(again, 'Write').click();
+    const third = mount(); await Promise.resolve();
+    expect(third.querySelector('textarea').hidden).toBe(false);
+  });
   it('previews in place of the textarea', () => {
     const box = document.createElement('div'), area = document.createElement('textarea');
     area.value = '## Title'; box.appendChild(markdownTools(area)); box.appendChild(area);
