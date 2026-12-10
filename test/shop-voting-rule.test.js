@@ -37,7 +37,7 @@ beforeEach(() => {
   runtime.receipt.mockReset();
 });
 it.each([
-  ['inherited', 10n ** 16n, false, 5n, hook, 'Follows price'],
+  ['inherited', 10n ** 16n, false, 5n, hook, 'Same as price'],
   ['equally valued custom', 1000n, true, 5n, hook, '1000'],
   ['explicit zero', 0n, true, 5n, hook, '0'],
   ['another tier', 1000n, false, 6n, hook, '1000'],

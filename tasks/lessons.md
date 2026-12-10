@@ -65,3 +65,5 @@
 - The payment review, including item checkout, should show what the payer sends and receives. Fee-return estimates and their alternate submit buttons belong to fee-bearing administrative or redemption actions.
 
 - Name the price-based voting rule from the matched AddTier creation flag. A custom count can equal price or zero, and an unknown count must stay unknown.
+
+- Use the user’s exact “Same as price” wording when tier voting units inherit their price.

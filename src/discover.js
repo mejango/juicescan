@@ -3532,7 +3532,7 @@ function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
   var voting = fact('Voting units', tier.votingUnits == null ? 'Unknown' : String(tier.votingUnits));
   if (tier.votingUnits != null && tier.price != null && BigInt(tier.votingUnits) === BigInt(tier.price)) {
     tierFollowsPrice(project, shop, tier).then(function (follows) {
-      if (follows) voting.textContent = 'Follows price';
+      if (follows) voting.textContent = 'Same as price';
     }).catch(function () { /* The effective onchain count remains available. */ });
   }
   fact('Transfers', tierTransferStatus(shop, tier, project.isRevnet));
