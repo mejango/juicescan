@@ -678,3 +678,18 @@ The receipt and share sheet use one native horizontal list containing every conf
 ### Review
 
 The image element has a warm 1px rectangular border and zero padding. Four real-client browser checks covered receipt and payment share at desktop and 320px. The single non-square image retained its 2:1 content ratio and centered position. Both six-item strips preserved quantities and keyboard and wheel scrolling through the last image. Gallery checks passed for both sizes and the images of the Astronaut Suit and Doc Coat appear fully inside their frames in the refreshed share capture. The startup bundle passed at 741,156 bytes gzip against the 743,000-byte budget.
+
+## Plan refinement
+
+- **Objective:** Restore the cached-subtab regression check on PR #170 so the shop changes can merge into main after CI.
+- **System fit:** The cached tab restores its route handler before a linked shop item reopens. The check still expects a single-statement branch.
+- **Reuse and simplicity:** Update the existing assertion for the new cached branch and explicitly cover the shop route continuation.
+- **Evidence and unknowns:** CI run 48570980521 passed 3,105 tests and failed one source-text expectation in open-first-views. The recorded assignment still runs before the new item routing.
+- **Verification:** Run the affected suite and let GitHub complete the full pull-request workflow, then verify the merged commit on main.
+- **Resource budget:** Use the pinned local dependencies for the focused check and one remote CI run for integration.
+
+- [x] Update and verify the cached-subtab regression.
+
+### Review
+
+The cached-tab assertion checks restoration and the shop route continuation inside the cached branch. The existing inventory navigation test also exercises switching away from a linked item, restoring it and routing to another item. All 30 route and inventory tests passed locally.
