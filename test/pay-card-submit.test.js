@@ -1908,7 +1908,7 @@ const mined = logs => ({ status: 'success', transactionHash: PAID, blockNumber: 
 const openDialogEl = () => document.querySelector('dialog[open]');
 const receiptBox = () => document.querySelector('dialog[open] .pay-receipt');
 const receiptRows = () => [...receiptBox().querySelectorAll('.pay-receipt-row')].map(row => [row.querySelector('dt').textContent, row.querySelector('dd').textContent]);
-const receiptLink = () => openDialogEl().querySelector('.pay-receipt-actions a');
+const receiptLink = () => openDialogEl().querySelector('.pay-receipt > a');
 const reviewGone = () => !openDialogEl().querySelector('.pay-confirm-sequence, .pay-confirm-current-action, .tx-confirm-status') && confirmButton().style.display === 'none';
 async function sentPay(id) {
   runtime.prepare.mockResolvedValue(prepared('0xaa', 900n * 10n ** 18n));
@@ -1923,6 +1923,7 @@ it('never shows a receipt for a pending, untracked, proposed or failed payment, 
   const tx = await sentPay(950);
   tx.onStatus('Confirming onchain | 0xabab', 'pending', { phase: 'receipt', hash: PAID, chainId: 8453 });
   tx.onStatus('Transaction submitted; confirmation tracking is temporarily unavailable.', 'pending', { phase: 'receipt', hash: PAID, chainId: 8453, trackingError: true });
+  expect(openDialogEl().textContent).not.toContain('Share payment');
   tx.onProposed('Proposed to your Safe.', { phase: 'proposed', safeTxHash: PAID, chainId: 8453 });
   tx.onError('Transaction reverted onchain. No state changes were applied.', { error: Object.assign(new Error('reverted'), { onchainRevert: true }), receipt: mined([]) });
   expect(receiptBox()).toBeNull();
@@ -1979,7 +1980,17 @@ it('replaces the review with what the receipt proves, named from the reviewed ch
   expect(box.textContent).not.toMatch(/Recipient|about|estimate/i);
   expect(receiptLink().href).toContain('/tx/' + PAID);
   expect(document.activeElement.textContent).toBe('Done');
-  document.activeElement.click();
+  const share = [...openDialogEl().querySelectorAll('button')].find(b => b.textContent === 'Share payment');
+  share.click();
+  const sheet = document.querySelector('dialog.share-sheet');
+  const post = new URL(sheet.querySelector('.share-actions a').href);
+  expect([...sheet.querySelectorAll('.pay-receipt-name')].map(node => node.textContent)).toEqual(['Blue × 2', 'Item #9']);
+  expect([...sheet.querySelectorAll('img')].map(node => node.src)).toEqual(['https://example.com/blue.png']);
+  expect(sheet.querySelector('.payment-preview').firstElementChild.className).toBe('share-caption');
+  expect(post.searchParams.get('text')).toBe('Just paid Project #951 0.05 ETH and got 2 × Blue and item #9.');
+  expect(post.searchParams.get('url')).toBe(receiptLink().href);
+  sheet.querySelector('.modal-close').click();
+  openDialogEl().querySelector('.pay-receipt-actions .ghost').click();
   expect(openDialogEl()).toBeNull();
 });
 
@@ -1997,13 +2008,17 @@ it('reads the receipt against the metadata as sent, and leaves out what it canno
   expect(box.querySelector('.pay-receipt-totals')).toBeNull();
   expect(box.textContent).not.toMatch(/credits|tokens/);
   expect(box.textContent).toContain('Beneficiary ' + other);
+  openDialogEl().querySelector('.pay-receipt-actions .primary:not([style])').click();
+  const composer = new URL(document.querySelector('.share-sheet .share-actions a').href);
+  expect(document.querySelector('.share-sheet .pay-receipt-items')).toBeNull();
+  expect(composer.searchParams.get('text')).toBe('Just paid Project #602 25 USDC.');
 });
 
 it('separates verified destination value from unproven input spend and expands exact amounts', async () => {
   const tx = await sentPay(954);
   runtime.parse = vi.fn(() => ({
     paidAmount: null, delivered: { token: NATIVE, decimals: 18, amount: 614030443669543n },
-    tokenCount: null, tiers: Array.from({ length: 6 }, (_, i) => ({ id: i + 1, qty: 1 })), credit: 0n, beneficiary: runtime.account,
+    tokenCount: null, tiers: Array.from({ length: 6 }, (_, i) => ({ id: i + 1, qty: i === 5 ? 2 : 1 })), credit: 0n, beneficiary: runtime.account,
   }));
   tx.onSuccess('Confirmed', done(mined([])));
   const box = receiptBox(), amount = box.querySelector('.pay-receipt-amount');
@@ -2014,8 +2029,16 @@ it('separates verified destination value from unproven input spend and expands e
   expect(amount.getAttribute('aria-expanded')).toBe('true');
   amount.click();
   expect(amount.textContent).toBe('0.0006140… ETH');
-  expect(box.querySelector('details summary').textContent).toBe('Show 2 more');
-  expect(box.querySelectorAll('details .pay-receipt-name')).toHaveLength(2);
+  openDialogEl().querySelector('.pay-receipt-actions .primary:not([style])').click();
+  const sheet = document.querySelector('.share-sheet');
+  for (const panel of [box, sheet]) {
+    const list = panel.querySelector('ul[aria-label="Purchased items"]');
+    expect(list.tabIndex).toBe(0);
+    expect(list.children).toHaveLength(6);
+    expect(list.lastElementChild.textContent).toBe('Item #6 × 2');
+  }
+  const post = new URL(sheet.querySelector('.share-actions a').href);
+  expect(post.searchParams.get('text')).toContain('item #5, and 2 × item #6');
 });
 
 it('shows only that the payment is confirmed when the receipt has no verified match or its reader fails', async () => {
@@ -2069,5 +2092,8 @@ it('says an earlier payment recovered by its hash went through, without reading 
   expect(cart.entries()).toEqual({ 1: 1 });
   expect(amountValue()).toBe('0.05');
   expect(receiptLink().href).toContain('/tx/' + PAID);
-  expect([...openDialogEl().querySelectorAll('.create-modal-foot button')].filter(b => b.style.display !== 'none').map(b => b.textContent)).toEqual(['Done']);
+  expect([...openDialogEl().querySelectorAll('.create-modal-foot button')].filter(b => b.style.display !== 'none').map(b => b.textContent)).toEqual(['Done', 'Share payment']);
+  openDialogEl().querySelector('.pay-receipt-actions .primary:not([style])').click();
+  const post = document.querySelector('.share-sheet .share-actions a');
+  expect(new URL(post.href).searchParams.get('text')).toBe('My Juicebox payment was confirmed.');
 });

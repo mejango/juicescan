@@ -6,8 +6,12 @@ async function source(){
   build.onResolve({filter:/^\//,namespace:'native-ui'},args=>({path:args.path,namespace:'file'}));
   build.onResolve({filter:/nft-inventory-read\.js$/},()=>({path:'sdk',namespace:'native-ui'}));
   build.onResolve({filter:/\/defifa\.js$/,namespace:'file'},()=>({path:'defifa',namespace:'native-ui'}));
-  build.onResolve({filter:/component-base\.js$/},()=>({path:'components',namespace:'native-ui'}));
-  build.onResolve({filter:/safe-app\.js$/},()=>({path:'safe',namespace:'native-ui'}));
+  build.onResolve({filter:/component-base\.js$/}, args => {
+    if (args.importer.endsWith('/defifa-nft-actions.js')) return {path:'components',namespace:'native-ui'};
+  });
+  build.onResolve({filter:/safe-app\.js$/}, args => {
+    if (args.importer.endsWith('/defifa-nft-actions.js')) return {path:'safe',namespace:'native-ui'};
+  });
   build.onLoad({filter:/.*/,namespace:'native-ui'},args=>({loader:'js',contents:args.path==='sdk'?`export * from ${JSON.stringify(process.cwd()+'/src/nft-inventory-read.js')};
 export async function getProjectNftInventory(){return window.native.inventory}
 export async function getDefifaHoldings(){return window.native.holdings}
@@ -16,7 +20,7 @@ export async function prepareDefifaPay(client,args){window.native.preparations++
 export async function prepareDefifaCashOut(){window.native.preparations++;return {...window.native.prepared,reclaimAmount:0n,protocolRewards:{defifaAmount:2n,baseProtocolAmount:0n,defifaToken:window.native.inventory.hook,baseProtocolToken:window.native.inventory.hook,defifaDecimals:18,baseProtocolDecimals:18}}}
 export async function prepareDefifaTransfer(){window.native.preparations++;return window.native.prepared}
 export async function verifyDefifaNftTransaction(){window.native.verifications++;if(window.native.verificationFails)throw Error('Canonical receipt unavailable')}
-export async function restoreDefifaNftReceiptContext(){return {}}
+export async function restoreDefifaNftReceiptContext(){return {transaction:window.native.prepared.transaction}}
 `:args.path==='safe'?`export async function txHashForSafeTx(){return null}`:`export const ZERO_ADDRESS='0x'+'0'.repeat(40),NATIVE_TOKEN='0x000000000000000000000000000000000000EEEe';
 export const getAccount=()=>window.native.account,getViewAs=()=>null,createPublicClientForChain=()=>({});
 export const VIEW_AS_TX_ERROR='Leave View as before transacting.',getWalletClient=()=>null,invokeWallet=async()=>{},switchChain=async()=>{};
@@ -25,7 +29,7 @@ export const isSafeConnected=()=>false;export const formatAmount=(value,decimals
 export const erc20ApproveAbi=[{type:'function',name:'approve',stateMutability:'nonpayable',inputs:[{name:'spender',type:'address'},{name:'amount',type:'uint256'}],outputs:[{name:'',type:'bool'}]}];
 export const readErc20Allowance=async()=>0n;
 export async function executeTransaction(options){window.native.execution=options;await options.onSending?.();window.native.executions++}
-export async function waitForTrackedTransactionReceipt(){return {status:'success'}}
+export async function waitForTrackedTransactionReceipt(client,hash){return {status:'success',transactionHash:hash}}
 export function openPendingReview(){return {closed:false,setRows(){},fail(){},close(){}}}
 export function onEffectiveAccountChange(){return ()=>{}}
 `}));
@@ -35,7 +39,7 @@ async function open(page,phase=1){
  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
  await page.route('**/native-actions-harness.js',async route=>route.fulfill({contentType:'text/javascript',body:await source()}));
  await page.goto('/index.html#learn');await page.addScriptTag({url:'/native-actions-harness.js',type:'module'});
- await page.evaluate(phase=>{const hook='0x2222222222222222222222222222222222222222',account='0x1111111111111111111111111111111111111111',inventory={protocol:'defifa',hook,implementation:hook,blockNumber:1n,phase,pricing:{currency:1,decimals:18,token:'0x000000000000000000000000000000000000EEEe'},tiers:[{id:1,name:'Blue Team',price:3n},{id:2,name:'Orange Team',price:5n}]};window.native={inventory,account,holdings:{hook,blockNumber:1n,totalOwned:1n,tokens:[{tokenId:901n,tierId:1}],complete:true,nextCursor:null},prepared:{inventory,transaction:{chainId:8453,address:hook,abi:[{type:'function',name:'pay',inputs:[],outputs:[],stateMutability:'payable'}],functionName:'pay',args:[],value:3n}},preparations:0,executions:0,verifications:0};window.showNativeActions()},phase);
+ await page.evaluate(phase=>{const functionName=phase===4?'cashOutTokensOf':'pay';const hook='0x2222222222222222222222222222222222222222',account='0x1111111111111111111111111111111111111111',inventory={protocol:'defifa',hook,implementation:hook,blockNumber:1n,phase,pricing:{currency:1,decimals:18,token:'0x000000000000000000000000000000000000EEEe'},tiers:[{id:1,name:'Blue Team',price:3n},{id:2,name:'Orange Team',price:5n}]};window.native={inventory,account,holdings:{hook,blockNumber:1n,totalOwned:1n,tokens:[{tokenId:901n,tierId:1}],complete:true,nextCursor:null},prepared:{inventory,transaction:{chainId:8453,address:hook,abi:[{type:'function',name:functionName,inputs:[],outputs:[],stateMutability:'payable'}],functionName,args:[],value:3n}},preparations:0,executions:0,verifications:0};window.showNativeActions()},phase);
 }
 test('native mint review exposes names, exact quantities and broader voting delegation before execution',async({page})=>{
  await open(page);await page.getByLabel(/Tier 1: Blue Team/).fill('1');await page.getByRole('button',{name:'Review NFT mint',exact:true}).click();
@@ -54,6 +58,7 @@ test('zero-reclaim reward cashout keeps submitted verification recovery read-onl
  await expect(page.getByRole('button',{name:'Review NFT cash out',exact:true})).toHaveCount(0);
  const before=await page.evaluate(()=>window.native.preparations);await page.getByRole('button',{name:'Check original transaction',exact:true}).click();
  await expect(page.getByText(/^Original NFT transaction 0x[a-f0-9]+ verified onchain\.$/)).toBeVisible();
+ await expect(page.getByRole('button',{name:'Share payment'})).toHaveCount(0);
  expect(await page.evaluate(()=>window.native.executions)).toBe(1);expect(await page.evaluate(()=>window.native.preparations)).toBe(before);
 });
 test('a hashless wallet outcome survives reload without offering another mint',async({page})=>{

@@ -51,3 +51,11 @@
 - **Share the verified deployment through a crawler-readable project page.** A static IPFS fragment works in a browser but never reaches a link crawler. Copy the resolved numeric chain and local project ID into the stable Center inspect route, keep wallet links separate, and verify the HTML and actual PNG from the URL that users will paste.
 
 - **Say "items", never "NFT" or "721 hook", in what a payer reads.** The pay review names purchases as `1 Name` (no ×), matching juicebox.money and revnet.money. Contract terms stay in raw data only. (2026-12-07, user correction.)
+
+- Preserve app-specific payment artwork scope. The legacy orange yo-yo belongs to Juicebox Money. Apply shared receipt actions to Juicescan independently of that branding.
+
+- Match cross-client receipt feedback in the product and the preview. Use the local brand mark, use the same intrinsically sized purchase art and centered caption in the receipt and payment share sheet, group footer actions at the right, and keep “More options” usable without native share.
+
+- Match the actual outer rectangles and label centers of primary and secondary share actions. Measure anchors and buttons at 320px as well as desktop, with right alignment preserved after wrapping.
+
+- Frame each purchased image with a compact, warm rectangular border directly on the image element, with the caption outside. Present all confirmed items in the same keyboard-accessible horizontal row on the receipt and share sheet, and exercise both the first and last item on a narrow screen.

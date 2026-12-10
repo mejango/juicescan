@@ -142,7 +142,10 @@ describe('a route switches a subtab on the page already open', () => {
   it('gives a cached section its subtab switch back and accepts route slugs', async () => {
     const { readFileSync } = await import('node:fs');
     const source = readFileSync('src/discover.js', 'utf8');
-    expect(source).toContain('else if (_activeDetail) _activeDetail.showSubTab = subTabSwitch[tabName] || null;');
+    const showTab = source.slice(source.indexOf('function showTab(tabName)'));
+    const cached = showTab.slice(showTab.indexOf('else if (_activeDetail)'), showTab.indexOf("contentArea.innerHTML = '';"));
+    expect(cached).toContain('_activeDetail.showSubTab = subTabSwitch[tabName] || null;');
+    expect(cached).toContain("if (tabName === 'Shop' && shopState.subTab) _activeDetail.showSubTab(shopState.subTab);");
     expect(source.split('_activeDetail.showSubTab = function (name) { show(order.filter(function (o) { return tabSlug(o) === tabSlug(name); })[0] || name); };').length).toBe(3);
   });
 });

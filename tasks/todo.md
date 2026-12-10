@@ -590,3 +590,108 @@ All four responsive Chromium projects passed with a signed-out viewer on an IPFS
 ### Review
 
 At 320px and 360px, the root card keeps its wordmark, peach artwork and purpose in view. All four Chromium viewport tests copied the verified sibling deployment’s Center link and kept the audit prompt pointed at the actual IPFS deployment. The hosted HTTP harness returned Banny Network metadata and the canonical Base #4 image for a crawler, and its legacy PNG endpoint redirected to the same image. Forty related unit tests, source syntax, transaction inventory and bundle budgets passed. The default 37 KB PNG replaces the previous 204 KB animation in the published distribution.
+
+## Plan refinement
+
+- **Objective:** Give Juicescan shoppers durable, chain- and collection-specific item links, a preview with artwork and share actions, and a voluntary payment share prompt after confirmation.
+- **System fit:** Inventory and the project hash router own item selection. Center forwards the public inspect URL and renders metadata. The transaction owner alone settles payments and supplies confirmed purchase evidence.
+- **Reuse and simplicity:** Use the existing tier card, media resolver, dialog, text copier, receipt decoder and Defifa verifier. Juicebox Money owns the legacy yo-yo; Juicescan keeps its existing payment progress display.
+- **Evidence and unknowns:** Main 3a2023a has an item detail dialog without direct routes, a project URL copier, a text processing state, and receipt-proven quantities. Center changes are coordinated separately.
+- **Verification:** Check valid and stale collection links, native and ordinary items, pending and settled states, purchase copy and share fallback. Render the shipped sheet in a browser, check sizes, and run relevant suites and the bundle budget.
+- **Resource budget:** One local worktree with the pinned toolchain and fixture-backed payments. Measure any bundle change against this revision. No onchain transactions or releases.
+
+- [x] Implement item routes and share previews.
+- [x] Integrate confirmed sharing while retaining current pending visuals.
+- [x] Verify and capture the browser preview.
+
+### Review
+
+Juicescan now copies stable item URLs for ordinary stores and Defifa. An item link opens the named collection and tier with an empty selection. A removed or replaced item has an explicit unavailable state. The share sheet shows resolved artwork and public sharing actions. Confirmed payment prompts link to the execution transaction, include quantities proved by the receipt, and omit the current cart from recovered payments.
+
+Checks passed on Node 26.13.1: 331 relevant unit and integration cases; final native and project-router suites checked again after the account and tab transitions were tightened. Desktop and narrow browser runs covered 22 inventory/share checks plus two real-art screenshot captures. The unchanged 743,000-byte startup budget passed at 740,535 bytes gzip. Syntax, wallet-boundary inventory and diff checks passed. No wallet transaction, merge or deployment was performed.
+
+## Plan refinement
+
+- **Objective:** Align Juicescan’s confirmed receipt and payment share sheet with the requested branded layout, confirmed purchase art and conversational post. Present three right-aligned sharing choices with a working More options fallback.
+- **System fit:** Receipt and Defifa verification own paid amounts, item quantities and beneficiaries. The share sheet owns copy formatting and optional external share actions. Existing wallet and receipt evidence gates continue to control their availability.
+- **Reuse and simplicity:** Use the existing Juicescan favicon and share the receipt item renderer between the receipt and post preview. Keep the media, clipboard, native-share and Farcaster owners. Provide an email composer as a second fallback option.
+- **Evidence and unknowns:** At 0272516 the stock check is a CSS pseudo-element, item art has a fixed frame, buttons use space-between, and the share post omits the confirmed amount. Unknown input amounts and recovered payments must remain honest.
+- **Verification:** Exercise amount, articles, gifts, multi-item copy, missing details and the native/desktop share paths. Measure artwork aspect ratio, controls and responsive positioning at 320px and desktop widths, and run the client budget and relevant regression suites.
+- **Resource budget:** Only receipt/share owners, scoped styles and owning test fixtures change. Use the pinned dependency set and isolated browser fixtures without an onchain payment.
+
+- [x] Update receipt visuals, copy and sharing fallbacks.
+- [x] Verify browser and receipt behavior, record results and commit locally.
+
+
+### Review
+
+The confirmed receipt and payment share sheet use the same item renderer. The receipt shows the Juicescan mark beside its heading, transaction metadata at the top left, and Done and Share payment together on the right. The post includes the verified amount and purchase when available. A gift names the other wallet as its destination without exposing its address in the post. Recovered receipts and payments without purchases show no artwork.
+
+The 304 payment, receipt-reading and Defifa tests passed. The native checkout suite passed again after adding a check for its verified item artwork. Four browser checks exercised the shipping UI at 1280px and 320px, including the brand mark, centered intrinsic artwork and captions on both surfaces, action placement, gift wording, and native and fallback sharing. Startup is 741,072 bytes gzip against the 743,000-byte budget. Distribution budget, source syntax, wallet-boundary inventory and diff checks passed.
+
+## Plan refinement
+
+- **Objective:** Give each share action the same visible width and height, with a centered label, and verify expanded six-item receipts and posts.
+- **System fit:** The share sheet owns the three anchors and buttons. Its stylesheet and gallery counterpart determine their geometry. Receipt verification supplies the six test tiers to the existing shared list renderer.
+- **Reuse and simplicity:** Use one scoped CSS rule for all share-action controls and keep the existing right-aligned wrapping group and native disclosure.
+- **Evidence and unknowns:** At e093c8f the controls have intrinsic text widths and different native line boxes. The screenshot shows the effect on Copy link. Verify actual rendered rectangles at desktop and 320px.
+- **Verification:** Compare real browser button rectangles and label alignment, check fallback actions, then test both six-item surfaces before and after expanding their last two items. Capture the rendered example.
+- **Resource budget:** Reuse the existing item and receipt browser fixtures and locked dependencies. Update the gallery stylesheet only and leave publishing to its owner.
+
+- [x] Equalize and verify action geometry in the app and gallery.
+- [x] Verify six-item receipt and post, log evidence and commit the app fix.
+
+
+### Review
+
+The three actions now share a width, touch height and centered label. The desktop preview measures 112 × 44px for each control. At 320px each measures 92 × 44px and the last control wraps against the right edge. Four production Chromium checks and two gallery checks passed. The six-item receipt and share sheet initially displayed four items. Both expanded to six with correct quantities, including two Work Stations and three DJ Decks. The post text included all six. The expanded screenshot captures fit the full action rows. The focused checkout regression and startup bundle budget also passed at 741,119 bytes gzip against 743,000.
+
+## Plan refinement
+
+- **Objective:** Present every confirmed purchase in one horizontal strip on the receipt and share preview, with a thin outline around each artwork silhouette and its quantity below.
+- **System fit:** The confirmed receipt and payment share sheet consume the shared item renderer. The gallery mirrors that renderer using its sample basket. Receipt evidence, text and share actions remain owned by their existing modules.
+- **Reuse and simplicity:** Replace the cutoff and disclosure with one native, keyboard-focusable list. Scope an alpha-aware CSS filter to the images and reserve a little space for their outlines.
+- **Evidence and unknowns:** At a0e1876 the two-column grid overflows into a disclosure after four items. Original Banny backgrounds and transparent clothing provide distinct tests for the outline.
+- **Verification:** Check all six items and quantities in both surfaces, native keyboard and horizontal scrolling at desktop and 320px, single-item centering, original image proportions and unclipped outlines. Recreate the two sample captures and run the bundle budget and checkout regression.
+- **Resource budget:** Reuse the shared receipt renderer, gallery fixture and existing browser harness with local sample assets and dependencies. Commit only Juicescan production changes.
+
+- [x] Update both renderers and the focused receipt regression.
+- [x] Verify both surfaces and recapture the previews.
+
+
+### Review
+
+The receipt and share sheet use one native horizontal list containing every confirmed item. The artwork has a one-pixel alpha contour and retains its proportions. Single purchases stay centered. The six-item fixture scrolled from Work Station to Lightsaber using keyboard and wheel input at 320px and 1280px. Both gallery surfaces passed the same checks, including all nine units in the post and the single-item regression. Both screenshot captures now show the strip. All 304 payment, receipt and Defifa checks passed. Startup remains below the 743,000-byte gzip budget at 741,157 bytes.
+
+## Plan refinement
+
+- **Objective:** Put a compact, visible rectangular frame directly around each purchased image in the receipt and payment share.
+- **System fit:** Both views use the purchased artwork stylesheet. The gallery mirrors this single rule and keeps the horizontal item list and caption behavior.
+- **Reuse and simplicity:** Replace the shadow filter with a one-pixel warm muted border on the image. Keep its current intrinsic sizing and padding.
+- **Evidence and unknowns:** The user selected a rectangular image boundary after inspecting transparent clothing. The six-item sample includes the suit, coat and opaque scenes.
+- **Verification:** Check computed bounds and frame on single and multi purchases at 320px and desktop. Check keyboard and wheel scrolling through the last item, and refresh the real-client captures.
+- **Resource budget:** Reuse the locked dependencies and existing browser fixtures. Limit changes to the artwork rule, lesson and verification record.
+
+- [x] Apply the chosen frame in the app and preview; verify and capture the new appearance.
+
+
+### Review
+
+The image element has a warm 1px rectangular border and zero padding. Four real-client browser checks covered receipt and payment share at desktop and 320px. The single non-square image retained its 2:1 content ratio and centered position. Both six-item strips preserved quantities and keyboard and wheel scrolling through the last image. Gallery checks passed for both sizes and the images of the Astronaut Suit and Doc Coat appear fully inside their frames in the refreshed share capture. The startup bundle passed at 741,156 bytes gzip against the 743,000-byte budget.
+
+## Plan refinement
+
+- **Objective:** Restore the cached-subtab regression check and native browser harness on PR #170 so the shop changes can merge into main after CI.
+- **System fit:** The cached tab restores its route handler before a linked shop item reopens. The check still expects a single-statement branch. The native browser fixture also intercepts DOM helper imports needed by the shared payment sheet.
+- **Reuse and simplicity:** Update the existing assertion for the new cached branch and explicitly cover the shop route continuation. Restrict the native fixture’s wallet stubs to the native action consumer and retain the real share sheet helpers.
+- **Evidence and unknowns:** CI run 48570980521 passed 3,105 tests and failed one source-text expectation in open-first-views. The recorded assignment still runs before the new item routing. A full local browser run found 12 native-fixture bundling failures caused by missing UI exports.
+- **Verification:** Run the affected unit suites and all four native browser viewports, then let GitHub complete the full pull-request workflow, then verify the merged commit on main.
+- **Resource budget:** Use the pinned local dependencies for the focused check and one remote CI run for integration.
+
+- [x] Update and verify the cached-subtab regression.
+
+### Review
+
+The cached-tab assertion checks restoration and the shop route continuation inside the cached branch. The existing inventory navigation test also exercises switching away from a linked item, restoring it and routing to another item. All 30 route and inventory tests passed locally.
+
+- [x] Verified all 12 native browser scenarios at desktop, tablet, mobile, and 320px, including a restored cash-out carrying its transaction kind and hash and offering no payment-sharing action.
