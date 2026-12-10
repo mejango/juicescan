@@ -11,7 +11,7 @@ import {
 } from './component-base.js';
 import { projectDiscovery } from './project-discovery.js';
 import { chainNameFor } from './chain.js';
-import { cashOutPreviewRulesetId, projectBuybackHook, resolveCashOutPreviewRoute } from './discover.js';
+import { previewCashOutAbi, checkTreasuryCashOut, treasuryOffText, cashOutPreviewRulesetId, projectBuybackHook, resolveCashOutPreviewRoute } from './discover.js';
 import { quotedOutputFloor } from './slippage.js';
 
 export var cashOutAbi = [{
@@ -250,30 +250,6 @@ export function renderCashOutComponent() {
 
   // JBMultiTerminal.previewCashOutFrom — hook-aware reclaim (net of any data-hook fee, before the 2.5%
   // protocol fee). Used to set a slippage floor so a surplus drop / MEV can't turn a burn into ~0 reclaim.
-  var previewCashOutAbi = [{
-    type: 'function', name: 'previewCashOutFrom', stateMutability: 'view',
-    inputs: [
-      { name: 'holder', type: 'address' }, { name: 'projectId', type: 'uint256' },
-      { name: 'cashOutCount', type: 'uint256' }, { name: 'tokenToReclaim', type: 'address' },
-      { name: 'beneficiary', type: 'address' }, { name: 'metadata', type: 'bytes' },
-    ],
-    outputs: [
-      { name: 'ruleset', type: 'tuple', components: [
-        { name: 'cycleNumber', type: 'uint256' }, { name: 'id', type: 'uint256' },
-        { name: 'basedOnId', type: 'uint256' }, { name: 'start', type: 'uint256' },
-        { name: 'duration', type: 'uint256' }, { name: 'weight', type: 'uint256' },
-        { name: 'weightCutPercent', type: 'uint256' }, { name: 'approvalHook', type: 'address' },
-        { name: 'metadata', type: 'uint256' },
-      ]},
-      { name: 'reclaimAmount', type: 'uint256' },
-      { name: 'cashOutTaxRate', type: 'uint256' },
-      { name: 'hookSpecifications', type: 'tuple[]', components: [
-        { name: 'hook', type: 'address' }, { name: 'noop', type: 'bool' },
-        { name: 'amount', type: 'uint256' }, { name: 'metadata', type: 'bytes' },
-      ]},
-    ],
-  }];
-
   async function executeCashOut() {
     state.error = null;
     state.txStatus = null;
@@ -346,7 +322,8 @@ export function renderCashOutComponent() {
         }
       }
     } catch (error) {
-      state.error = (error && (error.shortMessage || error.message)) || 'Could not preview this cash out.';
+      var disabled = await checkTreasuryCashOut(chainId, projectId, holder);
+      state.error = disabled ? treasuryOffText : (error && (error.shortMessage || error.message)) || 'Could not preview this cash out.';
       state.txStatus = null;
       review.fail(state.error);
       updateUI(); return;

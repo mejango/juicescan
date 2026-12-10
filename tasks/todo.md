@@ -868,3 +868,18 @@ The mounted payout review kept its 0.99 ETH minimum and required agreement befor
 ### Review
 
 All 88 focused tests passed. The activity card linked the indexed caller, used the sender on older rows and omitted its actor line when both were missing. The production-configured build used 742,861 compressed startup bytes.
+
+## Plan refinement
+
+- **Objective:** Explain treasury cash outs disabled by a 100% tax to ordinary holders on deployed V6, including Juicebox SOS.
+- **System fit:** The Accounts row and cash-out form consume one read-only classifier. The reviewed call and simulation remain authoritative for executable routes.
+- **Reuse and simplicity:** Reuse the deployment registry, hook ABIs, existing holder and route checks. Consult the wrapper only for its own active rules.
+- **Evidence and unknowns:** An official deployer exempts registered bridges and delegates active cash-out hooks. Any unverified or custom configuration keeps its existing quote path.
+- **Verification:** Exercise disabled, bridge, active hooks, incomplete reads and changing networks, then build, run release checks, and verify both public replicas and the official link.
+- **Resource budget:** Read wrapper state only for an active canonical wrapper at maximum tax. Keep auxiliary reads at one block.
+- [x] Implement and verify the Accounts and cash-out presentation.
+- [ ] Merge and publish verified build and Center pointer.
+
+### Review
+
+Read-only checks at Ethereum block 26602939 classified project 13 as treasury-disabled for the connected ordinary holder. The project row, project dialog and standalone form share the rule. The focused suites passed 45 tests, including hook delegation, bridge exemption, stale/malformed configurations and block-pinned contract arguments.

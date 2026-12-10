@@ -2,7 +2,8 @@
 // resolveProjectBuybackHook and fee helpers are tested with, since juicebox.money and revnet.money take them there.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { resolveBuybackHook, revnetCashOutFeeApplies, cashOutCountAfterRevnetFee } from '../src/project-hooks.js';
+import { resolveBuybackHook } from '../src/project-hook-reads.js';
+import { revnetCashOutFeeApplies, cashOutCountAfterRevnetFee } from '../src/project-hooks.js';
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 const REGISTRY = '0x00000000000000000000000000000000000000a1';

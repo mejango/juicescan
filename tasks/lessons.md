@@ -80,3 +80,5 @@
 
 - An optional fee-return simulation can supply meaningful estimates to a payout review. Keep the ordinary action and agreement usable while the provider is silent. Retire wallet instructions once their sequence is complete.
 - In aggregate payout activity, the terminal caller or transaction sender initiated the distribution. Only a split-level record can identify a destination for allocated funds.
+
+- Verify cash-out rules for the chain and holder. A 100% treasury cash-out tax can explain a failed estimate only after accounting for the active hook, including registered bridge holders and independently configured cash-out delegates.
