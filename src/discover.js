@@ -1,5 +1,6 @@
 import { getProjectAuditPrompt } from './prompts.js';
-import { projectShareUrl } from './juicescan-share.js';
+import { openShareSheet, paymentShareButton } from './share-sheet.js';
+import { projectShareUrl, shopItemKey } from './juicescan-share.js';
 import { markdownTools, renderMarkdownInto } from './markdown-edit.js';
 import { boundedMetadataJson, boundedResponseBytes } from './bounded-response.js';
 import { assertScheduleFresh, assertOrderedRulesetReceipt } from './ruleset-schedule.js';
@@ -1777,7 +1778,7 @@ function renderDefifaActionsForProject(project, inventory, options) {
     var fresh = Object.assign({}, inventory.pricing, pricing || {});
     if (pricing && (Number(pricing.currency) !== Number(inventory.pricing.currency) || Number(pricing.decimals) !== Number(inventory.pricing.decimals) || String(pricing.token).toLowerCase() !== String(inventory.pricing.token).toLowerCase())) fresh.symbol = pricingSymbol(pricing.currency, pricing.decimals, project.chainId);
     return formatShopPrice(Object.assign({}, inventory, { pricing: fresh }), price, project.chainId);
-  }, Object.assign({}, options, { renderMedia: renderTierMediaInto }));
+  }, Object.assign({}, options, { renderMedia: renderTierMediaInto, projectName: project.name || ('Project #' + pidOn(project, project.chainId)) }));
 }
 
 export function renderShopSection(project, shop, cart) {
@@ -1983,6 +1984,34 @@ export function renderShopSection(project, shop, cart) {
   return wrap;
 }
 
+// One linked-item pane per shop tab. Its cart subscription follows the currently displayed card.
+export function renderLinkedShopItem(project, shop, cart, initialKey) {
+  var pane = el('div', 'detail-card shop-card');
+  var title = el('div', 'detail-card-title'); title.textContent = 'Shop item';
+  var body = el('div', 'shop-body'); pane.append(title, body);
+  var refresh, request = 0;
+  cart.subscribe(function () { if (pane.isConnected && refresh) refresh(); });
+  pane.showItem = async function (key) {
+    var seq = ++request;
+    refresh = null; body.textContent = 'Loading item…';
+    try {
+      var inventory = await (shop || fetchProjectTiers(project));
+      if (!pane.isConnected || request !== seq) return;
+      var tier = inventory?.tiers.find(function (t) { return shopItemKey(inventory.hook, t.id) === key; });
+      if (!tier) { body.textContent = 'This item is no longer in this shop.'; return; }
+      var refreshers = {};
+      var item = renderTierCard(project, inventory, tier, null, cart, refreshers);
+      refresh = refreshers[tier.id];
+      item.classList.add('shop-linked-item');
+      body.replaceChildren(item, shareItemButton(project, inventory, tier, item.querySelector('.shop-tier-name').href));
+    } catch (error) {
+      if (request === seq) body.textContent = errMessage(error, 'Could not load this item.') + ' Reload to try again.';
+    }
+  };
+  pane.showItem(initialKey);
+  return pane;
+}
+
 // Shop tab wrapper: [Inventory | Customers] subtabs. Inventory is the items-for-sale card; Customers
 // shows who has bought what (You = your purchases, All = every customer), from indexed mint events.
 function renderShopTab(project, shopState, cart, initialSubTab) {
@@ -1996,10 +2025,16 @@ function renderShopTab(project, shopState, cart, initialSubTab) {
     Customers: function () { return renderShopCustomers(project, shopState); },
   };
   function show(name) {
-    if (!builders[name]) return;
-    if (!built[name]) built[name] = builders[name]();
-    content.innerHTML = ''; content.appendChild(built[name]);
+    var item = /^item-(0x[0-9a-f]{40}-[1-9][0-9]*)$/.exec(name);
+    if (item) {
+      if (built.Item) built.Item.showItem(item[1]);
+      else built.Item = renderLinkedShopItem(project, shopState.shop, cart, item[1]);
+    }
+    else if (!builders[name]) return;
+    else if (!built[name]) built[name] = builders[name]();
+    content.innerHTML = ''; content.appendChild(item ? built.Item : built[name]);
     Array.prototype.forEach.call(subRow.querySelectorAll('.owners-subtab'), function (b) { b.classList.toggle('active', b.textContent === name); });
+    shopState.subTab = name;
     if (_activeDetail && _activeDetail.current === 'Shop') _activeDetail.subtab = name;
   }
   order.forEach(function (name) {
@@ -2013,7 +2048,7 @@ function renderShopTab(project, shopState, cart, initialSubTab) {
   if (_activeDetail) _activeDetail.showSubTab = function (name) { show(order.filter(function (o) { return tabSlug(o) === tabSlug(name); })[0] || name); };
   var initial = 'Inventory';
   if (initialSubTab) { for (var i = 0; i < order.length; i++) if (tabSlug(order[i]) === tabSlug(initialSubTab)) { initial = order[i]; break; } }
-  show(initial);
+  show(initialSubTab && initialSubTab.startsWith('item-') ? initialSubTab : initial);
   return section;
 }
 
@@ -3249,7 +3284,11 @@ function renderTierCard(project, shop, tier, onCat, cart, refreshers) {
   if (discLabel) { var badge = el('span', 'shop-tier-discount'); badge.textContent = discLabel; imgWrap.appendChild(badge); }
 
   var info = el('div', 'shop-tier-info');
-  var nameEl = el('div', 'shop-tier-name'); nameEl.textContent = isNativeInventory(shop) ? tier.name : 'Item ' + tier.id; info.appendChild(nameEl);
+  var itemKey = shopItemKey(shop.hook, tier.id);
+  var itemUrl = itemKey && projectShareUrl(Number(project.chainId), pidOn(project, project.chainId)) + '?item=' + itemKey;
+  var nameEl = el(itemUrl ? 'a' : 'div', 'shop-tier-name');
+  if (itemUrl) nameEl.href = itemUrl;
+  nameEl.textContent = isNativeInventory(shop) ? tier.name : 'Item ' + tier.id; info.appendChild(nameEl);
   if (isNativeInventory(shop) && cart) cart.setName(tier.id, tier.name, shop);
   var descEl = el('div', 'shop-tier-description'); descEl.style.display = 'none'; info.appendChild(descEl);
   var row = el('div', 'shop-tier-row');
@@ -3301,13 +3340,17 @@ function renderTierCard(project, shop, tier, onCat, cart, refreshers) {
 
   // Click the art or name to open the full item detail (per-chain supply, config, operator edit/remove).
   function openDetail() {
-    if (!isNativeInventory(shop)) { openTierDetail(project, shop, tier, cart, refreshers); return; }
+    if (!isNativeInventory(shop)) { openTierDetail(project, shop, tier, cart, refreshers, itemUrl); return; }
     var detail = el('div', 'modal-body');
     [['Name', tier.name], ['Price per NFT', formatShopPrice(shop, tierEffectivePrice(tier.price, tier.discountPercent), project.chainId)], ['Current NFTs', String(tier.currentSupply)], ['Remaining', String(tier.remainingSupply)]].forEach(function (fact) { var line = el('p'); line.textContent = fact[0] + ': ' + fact[1]; detail.appendChild(line); });
+    if (itemUrl) detail.appendChild(shareItemButton(project, shop, tier, itemUrl));
     openModal(tier.name, detail);
   }
   imgWrap.style.cursor = 'pointer'; imgWrap.addEventListener('click', openDetail);
-  nameEl.style.cursor = 'pointer'; nameEl.addEventListener('click', openDetail);
+  nameEl.style.cursor = 'pointer'; nameEl.addEventListener('click', function (event) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault(); openDetail();
+  });
   return c;
 }
 
@@ -3394,7 +3437,23 @@ export function tierTransferStatus(shop, tier, isRevnet) {
   if (shop.transfersPaused && isRevnet) return 'Not transferable: paused by this revnet’s stage' + pauseOn;
   return (shop.transfersPaused ? 'Paused by the current ruleset' : 'Allowed by the current ' + gate) + pauseOn;
 }
-function openTierDetail(project, shop, tier, cart, refreshers) {
+function shareItemButton(project, shop, tier, url) {
+  var button = el('button', 'create-btn ghost'); button.type = 'button'; button.textContent = 'Share item';
+  button.addEventListener('click', function () {
+    var art = el('div', 'share-item-art');
+    var placeholder = el('span', 'shop-tier-ph'); placeholder.textContent = '#' + tier.id; art.appendChild(placeholder);
+    var sheet = openShareSheet({ heading: 'Share item', url: url, art: art,
+      project: project.name || ('Project #' + pidOn(project, project.chainId)), name: tier.name || ('Item #' + tier.id),
+      detail: formatShopPrice(shop, tierEffectivePrice(tier.price, tier.discountPercent), project.chainId) + ' on ' + chainNameOf(project.chainId) });
+    resolveTierMedia(shop, tier, project.chainId).then(function (media) {
+      if (media.name) sheet.setName(media.name);
+      if (media.image || media.animationUrl) renderTierMediaInto(art, media, media.name || tier.name || ('Item ' + tier.id), 'preview');
+    }).catch(function () {});
+  });
+  return button;
+}
+
+function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
   var content = el('div', 'tier-detail');
   var art = el('div', 'tier-detail-art'); var ph = el('span', 'shop-tier-ph'); ph.textContent = '#' + tier.id; art.appendChild(ph); content.appendChild(art);
   var nameEl = el('div', 'tier-detail-name'); nameEl.textContent = 'Item ' + tier.id; content.appendChild(nameEl);
@@ -3413,6 +3472,7 @@ function openTierDetail(project, shop, tier, cart, refreshers) {
     var badge = el('span', 'tier-detail-discount'); badge.textContent = disc; priceRow.appendChild(badge);
   }
   content.appendChild(priceRow);
+  if (itemUrl) content.appendChild(shareItemButton(project, shop, tier, itemUrl));
 
   // Buy controls — add this item to the shared cart right from the popup (stays in sync with the shop card +
   // Overview strip via the cart subscription; sold-out tiers are inert; unlimited tiers have no per-tx cap).
@@ -8622,7 +8682,7 @@ export function applyDiscoverRoute(route, routeContext) {
     return;
   }
   var seq = ++_discoverRouteSeq;
-  var m = /^([a-z0-9]+):(\d+)(?:\/([a-z0-9]+))?(?:\/([a-z0-9]+))?$/i.exec(route);
+  var m = /^([a-z0-9]+):(\d+)(?:\/([a-z0-9]+))?(?:\/([a-z0-9]+|item-0x[0-9a-f]{40}-[1-9][0-9]*))?$/i.exec(route);
   if (!m) { renderRouteNotFound(); return; }
   // Hide the grid immediately (before the async fetch) so it doesn't flash before the detail loads.
   if (_gridWrapper) _gridWrapper.style.display = 'none';
@@ -8637,7 +8697,7 @@ export function applyDiscoverRoute(route, routeContext) {
     if (routeContext && routeContext.handle) _activeDetail.project._urlHandle = routeContext.handle;
     else delete _activeDetail.project._urlHandle;
     if (tab) _activeDetail.showTab(tab);
-    if (sub && _activeDetail.showSubTab) _activeDetail.showSubTab(sub);
+    if (_activeDetail.showSubTab && (sub || tab === 'shop')) _activeDetail.showSubTab(sub || 'Inventory');
     return;
   }
 
@@ -9260,7 +9320,7 @@ function numericProjectHash(project) {
 
 function projectHash(project, tabName, subTab) {
   var h = project._urlHandle ? '#@' + encodeURIComponent(project._urlHandle) : numericProjectHash(project);
-  if (tabName) { h += '/' + tabSlug(tabName); if (subTab) h += '/' + tabSlug(subTab); }
+  if (tabName) { h += '/' + tabSlug(tabName); if (subTab) h += '/' + (tabName.toLowerCase() === 'shop' && subTab.startsWith('item-') ? subTab : tabSlug(subTab)); }
   return h;
 }
 
@@ -9426,8 +9486,8 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
   // Shop tab: shown optimistically (assume the project can sell items) so a #shop route resolves and the
   // tab doesn't pop in late. Once the 721-hook read resolves it's either filled with real content or removed
   // (no hook yet — a custom project can add one via Rulesets → Queue → "Sell NFT items").
-  var shopState = { shop: null, loaded: false };
-  builders.Shop = function () { return renderShopTab(project, shopState, nftCart, initialSubTab); };
+  var shopState = { shop: null, loaded: false, subTab: tabSlug(initialTab) === 'shop' ? initialSubTab : null };
+  builders.Shop = function () { return renderShopTab(project, shopState, nftCart, shopState.subTab); };
   tabs.push('Shop');
   builders.Extras = function () { return renderExtrasSection(project); };
   tabs.push('Extras');
@@ -9479,7 +9539,10 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
     if (_activeDetail) { _activeDetail.current = tabName; _activeDetail.subtab = null; _activeDetail.showSubTab = null; }
     // A section registers its subtab switch while it builds; a section shown again from cache gets its own back.
     if (!built[tabName]) { built[tabName] = builders[tabName](); subTabSwitch[tabName] = _activeDetail && _activeDetail.showSubTab; }
-    else if (_activeDetail) _activeDetail.showSubTab = subTabSwitch[tabName] || null;
+    else if (_activeDetail) {
+      _activeDetail.showSubTab = subTabSwitch[tabName] || null;
+      if (tabName === 'Shop' && shopState.subTab) _activeDetail.showSubTab(shopState.subTab);
+    }
     contentArea.innerHTML = '';
     contentArea.appendChild(built[tabName]);
     // A cached panel's cards refresh again now that they are back on the page (live-poll.js).
@@ -9559,7 +9622,7 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
       shopState.shop = shop; shopState.loaded = true;
       built.Shop = null; // drop the loading placeholder so the real section rebuilds
       if (_activeDetail && _activeDetail.current === 'Shop') showTab('Shop');
-    } else {
+    } else if (!(_activeDetail && _activeDetail.current === 'Shop' && _activeDetail.subtab?.startsWith('item-'))) {
       tabs = tabs.filter(function (t) { return t !== 'Shop'; });
       delete builders.Shop; delete built.Shop;
       var btns = tabRow.querySelectorAll('.detail-tab-btn');
@@ -28620,6 +28683,7 @@ function openTxConfirm(payload, onConfirm, opts) {
         sequenceUi.node.remove(); reviewHost.remove(); status.remove();
         content.insertBefore(receipt.node, foot);
         if (receipt.explorer) foot.appendChild(receipt.explorer);
+        if (receipt.share) foot.appendChild(receipt.share);
         cancel.focus();
       },
       pending: function (message, meta) { unlockWithResult(message || 'Waiting for confirmation.', 'pending', meta); },
@@ -28736,9 +28800,13 @@ function payReceiptView(ctx, tx, meta) {
   }
   var node;
   // A reading this cannot draw falls back to the plain confirmation: the payment itself is confirmed either way.
-  try { node = build(outcome); } catch (_) { node = build(null); }
+  try { node = build(outcome); } catch (_) { outcome = null; node = build(null); }
   var explorer = meta.hash && txUrl(meta.chainId, meta.hash) ? renderExplorerTxLink(meta.chainId, meta.hash, 'View transaction') : null;
-  return { title: 'Payment confirmed', node: node, explorer: explorer };
+  var purchased = outcome ? outcome.tiers.map(function (tier) {
+    return tier.qty + ' ' + (ctx.items[tier.id]?.name || ('Item #' + tier.id));
+  }) : [];
+  var share = paymentShareButton(meta.chainId, meta.hash, outcome ? ctx.name || ('Project #' + tx.args[0]) : null, purchased);
+  return { title: 'Payment confirmed', node: node, explorer: explorer, share: share };
 }
 
 var PAY_GATE_TEXT = 'Checking the project terminal and your balance…';

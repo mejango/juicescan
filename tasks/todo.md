@@ -590,3 +590,22 @@ All four responsive Chromium projects passed with a signed-out viewer on an IPFS
 ### Review
 
 At 320px and 360px, the root card keeps its wordmark, peach artwork and purpose in view. All four Chromium viewport tests copied the verified sibling deployment’s Center link and kept the audit prompt pointed at the actual IPFS deployment. The hosted HTTP harness returned Banny Network metadata and the canonical Base #4 image for a crawler, and its legacy PNG endpoint redirected to the same image. Forty related unit tests, source syntax, transaction inventory and bundle budgets passed. The default 37 KB PNG replaces the previous 204 KB animation in the published distribution.
+
+## Plan refinement
+
+- **Objective:** Give Juicescan shoppers durable, chain- and collection-specific item links, a preview with artwork and share actions, and a voluntary payment share prompt after confirmation.
+- **System fit:** Inventory and the project hash router own item selection. Center forwards the public inspect URL and renders metadata. The transaction owner alone settles payments and supplies confirmed purchase evidence.
+- **Reuse and simplicity:** Use the existing tier card, media resolver, dialog, text copier, receipt decoder and Defifa verifier. Juicebox Money owns the legacy yo-yo; Juicescan keeps its existing payment progress display.
+- **Evidence and unknowns:** Main 3a2023a has an item detail dialog without direct routes, a project URL copier, a text processing state, and receipt-proven quantities. Center changes are coordinated separately.
+- **Verification:** Check valid and stale collection links, native and ordinary items, pending and settled states, purchase copy and share fallback. Render the shipped sheet in a browser, check sizes, and run relevant suites and the bundle budget.
+- **Resource budget:** One local worktree with the pinned toolchain and fixture-backed payments. Measure any bundle change against this revision. No onchain transactions or releases.
+
+- [x] Implement item routes and share previews.
+- [x] Integrate confirmed sharing while retaining current pending visuals.
+- [x] Verify and capture the browser preview.
+
+### Review
+
+Juicescan now copies stable item URLs for ordinary stores and Defifa. An item link opens the named collection and tier with an empty selection. A removed or replaced item has an explicit unavailable state. The share sheet shows resolved artwork and public sharing actions. Confirmed payment prompts link to the execution transaction, include quantities proved by the receipt, and omit the current cart from recovered payments.
+
+Checks passed on Node 26.13.1: 331 relevant unit and integration cases; final native and project-router suites checked again after the account and tab transitions were tightened. Desktop and narrow browser runs covered 22 inventory/share checks plus two real-art screenshot captures. The unchanged 743,000-byte startup budget passed at 740,535 bytes gzip. Syntax, wallet-boundary inventory and diff checks passed. No wallet transaction, merge or deployment was performed.

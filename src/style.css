@@ -6599,3 +6599,16 @@ button[aria-busy="true"] { cursor: progress; }
 .funding-chart-note { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .funding-chart-note:empty { display: none; }
 .create-chip[hidden], textarea[hidden], .markdown-preview[hidden] { display: none; }
+
+.shop-tier-name[href] { display: block; color: inherit; text-decoration: none; }
+.shop-tier-name[href]:hover { text-decoration: underline; }
+.shop-linked-item { max-width: 360px; }
+.share-sheet { width: min(440px, calc(100vw - 24px)); }
+.share-preview { border: 1px solid var(--pill-border); border-radius: 10px; overflow: hidden; background: var(--card-bg); }
+.share-item-art { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; height: clamp(120px, 26vh, 225px); background: var(--bg); overflow: hidden; }
+.share-item-art > img, .share-item-art > video { width: 100%; height: 100%; object-fit: contain; }
+.share-caption { padding: 14px 18px 18px; overflow-wrap: anywhere; }
+.share-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 8px; }
+.share-actions a { text-decoration: none; }
+.share-link:not([hidden]) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-2); font-size: 12px; }
+.pay-receipt-actions { flex-wrap: wrap; }

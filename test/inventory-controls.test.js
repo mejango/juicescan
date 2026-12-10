@@ -3,7 +3,7 @@ const runtime = vi.hoisted(() => ({ read: vi.fn(), contractRead: vi.fn(), holdin
 vi.mock('../src/nft-inventory-read.js', async original => ({ ...await original(), getProjectNftInventory: runtime.read, getDefifaHoldings: runtime.holdings }));
 vi.mock('../src/component-base.js', async original => ({ ...await original(), getAccount:()=>runtime.account, getEffectiveAccount:()=>runtime.account, createPublicClientForChain: chainId => ({ readContract: call => runtime.contractRead({ ...call, fixtureChainId: Number(chainId) }), getBalance:async()=>10n**18n }) }));
 import { getAddress } from '../src/abi-registry.js';
-import { renderProjectDetail, renderPayCard, renderShopSection, renderTokenPanel, inspectProjectContractsOnChain, makeNftCart, opsActionsRow } from '../src/discover.js';
+import { applyDiscoverRoute, renderProjectDetail, renderPayCard, renderShopSection, renderTokenPanel, inspectProjectContractsOnChain, makeNftCart, opsActionsRow } from '../src/discover.js';
 const project = id => ({ id, chainId: 8453, ruleset: { start: 0, weight: 0n }, isRevnet: false });
 beforeEach(() => {
   document.body.innerHTML = ''; runtime.account=null; runtime.holdings.mockReset().mockResolvedValue({tokens:[],totalOwned:0n,complete:true,nextCursor:null,blockNumber:1n}); runtime.read.mockReset(); runtime.contractRead.mockReset().mockRejectedValue(new Error('Unavailable'));
@@ -258,6 +258,27 @@ it('loads checkout on a Shop deep link and mounts the shared preview directly ab
   expect(tab('Shop').getAttribute('aria-selected')).toBe('true');
   await vi.waitFor(() => expect(panel.scrollIntoView).toHaveBeenCalled());
   expect(panel.querySelector('.shop-tier[data-tier-id="7"] .shop-tier-qty').textContent).toBe('1');
+});
+
+it('resolves individual shop routes against the loaded collection and restores inventory on back navigation', async () => {
+  const inventory = nativeInventory();
+  runtime.read.mockResolvedValue(inventory);
+  const projectId = 489, route = 'base:' + projectId + '/shop';
+  const key = 'item-' + inventory.hook + '-7';
+  const root = renderProjectDetail({ ...project(projectId), _urlChainId: 8453 }, 'shop', key);
+  document.body.append(root);
+  const selected = () => [...root.querySelectorAll('.project-detail-content .shop-tier')].map(el => el.dataset.tierId);
+  await vi.waitFor(() => expect(selected()).toEqual(['7']));
+  const tabs = [...root.querySelectorAll('.detail-tab-btn')];
+  tabs.find(button => button.textContent === 'Overview').click();
+  tabs.find(button => button.textContent === 'Shop').click();
+  await vi.waitFor(() => expect(selected()).toEqual(['7']));
+  applyDiscoverRoute(route + '/item-' + inventory.hook + '-1');
+  await vi.waitFor(() => expect(selected()).toEqual(['1']));
+  applyDiscoverRoute(route + '/item-0x' + '00'.repeat(20) + '-1');
+  await vi.waitFor(() => expect(root.textContent).toContain('This item is no longer in this shop.'));
+  applyDiscoverRoute(route);
+  await vi.waitFor(() => expect(selected()).toEqual(['1', '7']));
 });
 
 it('heads item facts Info and puts the gated mint first under the role actions that follow Flags', async () => {

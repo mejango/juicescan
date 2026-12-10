@@ -1,3 +1,4 @@
+import { paymentShareButton } from './share-sheet.js';
 import { checkoutItemText } from './checkout-item-text.js';
 import { getDefifaHoldings } from './nft-inventory-read.js';
 import { prepareDefifaPay, prepareDefifaCashOut, prepareDefifaTransfer, verifyDefifaNftTransaction, restoreDefifaNftReceiptContext, proveSavedCall, DefifaNftTransactionRevertedError, MAX_DEFIFA_ACTION_NFTS, defifaPhaseAllowsPay, defifaPhaseAllowsCashOut, effectiveTierPrice } from './defifa.js';
@@ -86,6 +87,10 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
     if (type !== 'checkbox') { caption.style.display = 'block'; node.style.width = type === 'number' ? '6ch' : '42ch'; node.style.maxWidth = '100%'; }
     wrap.appendChild(node); parent.appendChild(wrap); return node;
   }
+  function showShare(hash, items) {
+    var share = paymentShareButton(chainId, hash, options.projectName || ('Project #' + projectId), items);
+    if (share) status.append(' ', share);
+  }
   function message(value) { if (!disposed && active) status.textContent = value; }
   function assertAccount(account) {
     if (getViewAs()) throw new Error('Leave View as before transacting.');
@@ -118,7 +123,7 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
         return;
       }
       button(card, record.safe ? 'Check Safe execution' : 'Check original transaction', async function (event) {
-        var check = event.currentTarget, ticket = generation, resultMessage = ''; check.disabled = true;
+        var check = event.currentTarget, ticket = generation, resultMessage = '', verifiedPaymentHash; check.disabled = true;
         var hold = holdFor(kind, account);
         try {
           await hold.withLock(async function (lock) {
@@ -143,6 +148,7 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
             try {
               var context = await restoreDefifaNftReceiptContext(client, { chainId: chainId, projectId: BigInt(projectId), record: record, receipt: receipt });
               await verifyDefifaNftTransaction(client, context, receipt);
+              if (context.transaction.functionName === 'pay') verifiedPaymentHash = receipt.transactionHash;
             } catch (err) {
               if (!(err instanceof DefifaNftTransactionRevertedError)) throw err;
               await releaseHold(hold, record, kind, account, lock); resultMessage = 'Original NFT transaction ' + record.hash + ' failed onchain. You may review a new transaction.'; return;
@@ -150,7 +156,9 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
             await releaseHold(hold, record, kind, account, lock); resultMessage = 'Original NFT transaction ' + record.hash + ' verified onchain.';
           });
           if (disposed || !active || ticket !== generation || account !== getAccount()) return;
-          busy = false; if (await refresh()) message(resultMessage);
+          busy = false;
+          if (await refresh()) message(resultMessage);
+          if (verifiedPaymentHash && !disposed && active && root.isConnected && account === getAccount()) showShare(verifiedPaymentHash);
         } catch (err) { if (!disposed && active && ticket === generation && account === getAccount()) message('Transaction remains unverified: ' + (err.message || String(err))); }
         finally { if (!disposed) check.disabled = false; }
       });
@@ -199,9 +207,13 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
       message('Preparing transaction…');
       var reviewed = await prepare(client, args); assertIntent();
       if (kind === 'cashout') { args.minimumReclaim = reviewed.reclaimAmount; reviewed = await prepare(client, args); assertIntent(); }
-      var snapshot = fingerprint(reviewed), rows = [['Collection', reviewed.inventory.hook], ['Account', account]];
+      var purchasedItems = [], snapshot = fingerprint(reviewed), rows = [['Collection', reviewed.inventory.hook], ['Account', account]];
       if (kind === 'mint') {
-        reviewed.selectedTiers.forEach(function (selection) { var tier = current.tiers.find(function (item) { return BigInt(item.id) === selection.tierId; }); rows.push(['Tier ' + selection.tierId + (tier ? ': ' + tier.name : ''), selection.count + ' NFTs at ' + formatPrice(selection.unitPrice, reviewed.inventory.pricing) + ' each']); });
+        reviewed.selectedTiers.forEach(function (selection) {
+          var tier = current.tiers.find(function (item) { return BigInt(item.id) === selection.tierId; });
+          purchasedItems.push(selection.count + ' ' + (tier?.name || ('Item #' + selection.tierId)));
+          rows.push(['Tier ' + selection.tierId + (tier ? ': ' + tier.name : ''), selection.count + ' NFTs at ' + formatPrice(selection.unitPrice, reviewed.inventory.pricing) + ' each']);
+        });
         rows.push(['Total', formatPrice(reviewed.amount, reviewed.inventory.pricing)], ['Voting power recipient', reviewed.effectiveAttestationDelegate]);
       } else rows.push(['NFT IDs', (args.tokenIds || [args.tokenId]).map(String).join(', ')]);
       if (args.memo) rows.push(['Memo', args.memo]);
@@ -261,7 +273,16 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
           onProposed: function (value, meta) { return finishPending(value, meta && meta.safeTxHash); },
           onSuccess: async function (value, meta) {
             if (!meta || meta.phase !== 'done') return finishPending(value, meta && meta.safeTxHash);
-            try { if (reservation) await keep(function () { hold.releaseLocked(reservation); }); if (!approvalOnly && reviewedCart !== null && !disposed && active && root.isConnected && ticket === generation && account === getAccount() && cartRevision === reviewedCartRevision && cartSnapshot() === reviewedCart && JSON.stringify(readMintDraft()) === JSON.stringify(reviewedDraft)) options.cart.clear(); resolve(); busy = false; if (await refresh()) message(approvalOnly ? 'Token approval verified onchain. Review NFT mint again to continue.' : 'NFT transaction verified onchain.'); } catch (err) { finishPending(err.message || String(err), meta.hash); } finally { resolve(); }
+            try {
+              if (reservation) await keep(function () { hold.releaseLocked(reservation); });
+              if (!approvalOnly && reviewedCart !== null && !disposed && active && root.isConnected && ticket === generation && account === getAccount() && cartRevision === reviewedCartRevision && cartSnapshot() === reviewedCart && JSON.stringify(readMintDraft()) === JSON.stringify(reviewedDraft)) options.cart.clear();
+              resolve();
+              busy = false;
+              if (await refresh()) {
+                message(approvalOnly ? 'Token approval verified onchain. Review NFT mint again to continue.' : 'NFT transaction verified onchain.');
+              }
+              if (kind === 'mint' && !approvalOnly && !disposed && active && root.isConnected && account === getAccount()) showShare(meta.hash, purchasedItems);
+            } catch (err) { finishPending(err.message || String(err), meta.hash); } finally { resolve(); }
           },
         }));
       }); });

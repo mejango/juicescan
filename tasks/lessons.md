@@ -51,3 +51,5 @@
 - **Share the verified deployment through a crawler-readable project page.** A static IPFS fragment works in a browser but never reaches a link crawler. Copy the resolved numeric chain and local project ID into the stable Center inspect route, keep wallet links separate, and verify the HTML and actual PNG from the URL that users will paste.
 
 - **Say "items", never "NFT" or "721 hook", in what a payer reads.** The pay review names purchases as `1 Name` (no ×), matching juicebox.money and revnet.money. Contract terms stay in raw data only. (2026-12-07, user correction.)
+
+- Preserve app-specific payment artwork scope. The legacy orange yo-yo belongs to Juicebox Money. Apply shared receipt actions to Juicescan independently of that branding.

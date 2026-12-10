@@ -1923,6 +1923,7 @@ it('never shows a receipt for a pending, untracked, proposed or failed payment, 
   const tx = await sentPay(950);
   tx.onStatus('Confirming onchain | 0xabab', 'pending', { phase: 'receipt', hash: PAID, chainId: 8453 });
   tx.onStatus('Transaction submitted; confirmation tracking is temporarily unavailable.', 'pending', { phase: 'receipt', hash: PAID, chainId: 8453, trackingError: true });
+  expect(openDialogEl().textContent).not.toContain('Share payment');
   tx.onProposed('Proposed to your Safe.', { phase: 'proposed', safeTxHash: PAID, chainId: 8453 });
   tx.onError('Transaction reverted onchain. No state changes were applied.', { error: Object.assign(new Error('reverted'), { onchainRevert: true }), receipt: mined([]) });
   expect(receiptBox()).toBeNull();
@@ -1979,7 +1980,14 @@ it('replaces the review with what the receipt proves, named from the reviewed ch
   expect(box.textContent).not.toMatch(/Recipient|about|estimate/i);
   expect(receiptLink().href).toContain('/tx/' + PAID);
   expect(document.activeElement.textContent).toBe('Done');
-  document.activeElement.click();
+  const share = [...openDialogEl().querySelectorAll('button')].find(b => b.textContent === 'Share payment');
+  share.click();
+  const sheet = document.querySelector('dialog.share-sheet');
+  const post = new URL(sheet.querySelector('.share-actions a').href);
+  expect(post.searchParams.get('text')).toBe('I supported Project #951 and bought 2 Blue, 1 Item #9.');
+  expect(post.searchParams.get('url')).toBe(receiptLink().href);
+  sheet.querySelector('.modal-close').click();
+  openDialogEl().querySelector('.pay-receipt-actions .ghost').click();
   expect(openDialogEl()).toBeNull();
 });
 
@@ -2069,5 +2077,8 @@ it('says an earlier payment recovered by its hash went through, without reading 
   expect(cart.entries()).toEqual({ 1: 1 });
   expect(amountValue()).toBe('0.05');
   expect(receiptLink().href).toContain('/tx/' + PAID);
-  expect([...openDialogEl().querySelectorAll('.create-modal-foot button')].filter(b => b.style.display !== 'none').map(b => b.textContent)).toEqual(['Done']);
+  expect([...openDialogEl().querySelectorAll('.create-modal-foot button')].filter(b => b.style.display !== 'none').map(b => b.textContent)).toEqual(['Done', 'Share payment']);
+  openDialogEl().querySelector('.pay-receipt-actions .primary:not([style])').click();
+  const post = document.querySelector('.share-sheet .share-actions a');
+  expect(new URL(post.href).searchParams.get('text')).toBe('My Juicebox payment was confirmed.');
 });
