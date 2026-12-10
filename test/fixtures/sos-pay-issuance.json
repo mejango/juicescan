@@ -1,0 +1,80 @@
+{
+  "sourceTx": "0x650bb1cea930d76f479db005ce26351e26dde68713410b5a8c1ead8270723eb2",
+  "blockNumber": {
+    "$bigint": "26601408"
+  },
+  "defs": {
+    "chainId": 1,
+    "projectId": {
+      "$bigint": "13"
+    },
+    "terminal": "0x130f5dd2bd8805443cf41755253d778a75a67f53",
+    "token": "0x000000000000000000000000000000000000EEEe",
+    "amount": {
+      "$bigint": "10000000000000000"
+    },
+    "beneficiary": "0x823b92d6a4b2AED4b15675c7917c9f922ea8ADAD",
+    "tiers": {
+      "metadataIdTarget": "0xf4a5887170E4d7efb1C874ad88fc82EBF076b5Ab",
+      "tierIdsToMint": [
+        {
+          "$bigint": "1"
+        }
+      ]
+    },
+    "includePayHooks": true
+  },
+  "reads": [
+    {
+      "functionName": "previewPayFor",
+      "contract": "0x130f5dd2bd8805443cf41755253d778a75a67f53",
+      "result": [
+        {
+          "cycleNumber": 1,
+          "id": 1796914835,
+          "basedOnId": 0,
+          "start": 1796913979,
+          "duration": 0,
+          "weight": {
+            "$bigint": "10000000000000000000000"
+          },
+          "weightCutPercent": 0,
+          "approvalHook": "0x0000000000000000000000000000000000000000",
+          "metadata": {
+            "$bigint": "5088685527487572661587350118516361404672884069810976490911691558340263937"
+          }
+        },
+        {
+          "$bigint": "100000000000000000000"
+        },
+        {
+          "$bigint": "0"
+        },
+        [
+          {
+            "hook": "0x62d31E021649E0Bd229df1699a6a7058E0cFb705",
+            "noop": false,
+            "amount": {
+              "$bigint": "0"
+            },
+            "metadata": "0x000000000000000000000000823b92d6a4b2aed4b15675c7917c9f922ea8adad0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ]
+      ]
+    },
+    {
+      "functionName": "extraDataHookOf",
+      "contract": "0xb853758a70a6b4216c09f1d071ea2344aba0a34f",
+      "result": {
+        "dataHook": "0x0000000000000000000000000000000000000000",
+        "useDataHookForPay": false,
+        "useDataHookForCashOut": false
+      }
+    },
+    {
+      "functionName": "hookOf",
+      "contract": "0x72f55a54cd53410a5ff175508a5a384227081788",
+      "result": "0x80717f09461a3Fb08364Fe8C5259220F7d06E0af"
+    }
+  ]
+}

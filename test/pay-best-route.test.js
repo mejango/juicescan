@@ -42,6 +42,16 @@ describe('the route among quoted ones', () => {
     expect(pickPayRoute([direct, router], new Map([[direct, 100n], [router, 100n]]))).toBe(router); // a tie falls to the previews
   });
 
+  it.each([
+    ['issuance', 100n, 100n, 110n, 110n],
+    ['buyback', 2000n, 1995n, 3000n, 2985n],
+    ['buyback-fallback', 100n, 97n, 110n, 97n],
+  ])('protects the simulated %s route without discounting minted tokens', (minimumBasis, received, minReturnedTokens, executed, expected) => {
+    const candidate = route(DIRECT, received, false, { minimumBasis, minReturnedTokens });
+    const chosen = pickPayRoute([candidate, router], new Map([[candidate, executed], [router, 1n]]));
+    expect(chosen.preview).toMatchObject({ minimumBasis, simulatedTokenCount: executed, minReturnedTokens: expected });
+  });
+
   it('drops a reverting route while another is left, and keeps the previews when one could not be run', () => {
     expect(pickPayRoute([direct, router], new Map([[direct, 100n], [router, 'reverted']]))).toBe(direct);
     expect(pickPayRoute([direct, router], new Map([[direct, null], [router, 'reverted']]))).toBe(direct);

@@ -71,3 +71,7 @@
 - When an entered payment could earn shop credit or buy suggested items, put the verified alternatives together above those items. Preserve the individual messages when only one is supported. Verify both orders of arrival and recalculate the choice after the cart or amount changes.
 
 - For combined shop credit and suggested items, show the exact requested wording ending “in shop credits you could put toward these:” for every offered quantity.
+
+- Protect the full beneficiary issuance in the submitted minimum for ordinary and NFT-only purchases. Display the same amount in checkout and review, and offer slippage adjustments only on a verified buyback quote. Replay the SOS purchase as a regression.
+
+- Check token output visibility against the signed minimum as well as the preliminary quote, including a zero preview followed by a positive executable route.

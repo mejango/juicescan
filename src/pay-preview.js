@@ -15,7 +15,7 @@
 import { decodeAbiParameters, formatUnits } from 'viem';
 import { decodePayFailure } from './pay-failure.js';
 import { PAY_QUOTE_FAILED_MESSAGE, PAY_SWAP_QUOTE_FAILED_MESSAGE, prepareUserPay, runUserPay } from './pay-prepare.js';
-import { PAY_DEFAULT_SLIPPAGE_BPS } from './slippage.js';
+import { PAY_DEFAULT_SLIPPAGE_BPS, slippageFloor } from './slippage.js';
 import { getAddress, createPublicClientForChain, el, errMessage, NATIVE_TOKEN } from './component-base.js';
 
 // Format an 18-decimal token count (bigint) for display, trimming to a few significant digits.
@@ -280,7 +280,7 @@ export function prepareCardPay(opts) {
       : undefined,
     slippageBps: opts.slippageBps == null ? PAY_DEFAULT_SLIPPAGE_BPS : BigInt(opts.slippageBps),
   }).then(function (r) {
-    var out = { received: r.preview.beneficiaryTokenCount, reserved: r.preview.reservedTokenCount, minReturnedTokens: r.minReturnedTokens, metadata: r.metadata };
+    var out = { received: r.preview.beneficiaryTokenCount, reserved: r.preview.reservedTokenCount, minReturnedTokens: r.minReturnedTokens, minimumBasis: r.minimumBasis, metadata: r.metadata };
     if (r.payHooks) out.payHooks = r.payHooks;
     if (r.routerConvertsCurrency) out.routerConvertsCurrency = true;
     return r.quoteFailed ? Object.assign(out, { quoteFailed: true, reason: PAY_QUOTE_FAILED_MESSAGE }) : out;
@@ -318,17 +318,28 @@ export function payRouteIsBetter(candidate, current) {
   return !candidate.viaRouter && current && current.viaRouter;
 }
 
-// The route to pay among quoted ones. ran: Map(route -> token count | 'reverted' | null) from running each
-// payable route as the payer, or nothing. A reverting route is dropped while another is left; the counts decide
-// only when every route left has one; otherwise the previews decide (payRouteIsBetter). When nothing is payable
-// the previews' own order keeps the reason to show.
-export function pickPayRoute(routes, ran) {
+// Keep the prepared mint protection when a complete route comparison proves a better executable return.
+function protectSimulatedPay(route, count, slippageBps) {
+  const p = route.preview;
+  if (!p.minimumBasis) return route;
+  let minimum = p.minReturnedTokens;
+  if (p.minimumBasis === 'issuance' && count > minimum) minimum = count;
+  if (p.minimumBasis === 'buyback' && count > p.received) {
+    const previousFloor = slippageFloor(p.received, slippageBps);
+    minimum = slippageFloor(count, slippageBps) + (minimum > previousFloor ? minimum - previousFloor : 0n);
+  }
+  return { ...route, preview: { ...p, simulatedTokenCount: count, minReturnedTokens: minimum } };
+}
+
+// Only complete simulation evidence overrides preview ranking. A tie still compares preview, minimum and issuance.
+export function pickPayRoute(routes, ran, slippageBps = PAY_DEFAULT_SLIPPAGE_BPS) {
   var payable = routes.filter(function (route) { return payPreviewScore(route.preview) >= 0n; });
   var live = ran ? payable.filter(function (route) { return ran.get(route) !== 'reverted'; }) : payable;
-  if (!live.length) live = payable;
-  var exact = !!ran && live.every(function (route) { return typeof ran.get(route) === 'bigint'; });
-  return (live.length ? live : routes).reduce(function (best, route) {
-    if (exact && ran.get(route) !== ran.get(best)) return ran.get(route) > ran.get(best) ? route : best;
+  if (live.length && ran && live.every(function (route) { return typeof ran.get(route) === 'bigint'; })) {
+    const bestCount = live.reduce((best, route) => ran.get(route) > best ? ran.get(route) : best, 0n);
+    live = live.filter(route => ran.get(route) === bestCount).map(route => protectSimulatedPay(route, bestCount, slippageBps));
+  }
+  return (live.length ? live : payable.length ? payable : routes).reduce(function (best, route) {
     return payRouteIsBetter(route, best) ? route : best;
   });
 }
@@ -348,5 +359,5 @@ export async function bestPayRoute(routes, payment) {
       minReturnedTokens: BigInt(route.preview.minReturnedTokens || 0), metadata: route.preview.metadata || '0x',
     }, payment.payer));
   }));
-  return pickPayRoute(routes, ran);
+  return pickPayRoute(routes, ran, payment.slippageBps == null ? PAY_DEFAULT_SLIPPAGE_BPS : BigInt(payment.slippageBps));
 }
