@@ -30,6 +30,7 @@ vi.mock('../src/pay-preview.js', async (original) => ({
   bestPayRoute: (await original()).bestPayRoute,
   computePayPreview: () => new Promise(() => {}),
   prepareCardPay: (...args) => h.prepare(...args),
+  formatTokenMinimum: (await original()).formatTokenMinimum,
   formatTokenCount: (value) => String(value),
   renderRoutingTag: () => document.createElement('span'),
   renderAmmSub: () => null,

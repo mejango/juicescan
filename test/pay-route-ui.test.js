@@ -63,6 +63,7 @@ vi.mock('../src/pay-preview.js', async (original) => ({
   bestPayRoute: (await original()).bestPayRoute,
   computePayPreview: payState.preview,
   prepareCardPay: payState.prepare,
+  formatTokenMinimum: (await original()).formatTokenMinimum,
   formatTokenCount: value => String(value),
   renderRoutingTag: () => Object.assign(document.createElement('span'), { className: 'pay-routing-tag' }),
   renderAmmSub: () => null,
@@ -198,6 +199,22 @@ describe('pay route trust boundary', () => {
       spenderAddr: null,
     });
     expect(request.args).toEqual([7n, NATIVE, 10n ** 18n, BENEFICIARY, 118n, '', '0xaa']);
+  });
+
+  it('shows a simulated issuance minimum in the standalone pay form and its reviewed payment', async () => {
+    const full = 100n * 10n ** 18n;
+    payState.prepare.mockResolvedValue({ ...quote(0n), simulatedTokenCount: full, minReturnedTokens: full, minimumBasis: 'issuance' });
+    const component = renderPayComponent();
+    document.body.appendChild(component);
+    const amount = component.querySelector('.pay-amount-input');
+    amount.value = '2'; amount.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.waitFor(() => expect(component.querySelector('.pay-you-get').textContent).toContain('get: 100 tokens'));
+    component.querySelector('.pay-btn').click();
+    await vi.waitFor(() => expect(payState.execute).toHaveBeenCalledOnce());
+    const tx = payState.execute.mock.calls[0][0];
+    expect(tx.args[4]).toBe(full);
+    expect(tx.confirmSummary.rows).toContainEqual(['You get', '100 tokens']);
+    expect(tx.confirmSummary.rows.some(([label]) => label === 'Minimum')).toBe(false);
   });
 
   it('reads the routing tag for the prepared metadata, and shows none when that read fails', async () => {

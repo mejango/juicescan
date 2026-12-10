@@ -16,6 +16,10 @@ import { amountErrorText } from './encoding.js';
 import { decodePayFailure, payFailureMessage } from './pay-failure.js';
 import { computePayPreview, prepareCardPay, formatTokenCount, formatTokenMinimum, renderRoutingTag, renderAmmSub, bestPayRoute } from './pay-preview.js';
 
+function formattedBeneficiaryTokens(preview) {
+  return preview.minimumBasis === 'issuance' ? formatTokenMinimum(preview.minReturnedTokens) : formatTokenCount(preview.simulatedTokenCount ?? preview.received);
+}
+
 export var payAbi = [{
   type: 'function', name: 'pay', stateMutability: 'payable',
   inputs: [
@@ -550,7 +554,7 @@ export function renderPayComponent() {
       var p = route.preview;
       state.phase = 'ready';
       state.preview = (!p || p.unavailable) ? null : {
-        beneficiaryTokens: formatTokenCount(p.simulatedTokenCount ?? p.received), minimumBasis: p.minimumBasis,
+        beneficiaryTokens: formattedBeneficiaryTokens(p), minimumBasis: p.minimumBasis,
         reservedTokens: formatTokenCount(p.reserved),
         routing: labels ? labels.routing : null,
         amm: labels ? labels.amm : null,
@@ -642,7 +646,7 @@ export function renderPayComponent() {
         var prior = state.preview && state.preview.route && sameAddress(state.preview.route.address, route.address)
           && state.preview.metadata === route.preview.metadata ? state.preview : null;
         state.preview = {
-          beneficiaryTokens: formatTokenCount(route.preview.simulatedTokenCount ?? route.preview.received), minimumBasis: route.preview.minimumBasis,
+          beneficiaryTokens: formattedBeneficiaryTokens(route.preview), minimumBasis: route.preview.minimumBasis,
           reservedTokens: formatTokenCount(route.preview.reserved),
           routing: prior ? prior.routing : null,
           amm: prior ? prior.amm : null,
@@ -673,7 +677,7 @@ export function renderPayComponent() {
         describeFailure: function (error) { var failure = decodePayFailure(error); return failure && payFailureMessage(failure, route.preview.minimumBasis); },
         confirmSummary: { action: 'Pay project #' + String(reviewed.projectId), rows: [
           ['Paying', reviewed.amountText + ' ' + reviewed.symbol],
-          [route.preview.minimumBasis === 'issuance' ? 'You get' : 'You get about', formatTokenCount(route.preview.simulatedTokenCount ?? route.preview.received) + ' tokens' + (route.preview.reserved ? ' (' + formatTokenCount(route.preview.reserved) + ' reserved for the project)' : '')],
+          [route.preview.minimumBasis === 'issuance' ? 'You get' : 'You get about', formattedBeneficiaryTokens(route.preview) + ' tokens' + (route.preview.reserved ? ' (' + formatTokenCount(route.preview.reserved) + ' reserved for the project)' : '')],
           route.preview.minimumBasis === 'issuance' ? null : ['Minimum', formatTokenMinimum(route.preview.minReturnedTokens) + ' tokens: fails if you receive less'],
           ['To', beneficiary],
           reviewed.memo ? ['Memo', reviewed.memo] : null,
