@@ -10739,9 +10739,9 @@ export function renderPayCard(project, cart) {
       var line = el('div', 'paybox-conv paybox-shop-credits');
       line.textContent = credit + ' of shop credits';
       anchor.replaceWith(line);
-      offer?.then(function (options) {
-        if (!options || !feedback.contains(options.heading) || line.parentNode !== feedback) return;
-        options.heading.textContent = 'Keep ' + credit + ' in shop credit or put it toward ' + (options.count === 1 ? 'this item.' : 'these items.');
+      offer?.then(function (heading) {
+        if (!heading || !feedback.contains(heading) || line.parentNode !== feedback) return;
+        heading.textContent = credit + ' in shop credits you could put toward these:';
         line.remove(); label?.remove();
       });
     });
@@ -10867,7 +10867,7 @@ export function renderPayCard(project, cart) {
         if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');
       });
       slot.hidden = false;
-      return { heading: heading, count: suggestion.count };
+      return heading;
     });
   }
 
