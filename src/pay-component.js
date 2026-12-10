@@ -13,8 +13,8 @@ import {
 import { projectDiscovery } from './project-discovery.js';
 import { chainNameFor, equivalentTokenAddress } from './chain.js';
 import { amountErrorText } from './encoding.js';
-import { decodePayFailure } from './pay-failure.js';
-import { computePayPreview, prepareCardPay, formatTokenCount, renderRoutingTag, renderAmmSub, bestPayRoute } from './pay-preview.js';
+import { decodePayFailure, payFailureMessage } from './pay-failure.js';
+import { computePayPreview, prepareCardPay, formatTokenCount, formatTokenMinimum, renderRoutingTag, renderAmmSub, bestPayRoute } from './pay-preview.js';
 
 export var payAbi = [{
   type: 'function', name: 'pay', stateMutability: 'payable',
@@ -377,7 +377,7 @@ export function renderPayComponent() {
     var youGetText = el('span');
 
     if (state.preview && state.preview.beneficiaryTokens) {
-      youGetText.textContent = ' get: ' + state.preview.beneficiaryTokens + ' tokens';
+      youGetText.textContent = (state.preview.minimumBasis === 'issuance' ? ' get: ' : ' get about ') + state.preview.beneficiaryTokens + ' tokens';
     } else if (state.phase === 'previewing') {
       youGetText.textContent = ' get: loading…';
     } else {
@@ -550,7 +550,7 @@ export function renderPayComponent() {
       var p = route.preview;
       state.phase = 'ready';
       state.preview = (!p || p.unavailable) ? null : {
-        beneficiaryTokens: formatTokenCount(p.received),
+        beneficiaryTokens: formatTokenCount(p.simulatedTokenCount ?? p.received), minimumBasis: p.minimumBasis,
         reservedTokens: formatTokenCount(p.reserved),
         routing: labels ? labels.routing : null,
         amm: labels ? labels.amm : null,
@@ -642,7 +642,7 @@ export function renderPayComponent() {
         var prior = state.preview && state.preview.route && sameAddress(state.preview.route.address, route.address)
           && state.preview.metadata === route.preview.metadata ? state.preview : null;
         state.preview = {
-          beneficiaryTokens: formatTokenCount(route.preview.received),
+          beneficiaryTokens: formatTokenCount(route.preview.simulatedTokenCount ?? route.preview.received), minimumBasis: route.preview.minimumBasis,
           reservedTokens: formatTokenCount(route.preview.reserved),
           routing: prior ? prior.routing : null,
           amm: prior ? prior.amm : null,
@@ -670,11 +670,11 @@ export function renderPayComponent() {
         holdLegacyTargets: payRouteCandidates(reviewed.chainId).map(function (candidate) { return candidate.address; }),
         assertWriteState: function () { if (!unchanged()) throw new Error(CHANGED); },
         // The confirm dialog shows why a pay reverted, when the revert says.
-        describeFailure: function (error) { var failure = decodePayFailure(error); return failure && failure.message; },
+        describeFailure: function (error) { var failure = decodePayFailure(error); return failure && payFailureMessage(failure, route.preview.minimumBasis); },
         confirmSummary: { action: 'Pay project #' + String(reviewed.projectId), rows: [
           ['Paying', reviewed.amountText + ' ' + reviewed.symbol],
-          [BigInt(route.preview.minReturnedTokens) < BigInt(route.preview.received) ? 'You get about' : 'You get', formatTokenCount(route.preview.received) + ' tokens' + (route.preview.reserved ? ' (' + formatTokenCount(route.preview.reserved) + ' reserved for the project)' : '')],
-          ['Minimum', formatTokenCount(route.preview.minReturnedTokens) + ' tokens: fails if you receive less'],
+          [route.preview.minimumBasis === 'issuance' ? 'You get' : 'You get about', formatTokenCount(route.preview.simulatedTokenCount ?? route.preview.received) + ' tokens' + (route.preview.reserved ? ' (' + formatTokenCount(route.preview.reserved) + ' reserved for the project)' : '')],
+          route.preview.minimumBasis === 'issuance' ? null : ['Minimum', formatTokenMinimum(route.preview.minReturnedTokens) + ' tokens: fails if you receive less'],
           ['To', beneficiary],
           reviewed.memo ? ['Memo', reviewed.memo] : null,
         ].filter(Boolean) },

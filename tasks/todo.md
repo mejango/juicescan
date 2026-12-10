@@ -790,3 +790,20 @@ All 114 checkout tests passed. Controlled payment and stock reads verified both 
 ### Review
 
 All 114 checkout tests passed, including both quote arrival orders and single- and multi-unit offers after amount or cart changes.
+
+## Plan refinement
+
+- **Objective:** Protect 100% of quoted beneficiary issuance when an ordinary or NFT payment does not use a buyback. Apply market slippage only when a buyback affects the return, with matching checkout, review and audit wording.
+- **System fit:** The project and component pay interfaces share the native prepareUserPay mirror. Its minimum feeds calldata, and the quote basis must also reach the project review, labels and retry affordance. Center's published pointer delivers this static client.
+- **Reuse and simplicity:** Follow the upstream SDK's verified minimumBasis decisions and existing pool-spec parsing, metadata and quote error paths. Use this same prepared result throughout the interface and never recompute a minimum in a view.
+- **Evidence and unknowns:** Ethereum project 13's successful 0.01 ETH, tier 1 payment issued exactly 100 GLAMSTERDAMNED. Existing preparation currently floors the no-buyback terminal output. Routers and undecodable buyback specs require separate evidence and current failure semantics.
+- **Verification:** Check plain, SOS NFT, no-op and actual buybacks, router conversions, failed reads, quote retry, signed calldata and review. Run the native suite, release CI and bundle checks; verify immutable publication and public Center routing without a real payment.
+- **Resource budget:** Work from clean main, keep the native SDK mirror and its focused vectors, reuse the distribution build and pin tools, and coordinate one verified Center pointer update.
+
+- [x] Align native payment preparation and examples with the upstream policy.
+- [x] Verify checkout presentation and unsigned terminal calldata.
+- [ ] Pass release gates and verify publication.
+
+### Review
+
+The Ethereum pre-transaction state at block 26,601,408 reproduced the SOS tier 1 purchase. The historical transaction required 99 GLAMSTERDAMNED. With the updated client, the same purchase required 100 and returned 100 in an eth_call simulation. On all 139 recorded preparation vectors, amounts, basis, metadata and refusal outcomes matched the independent SDK revision 743b34f. The mounted checkout distinguished 100 issued tokens from a 99-token market minimum through the review and wallet request. The same mounted entry displayed and sent 100 when a two-route execution proved the return after both initial previews showed zero.

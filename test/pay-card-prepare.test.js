@@ -14,7 +14,7 @@ describe('pay card payment preparation', () => {
     h.prepareUserPay.mockResolvedValueOnce({
       metadata: '0xabcd',
       preview: { beneficiaryTokenCount: 990n, reservedTokenCount: 0n },
-      minReturnedTokens: 980n,
+      minReturnedTokens: 980n, minimumBasis: 'buyback',
     });
     const prepared = await prepareCardPay({
       chainId: 8453, terminal, projectId: 6n, token, amount: 25_000_000n, beneficiary: undefined,
@@ -25,7 +25,7 @@ describe('pay card payment preparation', () => {
     expect(args).toMatchObject({ chainId: 8453, terminal, projectId: 6n, token, amount: 25_000_000n, slippageBps: 100n });
     expect(args.beneficiary).toBe('0x000000000000000000000000000000000000dEaD');
     expect(args.tiers).toEqual({ metadataIdTarget: '0x3333333333333333333333333333333333333333', tierIdsToMint: [4n, 4n], allowOverspending: true });
-    expect(prepared).toEqual({ received: 990n, reserved: 0n, minReturnedTokens: 980n, metadata: '0xabcd' });
+    expect(prepared).toEqual({ received: 990n, reserved: 0n, minReturnedTokens: 980n, minimumBasis: 'buyback', metadata: '0xabcd' });
   });
 
   it("leaves the SDK's 1% tolerance in place when the caller names none", async () => {

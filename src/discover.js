@@ -12,7 +12,7 @@ import { PERMISSION_IDS } from './permission-ids.js';
 import { STICKY_MAX_CRITERIA_WEEKS, checkStickyToken, decodeStickyGroupId, isStickySplit, stickyDistributorAddress, stickyGroupFromFields, stickyRecipientLabel, stickySplitsProblem } from './sticky.js';
 import { boundedLogClient, RPC_LOG_WINDOW } from './rpc-logs.js';
 import { MAX_DEFIFA_ACTION_NFTS, defifaPhaseAllowsPay } from './defifa.js';
-import { PAY_MAX_SLIPPAGE_BPS, decodePayFailure, payRetrySlippageBps } from './pay-failure.js';
+import { PAY_MAX_SLIPPAGE_BPS, decodePayFailure, payFailureMessage, payRetrySlippageBps } from './pay-failure.js';
 import { confirmedProjectPayment } from './project-pay-receipt.js';
 import { createHookMetadata, hookMetadataId } from './hook-metadata.js';
 import { readProjectNftIdentity, clearProjectNftIdentity, projectFlavor, projectTokenType, rememberProjectInventory, readProjectNftInventory, isNativeInventory, nativeActionUnavailable, renderNativeInventory, requireGenericInventory } from './nft-inventory.js';
@@ -4944,9 +4944,10 @@ export function payReviewRows(r) {
   // tokens to sit under, or as plain text, they keep a row of their own.
   var under = !!(r.items && r.itemsView && !r.addBalance && r.minimum);
   if (r.items && !under) rows.push(r.itemsView ? ['Items', r.items, r.itemsView] : ['Items', r.items]);
-  if (!r.addBalance && r.minimum) rows.push(under ? ['You get at least', r.minimum, function () {
+  var receiptLabel = r.minimumBasis === 'issuance' ? 'You get' : 'You get at least';
+  if (!r.addBalance && r.minimum) rows.push(under ? [receiptLabel, r.minimum, function () {
     var value = el('span'); value.append(r.minimum, r.itemsView()); return value;
-  }] : ['You get at least', r.minimum]);
+  }] : [receiptLabel, r.minimum]);
   if (r.lands) rows.push(['Lands', r.lands]);
   if (!r.addBalance) rows.push(['Beneficiary', r.beneficiary]);
   if (r.memo && String(r.memo).trim()) rows.push(['Note', String(r.memo).trim()]);
@@ -9758,12 +9759,17 @@ export function payPreviewCanSubmit(phase, preview) {
   try { return BigInt(preview.received) >= 0n; } catch (_) { return false; }
 }
 
+// The winning executable quote may protect tokens that the preliminary preview did not see.
+function payHasBeneficiaryTokens(p) {
+  return toBigInt(p.minReturnedTokens) > 0n || toBigInt(p.received) > 0n;
+}
+
 // Keep zero-issuance payments legitimate without presenting meaningless token output. An unavailable preview stays
 // visible as an error state; a verified zero/zero quote (or an idle ruleset whose weight is 0) hides token issuance.
 export function payTokenOutputVisible(rulesetWeight, phase, preview) {
   if (preview && preview.unavailable) return true;
   if (phase === 'ready' && preview && preview.received != null) {
-    try { return BigInt(preview.received) > 0n || BigInt(preview.reserved || 0n) > 0n; } catch (_) { return true; }
+    try { return payHasBeneficiaryTokens(preview) || BigInt(preview.reserved || 0n) > 0n; } catch (_) { return true; }
   }
   try { return BigInt(rulesetWeight || 0) > 0n; } catch (_) { return true; }
 }
@@ -11020,14 +11026,14 @@ export function renderPayCard(project, cart) {
     var enteredPay = null;
     try { if (state.token && state.amount !== '') enteredPay = parseAmount(state.amount, state.token.decimals == null ? 18 : state.token.decimals); } catch (_) {}
     var hasEnteredPay = enteredPay != null && enteredPay > 0n;
-    var receivedNonZero = p && p.received != null && toBigInt(p.received) > 0n;
+    var receivedNonZero = p && payHasBeneficiaryTokens(p);
     if (!hasEnteredPay || (state.phase !== 'previewing' && !receivedNonZero && !(p && p.unavailable))) {
       appendReceipt(false, offer);
       return;
     }
 
     var label = el('div', 'paybox-yg-label');
-    label.textContent = 'You get at least';
+    label.textContent = p?.minimumBasis === 'issuance' ? 'You get' : 'You get at least';
     feedback.appendChild(label);
 
     var valRow = el('div', 'paybox-yg-row');
@@ -11150,7 +11156,7 @@ export function renderPayCard(project, cart) {
         // The token's own entry is first, so its reason shows when neither route can be quoted. With a wallet
         // connected, each route is run as the payer and the one that delivers the most wins.
         return bestPayRoute(quoted, { chainId: state.chainId, projectId: pidOn(project, state.chainId), token: state.token.address,
-          amount: amt, beneficiary: getEffectiveAccount(), payer: getEffectiveAccount() }).then(function (route) { return route.preview; });
+          amount: amt, beneficiary: getEffectiveAccount(), payer: getEffectiveAccount(), slippageBps: paySlippageBps(amt, getEffectiveAccount()) }).then(function (route) { return route.preview; });
       });
     request.then(function (p) {
       if (gen !== previewGen) return;
@@ -11416,7 +11422,7 @@ export function renderPayCard(project, cart) {
       shopHook: creditShop ? creditShop.hook : null, items: receiptItems,
       pricing: creditPricing && creditPricing.currency != null && creditPricing.decimals != null && creditPricing.symbol ? creditPricing : null,
     };
-    var sendOpts = { addBalance: addBalance, clearCartOnSuccess: tierIds.length > 0, slippageBps: reviewedSlippage, receipt: payReceipt,
+    var sendOpts = { addBalance: addBalance, clearCartOnSuccess: tierIds.length > 0, minimumBasis: reviewedPreview?.minimumBasis, slippageBps: reviewedSlippage, receipt: payReceipt,
       retryWithSlippage: function (bps) {
         if (!requirePayInputs()) return;
         schedulePreview();
@@ -11486,7 +11492,7 @@ export function renderPayCard(project, cart) {
     } else {
       confirmArgs.beneficiary = beneficiary;
       confirmArgs.minReturnedTokens = minTokens.toString() + (minTokens > 0n
-        ? ' (' + formatTokenCount(minTokens) + ' ' + sym + ', ' + (reviewedSlippage / 100) + '% allowed decrease)'
+        ? ' (' + formatTokenMinimum(minTokens) + ' ' + sym + (reviewedPreview.minimumBasis === 'buyback' ? ', ' + (reviewedSlippage / 100) + '% allowed decrease on the buyback quote' : '') + ')'
         : '');
     }
     confirmArgs.memo = reviewedMemo;
@@ -11513,7 +11519,7 @@ export function renderPayCard(project, cart) {
       args: confirmArgs,
       summary: { action: addBalance ? 'Add to balance' : 'Pay', rows: payReviewRows({
         amount: human, chain: chainName, addBalance: addBalance,
-        minimum: addBalance ? null : formatTokenCount(minTokens) + ' ' + sym,
+        minimum: addBalance ? null : formatTokenMinimum(minTokens) + ' ' + sym, minimumBasis: reviewedPreview?.minimumBasis,
         items: tierIds.length ? confirmArgs.items : null,
         itemsView: tierIds.length ? function () { return renderPayReviewItems(reviewedItemArt); } : null,
         lands: confirmArgs.landsOnChain || null,
@@ -11635,14 +11641,14 @@ export function renderPayCard(project, cart) {
         // The revert's own reason when known; a shortfall offers a looser minimum and a fresh quote. A wallet
         // rejection is the payer's answer, never a shortfall, whatever data its error carries.
         var failure = add || (meta && meta.userRejected) ? null : decodePayFailure(meta && meta.error);
-        if (failure) m = failure.message;
+        if (failure) m = payFailureMessage(failure, opts.minimumBasis);
         // A mined revert's cause is not knowable from its receipt: quote and simulate it again, and show that reason.
         var mined = !add && !!(meta && meta.error && meta.error.onchainRevert);
         if (mined) m = 'The payment reverted.';
         status.className = 'paybox-status error'; status.textContent = m;
-        var retryBps = add || !opts.retryWithSlippage ? null : payRetrySlippageBps(failure, BigInt(opts.slippageBps));
+        var retryBps = add || opts.minimumBasis !== 'buyback' || !opts.retryWithSlippage ? null : payRetrySlippageBps(failure, BigInt(opts.slippageBps));
         if (retryBps != null) retryBps = Number(retryBps);
-        if (confirmCtx && mined && opts.retryWithSlippage) {
+        if (confirmCtx && opts.retryWithSlippage && (mined || (opts.minimumBasis !== 'buyback' && failure?.reason === 'TERMINAL_UNDER_MIN'))) {
           confirmCtx.retry(m, null, 'Review again', function () { opts.retryWithSlippage(opts.slippageBps); });
         } else if (confirmCtx && retryBps != null) {
           var slip = slippageControl(function () { return retryBps; }, function (bps) { retryBps = bps; }, Number(PAY_MAX_SLIPPAGE_BPS));

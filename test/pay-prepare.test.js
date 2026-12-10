@@ -79,12 +79,13 @@ const byName = (name) => {
 };
 const prepared = golden.cases.filter((c) => c.fn === 'prepareUserPay');
 
-describe('prepareUserPay matches the SDK 557a9fc golden vectors', () => {
+describe('prepareUserPay preserves recorded routes and protects full issuance', () => {
   it('replays every recorded scenario with identical results and identical reads, and never touches a wallet', async () => {
     const request = vi.fn();
     window.ethereum = { request };
     globalThis.ethereum = window.ethereum;
     expect(golden.sdkCommit).toBe('557a9fc');
+    expect(golden.minimumPolicyCommit).toBe('743b34f');
     expect(golden.cases.some((c) => c.sdkOutput), 'no recorded divergence from the SDK').toBe(false);
     expect(golden.cases.length).toBeGreaterThan(110);
     // Additional display evidence for Juicescan. The recorded transaction payloads and read order stay exact.
@@ -103,6 +104,20 @@ describe('prepareUserPay matches the SDK 557a9fc golden vectors', () => {
     expect(request).not.toHaveBeenCalled();
     delete window.ethereum;
     delete globalThis.ethereum;
+  });
+
+  it('protects the complete SOS tier 1 issuance in the terminal request, even with a custom tolerance', async () => {
+    const observed = JSON.parse(readFileSync(join(process.cwd(), 'test/fixtures/sos-pay-issuance.json'), 'utf8'), revive);
+    const client = { readContract: async ({ address, functionName }) => {
+      const read = observed.reads.find(row => row.contract.toLowerCase() === address.toLowerCase() && row.functionName === functionName);
+      if (!read) throw new Error('Unrecorded SOS read ' + functionName);
+      return read.result;
+    } };
+    const result = await prepareUserPay(client, { ...observed.defs, slippageBps: 4950n });
+    const full = 100n * 10n ** 18n;
+    expect(result).toMatchObject({ minimumBasis: 'issuance', minReturnedTokens: full, preview: { beneficiaryTokenCount: full }, payHooks: ['0x62d31E021649E0Bd229df1699a6a7058E0cFb705'] });
+    const request = buildPayTx({ ...observed.defs, ...result, memo: 'I believe' });
+    expect(request.args).toEqual([13n, observed.defs.token, 10n ** 16n, observed.defs.beneficiary, full, 'I believe', result.metadata]);
   });
 
   it('keeps a proved router conversion when the downstream buyback falls back to minting', async () => {
@@ -176,7 +191,24 @@ describe('prepareUserPay matches the SDK 557a9fc golden vectors', () => {
     // 1150 tokens quoted, 1% off: 1138.5 tokens, carried as the metadata minimum and the terminal minimum.
     expect(c.output.minReturnedTokens).toBe(1_138_500_000_000_000_000_000n);
     expect(c.output.metadata.slice(2 + 64 * 3, 2 + 64 * 4)).toBe(1_138_500_000_000_000_000_000n.toString(16).padStart(64, '0'));
-    expect(byName('buyback quote below mint keeps the mint path').output.minReturnedTokens).toBe(989_999_999_999_999_999_998n);
+    expect(byName('buyback quote below mint keeps the mint path').output.minReturnedTokens).toBe(1_000_000_000_000_000_000_000n);
+  });
+
+  it.each([1142n, 1151n])('retains a stronger hook floor or refuses an active swap below it (%s)', async tokenFloor => {
+    const c = byName('buyback route chosen, slippage 100');
+    const base = strictClient(c.reads, []), floor = tokenFloor * 10n ** 18n;
+    const reads = Object.keys(c.reads).filter(k => k.includes('|previewPayFor|')).map(k => c.reads[k]);
+    let previews = 0;
+    const client = { ...base, readContract: async args => {
+      if (args.functionName !== 'previewPayFor') return base.readContract(args);
+      const [ruleset, received, reserved, specs] = reads[previews++];
+      return [ruleset, received, reserved, specs.map(s => ({ ...s,
+        metadata: s.metadata.slice(0, 130) + floor.toString(16).padStart(64, '0') + s.metadata.slice(194),
+      }))];
+    } };
+    const result = prepareUserPay(client, { ...c.input, slippageBps: 500n });
+    if (tokenFloor > 1150n) await expect(result).rejects.toBeInstanceOf(PaySwapQuoteFailedError);
+    else await expect(result).resolves.toMatchObject({ minimumBasis: 'buyback', minReturnedTokens: floor });
   });
 
   it('refuses a swap that lost a read, never a fallback minimum, which can be zero', async () => {
@@ -204,20 +236,20 @@ describe('prepareUserPay matches the SDK 557a9fc golden vectors', () => {
   it('keeps the mint minimum, unflagged, when the pool cannot fill or the hook rejects the quoted minimum', () => {
     for (const name of ['buyback pool cannot fill keeps the mint minimum', 'quoted preview rejects the minimum', 'router conversion pool cannot fill']) {
       const c = byName(name);
-      expect(c.output.minReturnedTokens, name).toBe(989_999_999_999_999_999_998n);
+      expect(c.output.minReturnedTokens, name).toBe(1_000_000_000_000_000_000_000n);
       expect(c.output.quoteFailed, name).toBeUndefined();
     }
-    expect(byName('buyback pool cannot fill with a tiny mint entitlement').output.$name).toBe('PaySwapQuoteFailedError');
+    expect(byName('buyback pool cannot fill with a tiny mint entitlement').output.minReturnedTokens).toBe(2n);
     expect(byName('buyback quote fails with data that is not a revert').output.$name).toBe('PaySwapQuoteFailedError');
   });
 
   it("requires what minting the router's quoted conversion issues when the project has no buyback hook", () => {
-    // 950 tokens minted on the quoted conversion, 1% off; the router's floor would mint 900.
+    // 950 tokens minted on the quoted conversion; the router's floor would mint 900.
     for (const name of ['no buyback hook, router registry mints the quoted conversion', 'no buyback hook, registry routes through the gateway', 'no buyback hook, paid to the gateway', 'no buyback hook, conversion on a V3 pool']) {
-      expect(byName(name).output.minReturnedTokens, name).toBe(940_500_000_000_000_000_000n);
+      expect(byName(name).output.minReturnedTokens, name).toBe(950_000_000_000_000_000_000n);
     }
     for (const name of ['no buyback hook, gateway to another router', 'no buyback hook, another terminal', 'no buyback hook, two accepted tokens', 'no buyback hook, two terminals', 'no buyback hook, native into wrapped native', 'no buyback hook, project token cashed out first', 'no buyback hook, conversion pool cannot fill', 'no buyback hook, chain with no router']) {
-      expect(byName(name).output, name).toMatchObject({ minReturnedTokens: 891_000_000_000_000_000_000n });
+      expect(byName(name).output, name).toMatchObject({ minReturnedTokens: 900_000_000_000_000_000_000n });
       expect(byName(name).output.quoteFailed, name).toBeUndefined();
     }
   });
@@ -274,12 +306,23 @@ describe('prepareUserPay matches the SDK 557a9fc golden vectors', () => {
     await expect(prepareUserPay(malformed, c.input)).rejects.toThrow(PAY_SWAP_QUOTE_FAILED_MESSAGE);
   });
 
-  it('never sends a swap with a zero mint-path minimum, even when no read failed', async () => {
+  it('keeps a tiny positive fallback without rounding away its last units', async () => {
     const c = byName('quote failure with a tiny mint entitlement');
     const base = strictClient(c.reads, []);
     const otherPool = { currency0: '0x0000000000000000000000000000000000000000', currency1: '0x9999999999999999999999999999999999999999', fee: 1, tickSpacing: 1, hooks: '0x0000000000000000000000000000000000000000' };
     const noPool = { ...base, readContract: async (p) => (p.functionName === 'poolKeyOf' ? otherPool : p.functionName === 'accountingContextsOf' ? [] : base.readContract(p)) };
-    await expect(prepareUserPay(noPool, c.input)).rejects.toThrow(PAY_SWAP_QUOTE_FAILED_MESSAGE);
+    await expect(prepareUserPay(noPool, c.input)).resolves.toMatchObject({ minimumBasis: 'buyback-fallback', minReturnedTokens: 2n });
+    const empty = { ...noPool, readContract: async args => {
+      const result = await noPool.readContract(args);
+      if (args.functionName !== 'previewPayFor') return result;
+      const [ruleset, received, reserved, specs] = result;
+      return [ruleset, received, reserved, specs.map(s => {
+        const words = s.metadata.slice(2).match(/.{64}/g);
+        words[1] = words[5] = '0'.repeat(64); // no amount to mint with and no tokens without the hook
+        return { ...s, metadata: '0x' + words.join('') };
+      })];
+    } };
+    await expect(prepareUserPay(empty, c.input)).rejects.toThrow(PAY_SWAP_QUOTE_FAILED_MESSAGE);
   });
 
   it('builds the same pay transaction the SDK does, with the terminal ABI from the registry', () => {

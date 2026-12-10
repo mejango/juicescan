@@ -10,7 +10,7 @@ vi.mock('../src/component-base.js', async original => ({ ...await original(),
   getAccount: () => runtime.account, getEffectiveAccount: () => runtime.account, getViewAs: () => null, isSafeConnected: () => false,
   executeTransaction: runtime.execute, invokeWallet: (...args) => walletInvocationFor(runtime)(...args),
   getWalletClient: () => runtime.wallet,
-  createPublicClientForChain: chainId => ({ readContract: call => runtime.contractRead({ ...call, fixtureChainId: Number(chainId) }), getBalance: async () => 10n ** 21n, getCode: async () => runtime.code, getBlock: async () => ({ timestamp: 1_800_000_000n }) }) }));
+  createPublicClientForChain: chainId => ({ simulateContract: runtime.simulate, readContract: call => runtime.contractRead({ ...call, fixtureChainId: Number(chainId) }), getBalance: async () => 10n ** 21n, getCode: async () => runtime.code, getBlock: async () => ({ timestamp: 1_800_000_000n }) }) }));
 import { getAddress } from '../src/abi-registry.js';
 import { buildUserPayMetadata, PAY_QUOTE_FAILED_MESSAGE, PAY_SWAP_QUOTE_FAILED_MESSAGE } from '../src/pay-prepare.js';
 import { hookMetadataId } from '../src/hook-metadata.js';
@@ -28,13 +28,13 @@ const deferred = () => { let resolve, reject; const promise = new Promise((a, b)
 // The indexer answers without tier metadata at once. A thrown network error would sit through Bendystraw's
 // 250+750 ms retry backoff, the whole default waitFor budget, before the shop renders from chain.
 const noIndexer = async () => new Response('{}', { status: 404 });
-const prepared = (metadata, minReturnedTokens) => ({ metadata, minReturnedTokens, preview: { beneficiaryTokenCount: minReturnedTokens + 10n, reservedTokenCount: 0n } });
+const prepared = (metadata, minReturnedTokens) => ({ metadata, minReturnedTokens, minimumBasis: 'buyback', preview: { beneficiaryTokenCount: minReturnedTokens + 10n, reservedTokenCount: 0n } });
 
 beforeEach(() => {
   document.body.innerHTML = ''; vi.unstubAllGlobals();
   runtime.wallet = { getChainId: async () => 8453, signTypedData: runtime.sign };
   contexts = [{ token: NATIVE, decimals: 18, currency: 61166 }]; terminals = [terminal];
-  runtime.parse = null;
+  runtime.parse = null; runtime.simulate = undefined;
   runtime.code = '0x'; runtime.entryAllowance = 0n; // a plain wallet that has approved Permit2, and no pay entry
   runtime.prepare.mockReset(); runtime.execute.mockReset(); runtime.sign.mockReset(); runtime.inventory.mockReset().mockResolvedValue(null);
   runtime.contractRead.mockReset().mockImplementation(async call => {
@@ -102,6 +102,48 @@ it('sends prepareUserPay metadata and minimum to the terminal for exactly the re
   // One hold per payment to the project, and the previous build's per-route holds still refuse a second send.
   expect(tx.holdScope).toBe('project-601');
   expect(tx.holdLegacyTargets).toEqual([terminal, registry]);
+});
+
+it.each([
+  ['issuance', 100n, 'You get'],
+  ['buyback', 99n, 'You get at least'],
+])('keeps the %s amount consistent through checkout, review and the wallet request', async (minimumBasis, minimum, label) => {
+  const unit = 10n ** 18n;
+  runtime.prepare.mockResolvedValue({ metadata: '0xab', minReturnedTokens: minimum * unit, minimumBasis,
+    preview: { beneficiaryTokenCount: 100n * unit, reservedTokenCount: 0n } });
+  await card(713); type('0.01');
+  await quoted(minimum + ' tokens');
+  expect(document.querySelector('.paybox-yg-label').textContent).toBe(label);
+  await review();
+  const dialog = document.querySelector('dialog[open]');
+  expect(dialog.textContent).toContain(label + ': ' + minimum + ' tokens');
+  if (minimumBasis === 'issuance') expect(dialog.textContent).not.toContain('allowed decrease');
+  confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const call = runtime.execute.mock.lastCall[0];
+  expect(call.args).toEqual([713n, NATIVE, 10n ** 16n, runtime.account, minimum * unit, '', '0xab']);
+  if (minimumBasis === 'issuance') {
+    call.onError('Execution reverted.', { error: underMin(99n * unit, 100n * unit) });
+    expect(reviewAgainButton()).toBeTruthy();
+    expect(document.querySelector('.pay-retry-slippage')).toBeNull();
+    expect(dialog.textContent).toContain('Get a fresh quote');
+  }
+});
+
+it('shows and signs the positive issuance proved by execution when the initial previews returned zero', async () => {
+  const full = 100n * 10n ** 18n;
+  terminals = [terminal, registry];
+  runtime.prepare.mockResolvedValue({ metadata: '0xaa', minReturnedTokens: 0n, minimumBasis: 'issuance',
+    preview: { beneficiaryTokenCount: 0n, reservedTokenCount: 0n } });
+  runtime.simulate = async ({ address }) => ({ result: address === registry ? full : 0n });
+  await card(714); type('0.01');
+  await quoted('100 tokens');
+  expect(document.querySelector('.paybox-yg-label').textContent).toBe('You get');
+  await review();
+  expect(document.querySelector('dialog[open]').textContent).toContain('You get: 100 tokens');
+  confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  expect(runtime.execute.mock.lastCall[0]).toMatchObject({ address: registry, args: [714n, NATIVE, 10n ** 16n, runtime.account, full, '', '0xaa'] });
 });
 
 it('shows a zero floor when the quote previews tokens but the terminal guarantees zero', async () => {
@@ -407,7 +449,7 @@ it('says why a payment fell short and re-quotes it with the tolerance the payer 
   await card(611); type('1'); await quoted('900');
   await review(); confirmButton().click();
   await vi.waitFor(() => expect(reviewAgainButton()).toBeTruthy());
-  expect(document.querySelector('.tx-confirm-status').textContent).toBe('This payment would get fewer tokens than your minimum, so lower your minimum or try again.');
+  expect(document.querySelector('.tx-confirm-status').textContent).toBe('This payment would return fewer tokens than your reviewed minimum.');
   // 1% plus the 2.3% shortfall, rounded up to a half percent.
   const custom = document.querySelector('.pay-retry-slippage input');
   expect(custom.value).toBe('3.5');

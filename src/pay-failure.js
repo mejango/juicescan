@@ -1,7 +1,7 @@
 // src/pay-failure.js
 // Why a payment reverted, decoded from revert data or a viem-typed error, and the slippage retry step.
 // Lean mirror of nana-sdk-core 3.4.1 v6/executionErrors.ts (decodePayFailure, payRetrySlippageBps, matchKnownRevert);
-// test/fixtures/sdk-3.4.1/pay-failure.json pins identical output.
+// Recorded vectors use that baseline with the route-neutral reviewed-minimum message from SDK 743b34f.
 
 import { decodeAbiParameters, encodeAbiParameters, isAddress, keccak256, maxUint256 } from 'viem';
 /** Nonempty hex: revert data, well formed or not, even short of a selector. */
@@ -63,7 +63,7 @@ const KNOWN_REVERTS = [
         params: ["uint256", "uint256"],
         shortfall: [0, 1],
         adjustable: "minimum",
-        message: "This payment would get fewer tokens than your minimum, so lower your minimum or try again.",
+        message: "This payment would return fewer tokens than your reviewed minimum.",
         zeroMessage: NO_TOKENS_MESSAGE,
     },
     {
@@ -329,6 +329,12 @@ export function decodePayFailure(error) {
         ...(!zeroFill && known.adjustable ? { adjustable: known.adjustable } : {}),
         message: (zeroFill && known.zeroMessage) || known.message,
     };
+}
+export function payFailureMessage(failure, minimumBasis) {
+    if (minimumBasis !== 'buyback' && failure.reason === 'TERMINAL_UNDER_MIN') {
+        return "This payment would return fewer tokens than quoted. Get a fresh quote and review again.";
+    }
+    return failure.message;
 }
 /**
  * The most tolerance {@link payRetrySlippageBps} offers: 49.5%, so a
