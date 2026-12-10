@@ -166,9 +166,12 @@ export function markdownTools(area, key) {
     b.type = 'button'; b.className = 'create-chip'; b.textContent = tool[1];
     b.addEventListener('click', function () {
       var edit = applyMarkdown(area.value, area.selectionStart, area.selectionEnd, tool[0]);
+      // Writing a new value scrolls a long textarea to its end; keep the writer where they were.
+      var scrollTop = area.scrollTop;
       area.value = edit.value;
       area.dispatchEvent(new Event('input', { bubbles: true }));
       area.focus(); area.setSelectionRange(edit.start, edit.end);
+      area.scrollTop = scrollTop;
     });
     tools.appendChild(b); buttons.push(b);
   });
