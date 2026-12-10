@@ -681,11 +681,11 @@ The image element has a warm 1px rectangular border and zero padding. Four real-
 
 ## Plan refinement
 
-- **Objective:** Restore the cached-subtab regression check on PR #170 so the shop changes can merge into main after CI.
-- **System fit:** The cached tab restores its route handler before a linked shop item reopens. The check still expects a single-statement branch.
-- **Reuse and simplicity:** Update the existing assertion for the new cached branch and explicitly cover the shop route continuation.
-- **Evidence and unknowns:** CI run 48570980521 passed 3,105 tests and failed one source-text expectation in open-first-views. The recorded assignment still runs before the new item routing.
-- **Verification:** Run the affected suite and let GitHub complete the full pull-request workflow, then verify the merged commit on main.
+- **Objective:** Restore the cached-subtab regression check and native browser harness on PR #170 so the shop changes can merge into main after CI.
+- **System fit:** The cached tab restores its route handler before a linked shop item reopens. The check still expects a single-statement branch. The native browser fixture also intercepts DOM helper imports needed by the shared payment sheet.
+- **Reuse and simplicity:** Update the existing assertion for the new cached branch and explicitly cover the shop route continuation. Restrict the native fixture’s wallet stubs to the native action consumer and retain the real share sheet helpers.
+- **Evidence and unknowns:** CI run 48570980521 passed 3,105 tests and failed one source-text expectation in open-first-views. The recorded assignment still runs before the new item routing. A full local browser run found 12 native-fixture bundling failures caused by missing UI exports.
+- **Verification:** Run the affected unit suites and all four native browser viewports, then let GitHub complete the full pull-request workflow, then verify the merged commit on main.
 - **Resource budget:** Use the pinned local dependencies for the focused check and one remote CI run for integration.
 
 - [x] Update and verify the cached-subtab regression.
@@ -693,3 +693,5 @@ The image element has a warm 1px rectangular border and zero padding. Four real-
 ### Review
 
 The cached-tab assertion checks restoration and the shop route continuation inside the cached branch. The existing inventory navigation test also exercises switching away from a linked item, restoring it and routing to another item. All 30 route and inventory tests passed locally.
+
+- [x] Verified all 12 native browser scenarios at desktop, tablet, mobile, and 320px, including a restored cash-out carrying its transaction kind and hash and offering no payment-sharing action.
