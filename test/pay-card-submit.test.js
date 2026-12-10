@@ -2066,6 +2066,32 @@ it('replaces the review with what the receipt proves, named from the reviewed ch
   expect(openDialogEl()).toBeNull();
 });
 
+it.each(['item', 'amount'])('starts a separate identical purchase when the next %s is edited', async firstEdit => {
+  liveShop(); const cart = makeNftCart();
+  await shopCard(956, cart);
+  type('0.05'); await addFirstItem(); await quoted('0.000000000000000001 tokens');
+  await reviewed(); confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(1));
+  const first = runtime.execute.mock.lastCall[0];
+  first.onStatus('Payment processing', 'pending', { phase: 'receipt', hash: PAID, chainId: 8453 });
+  document.querySelector('.paybox-memo').dispatchEvent(new Event('input'));
+  expect(payStatus()).toContain('Payment processing');
+  first.onSuccess('Confirmed in block 5', done(mined([])));
+  openDialogEl().querySelector('.pay-receipt-actions .ghost').click();
+  expect(payStatus()).toContain('Payment complete');
+
+  if (firstEdit === 'item') await addFirstItem(); else type('0.05');
+  expect(payStatus()).toBe('');
+  if (firstEdit === 'item') type('0.05'); else await addFirstItem();
+  await quoted('0.000000000000000001 tokens');
+  await reviewed();
+  expect(receiptBox()).toBeNull();
+  expect(runtime.execute).toHaveBeenCalledTimes(1);
+  confirmButton().click();
+  await vi.waitFor(() => expect(runtime.execute).toHaveBeenCalledTimes(2));
+  expect(runtime.execute.mock.lastCall[0].args).toEqual(first.args);
+});
+
 it('reads the receipt against the metadata as sent, and leaves out what it cannot prove or name', async () => {
   runtime.sign.mockResolvedValue('0x' + '11'.repeat(65));
   const tx = await directUsdc(602);

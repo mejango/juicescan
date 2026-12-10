@@ -68,7 +68,7 @@ describe('ERC-20 approval finality', () => {
   it('verifies the receipt and allowance at the exact approval block', async () => {
     const calls = [];
     const client = {
-      waitForTransactionReceipt: async () => ({ status: 'success', blockNumber: 123n }),
+      waitForTransactionReceipt: async ({ hash }) => ({ transactionHash: hash, status: 'success', blockNumber: 123n }),
       readContract: async (request) => { calls.push(request); return 50n; },
     };
     await expect(waitForErc20Approval(client, '0xhash', GOOD, GOOD, GOOD, 50n)).resolves.toMatchObject({ blockNumber: 123n });
@@ -76,10 +76,10 @@ describe('ERC-20 approval finality', () => {
   });
 
   it('blocks the follow-on transaction when approval reverted or granted too little', async () => {
-    const reverted = { waitForTransactionReceipt: async () => ({ status: 'reverted', blockNumber: 1n }) };
+    const reverted = { waitForTransactionReceipt: async ({ hash }) => ({ transactionHash: hash, status: 'reverted', blockNumber: 1n }) };
     await expect(waitForErc20Approval(reverted, '0xhash', GOOD, GOOD, GOOD, 1n)).rejects.toThrow(/reverted onchain/i);
     const short = {
-      waitForTransactionReceipt: async () => ({ status: 'success', blockNumber: 2n }),
+      waitForTransactionReceipt: async ({ hash }) => ({ transactionHash: hash, status: 'success', blockNumber: 2n }),
       readContract: async () => 9n,
     };
     await expect(waitForErc20Approval(short, '0xhash', GOOD, GOOD, GOOD, 10n)).rejects.toThrow(/did not grant/i);
@@ -87,6 +87,20 @@ describe('ERC-20 approval finality', () => {
 });
 
 describe('transaction receipt tracking', () => {
+  it.each([
+    ['a different hash', { transactionHash: '0xother' }], ['a missing hash', { transactionHash: null }],
+    ['a missing status', { status: undefined }], ['a pending status', { status: 'pending' }],
+    ['a missing block', { blockNumber: null }], ['a negative block', { blockNumber: -1n }],
+  ])('keeps a receipt with %s from settling the submitted transaction', async (_reason, fields) => {
+    const hash = '0xabcd';
+    const receipt = { transactionHash: hash, status: 'success', blockNumber: 7n };
+    const incomplete = { ...receipt, ...fields };
+    const client = { getTransactionReceipt: async () => incomplete };
+    const wallet = { getChainId: async () => 8453, request: async () => ({ ...receipt, transactionHash: '0xABCD' }) };
+    await expect(waitForTrackedTransactionReceipt(client, hash, wallet, 8453)).resolves.toEqual({ ...receipt, transactionHash: '0xABCD' });
+    await expect(waitForTrackedTransactionReceipt({ waitForTransactionReceipt: async () => incomplete }, hash, null, 8453)).rejects.toThrow(/could not be verified/);
+  });
+
   it('uses a direct mined-receipt lookup instead of waiting on a stuck watcher', async () => {
     const receipt = { status: 'success', blockNumber: 456n, transactionHash: '0xhash' };
     const client = {

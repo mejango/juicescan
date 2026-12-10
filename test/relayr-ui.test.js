@@ -92,7 +92,7 @@ describe('Relayr paid-receipt UI', () => {
   it('normalizes terminal and pending states without treating unknown states as success', () => {
     expect(relayrReceiptStateLabel({ status: { state: 'Success' } })).toEqual({ text: 'Relayr reported success: verifying', kind: 'pending' });
     expect(relayrReceiptStateLabel({ status: { state: 'Completed' } }, true)).toEqual({ text: 'Confirmed', kind: 'ok' });
-    expect(relayrReceiptStateLabel({ status: { state: 'Failed' } })).toEqual({ text: 'Failed', kind: 'err' });
+    expect(relayrReceiptStateLabel({ status: { state: 'Failed' } })).toEqual({ text: 'Relayr reported failure', kind: 'err' });
     expect(relayrReceiptStateLabel({ status: { state: 'Included' } })).toEqual({ text: 'Included', kind: 'pending' });
     expect(relayrReceiptStateLabel(null)).toEqual({ text: 'Waiting for Relayr', kind: 'pending' });
   });
@@ -120,7 +120,7 @@ describe('Relayr paid-receipt UI', () => {
     });
 
     expect(progress).toEqual({ confirmed: 1, failed: 1, pending: 1, total: 3, allFailed: false });
-    expect(panel.querySelector('.relayr-pending-count').textContent).toBe('1/3 reported complete');
+    expect(panel.querySelector('.relayr-pending-count').textContent).toBe('0/3 confirmed');
     expect(panel.querySelectorAll('.relayr-pending-chain')).toHaveLength(3);
     expect([...panel.querySelectorAll('.relayr-pending-chain > span:first-child')].map(node => node.textContent))
       .toEqual(['Base', 'Chain 10', 'Chain 3']);
@@ -131,6 +131,21 @@ describe('Relayr paid-receipt UI', () => {
       expect(link.rel).toContain('noopener');
       expect(link.href).toMatch(/^https:\/\//);
     }
+  });
+
+  it('restores an older compact second-chain record in its submitted slot without trusting saved verification', () => {
+    const panel = document.querySelector('#receipt');
+    const hash = `0x${'32'.repeat(32)}`;
+    renderRelayrReceiptInto(panel, {
+      bundleUuid: 'bundle', expectedCount: 2, chains: [{ id: 1, name: 'Ethereum' }, { id: 8453, name: 'Base' }],
+      expectedTransactions: [{ txUuid: 'first' }, { txUuid: 'second' }],
+      records: [{ tx_uuid: 'second', verifiedOnchain: true, status: { state: 'Success', data: { hash } } }],
+    });
+    const rows = panel.querySelectorAll('.relayr-pending-chain');
+    expect(rows[0].querySelector('a')).toBeNull();
+    expect(rows[1].querySelector('a').href).toContain('basescan.org/tx/' + hash);
+    expect(rows[1].textContent).toContain('verifying');
+    expect(panel.querySelector('.relayr-pending-count').textContent).toBe('0/2 confirmed');
   });
 
   it('supports caller-specific state wording without creating a payment link on unknown chains', () => {

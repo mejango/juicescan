@@ -16,7 +16,7 @@ function harnessSource() {
   if (!harness) {
     harness = esbuild.build({
       stdin: {
-        contents: "import { openModal } from './src/discover.js';\nimport { openCreateFlow, renderStages, __test } from './src/create-flow.js';\nwindow.__jbModalHarness = { openModal: openModal, openCreateFlow: openCreateFlow, renderStages: renderStages, createState: __test.initState };\n",
+        contents: "import { openModal, openTxConfirm } from './src/discover.js';\nimport { waitForTrackedTransactionReceipt } from './src/component-base.js';\nimport { openCreateFlow, renderStages, __test } from './src/create-flow.js';\nwindow.__jbModalHarness = { openModal, openTxConfirm, waitForTrackedTransactionReceipt, openCreateFlow: openCreateFlow, renderStages: renderStages, createState: __test.initState };\n",
         resolveDir: process.cwd(),
         sourcefile: 'e2e-modal-harness.js',
         loader: 'js',
@@ -100,6 +100,46 @@ const canFocus = (page, selector) => page.evaluate(id => {
   node.focus();
   return document.activeElement === node;
 }, selector);
+
+test('a submitted payment stays interactive until its own mined receipt arrives', async ({ page }) => {
+  await openLauncherPage(page);
+  await page.evaluate(() => {
+    const { openTxConfirm, waitForTrackedTransactionReceipt } = window.__jbModalHarness;
+    const hash = '0x' + 'ab'.repeat(32);
+    const mined = { transactionHash: hash, blockNumber: '0x2a', status: '0x1' };
+    const publicClient = { getTransactionReceipt: async () => ({ ...mined, transactionHash: '0x' + 'cd'.repeat(32) }) };
+    let reads = 0;
+    const wallet = {
+      getChainId: async () => 8453,
+      request: async () => ++reads === 1 ? null : new Promise(resolve => { window.releaseReceipt = () => resolve(mined); }),
+    };
+    openTxConfirm({ action: 'Pay project', chain: 'Base', chainId: 8453, function: 'pay', args: { projectId: 13 } },
+      async ctx => {
+        window.receiptBeats = 0;
+        const clock = setInterval(() => window.receiptBeats++, 25);
+        try {
+          ctx.showStatus('Confirming onchain', 'pending', { phase: 'receipt', hash, chainId: 8453 });
+          const receipt = await waitForTrackedTransactionReceipt(publicClient, hash, wallet, 8453);
+          ctx.complete('Confirmed in block ' + receipt.blockNumber, { hash: receipt.transactionHash, chainId: 8453 });
+        } finally { clearInterval(clock); }
+      }, { closeOnConfirm: false });
+  });
+  const dialog = page.getByRole('dialog', { name: 'Confirm transaction' });
+  await dialog.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(dialog.locator('.tx-confirm-status')).toContainText('Confirming onchain');
+  const details = dialog.locator('details.tx-rawdata').first();
+  await details.locator('summary').click();
+  await expect(details).toHaveAttribute('open', '');
+  await page.keyboard.press('Enter');
+  await expect(details).not.toHaveAttribute('open', '');
+  await page.waitForFunction(() => window.receiptBeats >= 12 && !!window.releaseReceipt);
+  await expect(dialog.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Done' })).toHaveCount(0);
+  await page.evaluate(() => window.releaseReceipt());
+  await expect(dialog.locator('.tx-confirm-status')).toContainText('Confirmed in block 42');
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(dialog).toHaveCount(0);
+});
 
 test('a modal opens in the top layer, seals the page behind it, and restores on close', async ({ page }) => {
   const { externalAttempts } = await openLauncherPage(page);

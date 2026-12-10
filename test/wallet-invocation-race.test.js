@@ -9,7 +9,7 @@ const source = name => readFileSync(new URL('../src/' + name, import.meta.url), 
 const section = (text, start, end) => text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start))).replace(/^export /, '');
 const invoke = section(source('wallet.js'), 'export async function invokeWallet(', '\nexport function onWalletChange');
 const base = source('component-base.js');
-const execute = section(base, 'export function executeTransaction(opts)', '\nfunction normalizeWalletReceipt');
+const execute = section(base, 'export function executeTransaction(opts)', '\nfunction minedReceiptFor');
 const sendHeld = section(base, 'export function sendHeldWrite(', '\nfunction offerHeldRelease');
 const permit = section(source('discover.js'), 'async function buildPayPermit2Metadata(', '\n// JBMetadataResolver.addToMetadata:');
 const ACCOUNT = '0x1111111111111111111111111111111111111111';

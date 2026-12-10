@@ -32,7 +32,7 @@ import { clientFor, mountIssuancePriceChart } from './discover.js';
 import { STICKY_MAX_CRITERIA_WEEKS, STICKY_NEW_PROJECT_RESERVED, decodeStickyGroupId, isStickyRecipient, isStickySplit, stickyDistributorAddress, stickyEncodedProblem, stickyGroupFromFields, stickyRecipientIssue, stickyRecipientLabel } from './sticky.js';
 import { CREATE_BATCH_ABI, MAX_SAFE_SIGNERS, MIN_SAFE_SIGNERS, bundleSafeLaunch, resolveSafePlan, safePolicyIssue, safeSignerAddress, verifySafe, verifySafeSimulation } from './safe-create.js';
 import { clearLaunchCalls, launchCallsFor, loadLaunchCalls, provesLaunch, saveLaunchCalls, unfinishedLaunchOutcome } from './launch-retry.js';
-import { relayrForwarderState, relayrSignedProofOf, decodeForwardedRequest, buildForwardedTx, relayrSupportsChains, relayrDestinationHash, relayrPostBundle, relayrResumeQuotedBundle, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, relayrStateIsSuccess, relayrStateIsFailed, verifyRelayrDestinationRecords, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession, requireUnpaidRelayrSession, restoreUnsentRelayrPayment, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession } from './relayr.js';
+import { relayrForwarderState, relayrSignedProofOf, decodeForwardedRequest, buildForwardedTx, relayrSupportsChains, relayrDestinationHash, relayrPostBundle, relayrResumeQuotedBundle, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifyRelayrDestinationRecords, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession, requireUnpaidRelayrSession, restoreUnsentRelayrPayment, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession } from './relayr.js';
 import { renderRelayrReceiptInto } from './relayr-ui.js';
 import { DEADLINE_OPTIONS, DEADLINE_SECONDS } from './deadline-options.js';
 import { checkJbDraft, jbDraftFileName, jbDraftUnsupported, serializeJbDraft } from './jb-draft-format.js';
@@ -3588,12 +3588,7 @@ function renderDeploy(state, render) {
 
   // The exact transaction for each chain is shown in a confirmation screen (with a copy-able LLM audit
   // prompt) right before you sign it — no need to re-review raw calldata here.
-  if (state.chainIds.length > 1) {
-    wrap.appendChild(pinkNote('Your wallet will switch networks and prompt for a signature once per chain (' + state.chainIds.length + ' chains), each request is bound to its own chain, so the wallet must be on that network to sign it. After signing all ' + state.chainIds.length + ', you pay gas once and Relayr deploys to every chain.'));
-    wrap.appendChild(infoNote('Each chain’s exact transaction is shown for review before you sign it.'));
-  } else {
-    wrap.appendChild(infoNote('The exact transaction data is shown for review before you sign it.'));
-  }
+  wrap.appendChild(infoNote('Review the exact launch transaction for each selected chain before approving it in your wallet.'));
 
   // The first stage's start is frozen at build time (+10 min) because every chain must encode
   // the SAME value — the cross-chain configuration hash, and the deterministic addresses
@@ -3672,20 +3667,12 @@ function renderDeploy(state, render) {
     wrap.appendChild(statusRow);
   }
 
-  // Multichain deploy: a friendly per-chain checklist (chain name + Deploying…/Deployed/Failed).
-  if (state.deployProgress && state.deployProgress.length) {
+  if (state.launchSignatures) {
     var prog = el('div', 'create-deploy-progress');
-    state.deployProgress.forEach(function (p) {
+    state.launchSignatures.forEach(function (request) {
       var row = el('div', 'create-deploy-row');
-      if (p.status.kind === 'pending') {
-        row.appendChild(el('span', 'create-spinner'));
-      } else {
-        var ic = el('span', 'create-deploy-ic create-deploy-' + p.status.kind);
-        ic.textContent = p.status.kind === 'ok' ? 'done' : 'failed';
-        row.appendChild(ic);
-      }
-      var nm = el('span', 'create-deploy-name'); nm.textContent = chainName(p.chainId); row.appendChild(nm);
-      var st = el('span', 'create-deploy-state create-deploy-' + p.status.kind); st.textContent = p.status.label; row.appendChild(st);
+      var nm = el('span', 'create-deploy-name'); nm.textContent = chainName(request.chainId); row.appendChild(nm);
+      var st = el('span', 'create-deploy-state'); st.textContent = request.status; row.appendChild(st);
       prog.appendChild(row);
     });
     wrap.appendChild(prog);
@@ -3697,7 +3684,7 @@ function renderDeploy(state, render) {
   if (!state._relayrPending) state._relayrPending = loadRelayrPendingSession(CREATE_RELAYR_SCOPE);
   if (state._relayrPending && !state.quoteChoice) {
     wrap.appendChild(createRelayrReceiptNode(state._relayrPending, state.deploying, function () { deploy(state, render); }, function () {
-      state._relayrPending = null; state.deployProgress = null;
+      state._relayrPending = null;
       state.statusLines.push({ text: 'Saved Relayr receipt cleared. Review every chain before launching missing work.', err: true });
       render();
     }, function () { if (state.deploying) return; state._finishRelayr = true; deploy(state, render); }));
@@ -4752,15 +4739,6 @@ function friendlyDeployError(err) {
   return raw;
 }
 
-// Friendly label + icon kind for a relayr per-chain execution state (raw states: Quoted, PaymentReceived,
-// Mempool, Pending, Submitted, Success/Completed, Failed).
-function relayrChainStatus(t) {
-  var s = (t && t.status && t.status.state) || '';
-  if (relayrStateIsSuccess(s)) return { label: 'Deployed', kind: 'ok' };
-  if (relayrStateIsFailed(s)) return { label: 'Failed', kind: 'err' };
-  return { label: 'Deploying…', kind: 'pending' };
-}
-
 var CREATE_RELAYR_SCOPE = 'create-project';
 var CREATE_DIRECT_KEY = 'jb-create-direct-launch';
 var createDirectMemory = null;
@@ -4985,19 +4963,13 @@ async function monitorCreateRelayr(state, session, resumed) {
     if (records) session.records = records;
     state._relayrPending = saveRelayrPendingSession(CREATE_RELAYR_SCOPE, session) || session;
     session.persisted = state._relayrPending.persisted;
-    state.deployChains = (session.chains || []).map(function (chain) { return Number(chain.id); });
   }
   persist(session.records || []);
   try {
     var records = await relayrPoll(session.bundleUuid, function (txList) {
       persist(txList);
-      state.deployProgress = (txList || []).map(function (t, i) {
-        return { chainId: state.deployChains[i], status: relayrChainStatus(t) };
-      });
-      var progress = relayrProgress(txList, expected);
-      if (state.statusLines.length) state.statusLines[state.statusLines.length - 1] = { text: 'Relayr reports ' + progress.confirmed + '/' + progress.total + ' complete; exact destination receipts are still being verified. ' + (session.persisted === false ? 'Keep this window open; the receipt could not be saved.' : 'The paid receipt is saved.') };
       if (state._render) state._render();
-    }, 2500, resumed ? 60 * 1000 : undefined, expected, session.expectedTransactions);
+    }, 2500, resumed ? 60 * 1000 : undefined, expected, session.expectedTransactions, true);
     await verifyRelayrDestinationRecords(session.expectedTransactions, records);
     await Promise.all(records.map(async function (record, index) {
       var chainId = Number(session.chains[index].id);
@@ -5006,7 +4978,6 @@ async function monitorCreateRelayr(state, session, resumed) {
       var receipt = await createPublicClientForChain(chainId).getTransactionReceipt({ hash: relayrDestinationHash(record) });
       assertOrderedRulesetReceipt(receipt, getAddress('JBRulesets', chainId), null, count);
     }));
-    state.deployProgress = null;
     return records;
   } catch (error) {
     if (error && error.code === 'RELAYR_PAYMENT_EXPIRED') session.paymentState = 'expired';
@@ -5014,7 +4985,7 @@ async function monitorCreateRelayr(state, session, resumed) {
     if (error.code !== 'RELAYR_NOT_FOUND') {
       // A bundle Relayr does not recognize cannot be inspected by "Check Relayr status"; pointing at it there
       // would contradict the error's own copy. The receipt is kept either way so the bundle ID survives.
-      error.message += ' Use “Check Relayr status” to inspect this same paid bundle; do not launch again.';
+      error.message += ' Use “Check Relayr status” to inspect this same bundle; do not launch again.';
     }
     throw error;
   }
@@ -5026,7 +4997,6 @@ function createRelayrReceiptNode(session, checking, onCheck, onClear, onFinish) 
   var paymentExpired = session.paymentState === 'expired';
   var scheduleExpired = relayrScheduleCanBeRetired(session);
   renderRelayrReceiptInto(panel, session, {
-    stateLabel: function (record) { var s = relayrChainStatus(record); return { text: s.label, kind: s.kind }; },
     chainNameOf: chainName,
     noteText: scheduleExpired
       ? 'This launch schedule expired before payment. Check that every original request is expired and unused, then rebuild. Its receipt and nonce reservations stay saved for recovery.'
@@ -5053,8 +5023,8 @@ function createRelayrReceiptNode(session, checking, onCheck, onClear, onFinish) 
       try { await retireExpiredUnpaidRelayrSession(CREATE_RELAYR_SCOPE, session); if (onClear) onClear(); }
       catch (error) { action.disabled = false; var line = el('p', 'create-hint'); line.textContent = error.message || String(error); panel.appendChild(line); }
     });
-  } else if (paymentExpired || progress.failed) {
-    action.textContent = 'Clear saved receipt';
+  } else if ((paymentExpired || progress.failed) && session.paymentState !== 'sending') {
+    action.disabled = !!checking; action.textContent = 'Clear saved receipt';
     action.addEventListener('click', function () {
       if (!window.confirm('Clear this saved Relayr receipt? This does not undo chains that already deployed. Review every chain before launching any missing work.')) return;
       clearRelayrPendingSession(CREATE_RELAYR_SCOPE, session);
@@ -5062,7 +5032,7 @@ function createRelayrReceiptNode(session, checking, onCheck, onClear, onFinish) 
       if (onClear) onClear();
     });
   } else {
-    action.disabled = !!checking; action.textContent = checking ? 'Checking Relayr…' : session.paymentState === 'quoted' ? 'Choose funding chain' : 'Check Relayr status';
+    action.disabled = !!checking; action.textContent = session.paymentState === 'quoted' ? 'Choose funding chain' : 'Check Relayr status';
     action.addEventListener('click', onCheck);
   }
   // A paid bundle that left chains unfinished can sign the same launch again for those chains.
@@ -5155,7 +5125,7 @@ export function ownerFieldInvalid(typed, resolved) {
 }
 
 function beginDeployRun(state, render, owner) {
-  state.deploying = true; render();
+  state.launchSignatures = null; state.deploying = true; render();
   // Set the status pusher BEFORE runDeploy, which can call push() before its first await.
   state._push = function pushStatus(text, kind) { state.statusLines.push({ text: text, ok: kind === 'ok', err: kind === 'err' }); render(); };
   runDeploy(state, owner).then(function (res) {
@@ -5189,7 +5159,7 @@ async function runDeploy(state, owner) {
       if (!restoredQuote) throw new Error('The saved quote’s funding options are unavailable after this reload. Verify the existing bundle externally before starting another launch; no new requests will be signed.');
       return fundCreateRelayrQuote(state, restoredRelayr.account, restoredQuote, restoredRelayr.chains);
     }
-    push('Checking the saved paid Relayr bundle, no new transaction will be created.');
+    push('Checking the saved Relayr bundle and its destination receipts…');
     var restoredTxs = await monitorCreateRelayr(state, restoredRelayr, true);
     var restoredChain = Number(restoredRelayr.chains && restoredRelayr.chains[0] && restoredRelayr.chains[0].id) || state.chainIds[0];
     push('Reading the deployed project…');
@@ -5405,7 +5375,6 @@ async function runDeploy(state, owner) {
   // post the bundle for a quote, let the user CHOOSE which chain to pay gas on, then pay once.
   for (var safeIndex = 0; safeIndex < plans.length; safeIndex++) await checkSafeCreation(plans[safeIndex], signer);
   push('Sign one request per chain, gas is paid once at the end.');
-  var txs = [];
   var gases = await Promise.all(plans.map(function (plan) { return estimateLaunchGas(plan, signer); }));
   // The exact calls are kept in this browser so a chain the bundle does not finish can be signed again unchanged.
   var launchCalls = plans.map(function (plan, index) {
@@ -5413,12 +5382,9 @@ async function runDeploy(state, owner) {
       rulesetCount: plan.rulesetCount || state.stages.length,
       data: encodeFunctionData({ abi: plan.abi, functionName: plan.functionName || 'launchProjectFor', args: plan.args }) };
   });
-  for (var k = 0; k < plans.length; k++) {
-    var pk = plans[k];
-    push('Signing for ' + chainName(pk.chainId) + '…');
-    assertScheduleFresh(pk.scheduleValidUntil);
-    txs.push(await buildForwardedTx(pk.chainId, signer, pk.address, launchCalls[k].data, gases[k], pk.value, pk.scheduleValidUntil));
-  }
+  var txs = await signLaunchRequests(state, launchCalls, function (call) {
+    return buildForwardedTx(call.chainId, signer, call.to, call.data, call.gas, call.value, call.scheduleValidUntil);
+  });
   // Saved as the requests leave this window, bound to the requests themselves, once this launch's marker holds
   // the action: a launch another window holds keeps its own record.
   var proofs = txs.map(relayrSignedProofOf);
@@ -5435,6 +5401,23 @@ async function runDeploy(state, owner) {
   }
   state._relayrPending = loadRelayrPendingSession(CREATE_RELAYR_SCOPE);
   return fundCreateRelayrQuote(state, signer, quote, plans.map(function (plan) { return { id: plan.chainId, name: chainName(plan.chainId) }; }));
+}
+
+async function signLaunchRequests(state, calls, sign) {
+  var requests = calls.map(function (call) { return { chainId: call.chainId, status: 'Waiting' }; });
+  state.launchSignatures = requests;
+  var signed = [];
+  for (var i = 0; i < calls.length; i++) {
+    var call = calls[i], request = requests[i];
+    assertScheduleFresh(call.scheduleValidUntil);
+    request.status = 'Waiting for wallet';
+    state._push('Sign request ' + (i + 1) + ' of ' + calls.length + ' on ' + chainName(call.chainId) + '…');
+    try { signed.push(await sign(call, i)); }
+    catch (error) { request.status = 'Signature not completed'; throw error; }
+    request.status = 'Request signed';
+    state._push(signed.length + ' of ' + calls.length + ' requests signed.');
+  }
+  return signed;
 }
 
 // The saved record this bundle's requests belong to, with the call and signed proof behind each request, or null.
@@ -5515,14 +5498,10 @@ async function finishCreateRelayr(state, session) {
   }
   var names = retry.map(function (item) { return chainName(item.call.chainId); }).join(', ');
   if (!window.confirm('Sign the same launch again for ' + names + '? Chains that launched are kept. The relay fee is paid again for ' + (retry.length === 1 ? 'this chain' : 'these chains') + '.')) return false;
-  var txs = [];
-  for (var k = 0; k < retry.length; k++) {
-    var item = retry[k].call;
-    assertScheduleFresh(item.scheduleValidUntil);
-    push('Signing again for ' + chainName(item.chainId) + '…');
-    txs.push(await buildForwardedTx(item.chainId, signer, item.to, item.data, item.gas == null ? undefined : BigInt(item.gas), BigInt(item.value),
-      item.scheduleValidUntil, undefined, retry[k].nonce));
-  }
+  var txs = await signLaunchRequests(state, retry.map(function (entry) { return entry.call; }), function (item, index) {
+    return buildForwardedTx(item.chainId, signer, item.to, item.data, item.gas == null ? undefined : BigInt(item.gas), BigInt(item.value),
+      item.scheduleValidUntil, undefined, retry[index].nonce);
+  });
   var chains = retry.map(function (entry) { return { id: entry.call.chainId, name: chainName(entry.call.chainId) }; });
   // Saved before the requests leave this window: each replacement joins its call's proofs, so the record matches
   // the old bundle and the new one alike, whichever ends up saved.
@@ -5556,11 +5535,12 @@ async function fundCreateRelayrQuote(state, signer, quote, chains) {
     };
     push('Relayr quoted ' + options.length + ' pay option' + (options.length > 1 ? 's' : '') + ', choose where to pay gas once to fund all chains.');
   });
+  state.launchSignatures = null;
   if (!pay) { push('Funding cancelled. The same saved quote remains available in this window.'); return false; }
   var wallet = getWalletClient();
   var cur = await wallet.getChainId();
   if (cur !== pay.chain) { push('Switching wallet to ' + chainName(pay.chain) + '…'); await switchChain(pay.chain); }
-  push('Pay once on ' + chainName(pay.chain) + ' (' + formatEther(BigInt(pay.amount)) + ' ETH) to fund all chains, confirm in wallet…');
+  push('Review the ' + formatEther(BigInt(pay.amount)) + ' ETH funding payment on ' + chainName(pay.chain) + '.');
   var savedSchedule = state._relayrPending || {};
   var paidSession = {
     scheduleValidUntil: savedSchedule.scheduleValidUntil, rulesetCountByChain: savedSchedule.rulesetCountByChain,
@@ -5577,25 +5557,24 @@ async function fundCreateRelayrQuote(state, signer, quote, chains) {
     paidSession.paymentHash = hash;
     paidSession.paymentState = null;
     state._relayrPending = saveRelayrPendingSession(CREATE_RELAYR_SCOPE, paidSession) || paidSession;
+    push('Funding transaction submitted on ' + chainName(pay.chain) + '. Waiting for confirmation…');
   }, quote.bundle_uuid, undefined, function () {
     requireUnpaidRelayrSession(CREATE_RELAYR_SCOPE, quote.bundle_uuid);
     assertScheduleFresh(paidSession.scheduleValidUntil);
     paidSession.paymentState = 'sending'; paidSession.paymentAttempt = crypto.randomUUID();
     state._relayrPending = saveRelayrPendingSession(CREATE_RELAYR_SCOPE, paidSession) || paidSession;
     if (state._relayrPending.persisted === false) throw new Error('The payment request could not be saved. Restore browser storage before funding this quote.');
+    push('Waiting for your wallet to fund the launch on ' + chainName(pay.chain) + '…');
   }, function () {
     state._relayrPending = restoreUnsentRelayrPayment(CREATE_RELAYR_SCOPE, paidSession) || state._relayrPending;
   }, function () { assertScheduleFresh(paidSession.scheduleValidUntil); });
   paidSession.paymentHash = payHash;
-  push('Payment sent | ' + truncAddr(payHash) + ', relayers are deploying on each chain…');
-  // Relayr's per-tx records don't carry a chain field, but they come back in submission order — map by
-  // index to the chains we deployed, and render a friendly per-chain checklist (see renderDeploy).
-  state.deployChains = chains.map(function (chain) { return Number(chain.id); });
+  push('Funding confirmed on ' + chainName(pay.chain) + '. Checking destination receipts…');
   var finalRelayrTxs = await monitorCreateRelayr(state, paidSession, false);
   push('Reading the new project…');
   var before = launchedBefore(paidSession);
   await captureDeployedLegs(state, before.concat(relayrLegs(chains, finalRelayrTxs, paidSession.rulesetCountByChain)));
-  state._deployedChains = before.map(function (leg) { return leg.chainId; }).concat(state.deployChains);
+  state._deployedChains = before.map(function (leg) { return leg.chainId; }).concat(chains.map(function (chain) { return Number(chain.id); }));
   clearLaunchCallsOf(paidSession);
   clearRelayrPendingSession(CREATE_RELAYR_SCOPE, paidSession);
   state._relayrPending = null;

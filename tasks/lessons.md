@@ -75,3 +75,5 @@
 - Protect the full beneficiary issuance in the submitted minimum for ordinary and NFT-only purchases. Display the same amount in checkout and review, and offer slippage adjustments only on a verified buyback quote. Replay the SOS purchase as a regression.
 
 - Check token output visibility against the signed minimum as well as the preliminary quote, including a zero preview followed by a positive executable route.
+
+- Bind each Relayr progress row to its submitted request UUID. Confirm a destination from its own chain receipt and canonical block, and exercise a later destination reporting before the first. A Safe batch may include several internal actions in one outer transaction. Verify and count that outer request once.

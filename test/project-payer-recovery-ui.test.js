@@ -69,7 +69,7 @@ describe('payer deployment form recovery', () => {
     const section = open(); expect(section.querySelector('.extras-card button').textContent).toBe('Resume payer deployment');
     spoilNewInputs(); expect(submit().textContent).toBe('Resume payer deployment'); submit().click();
     await vi.waitFor(() => expect(status()).toContain('previously paid Relayr request is confirmed on 1 chain'));
-    expect(relayrPoll).toHaveBeenCalledWith(BUNDLE, expect.any(Function), 2500, 60000, 1, expect.any(Array));
+    expect(relayrPoll).toHaveBeenCalledWith(BUNDLE, expect.any(Function), 2500, 60000, 1, expect.any(Array), true);
     expect(relayrPostBundle).not.toHaveBeenCalled(); expect(relayrPay).not.toHaveBeenCalled();
     expect(confirmTransactionModal).not.toHaveBeenCalled(); expect(loadRelayrPendingSession(scope(project))).toBeNull();
   });

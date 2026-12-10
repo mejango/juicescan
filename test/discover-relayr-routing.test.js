@@ -20,7 +20,7 @@ vi.mock('../src/relayr.js', async importOriginal => ({
 
 import { assertLocksHeld } from '../src/browser-locks.js';
 import { buildForwardedTx, relayrPay, relayrPoll, relayrPostBundle, relayrSupportsForwarding, saveRelayrPendingSession } from '../src/relayr.js';
-import { confirmTransactionModal, waitForTrackedTransactionReceipt } from '../src/component-base.js';
+import { confirmTransactionModal, makeStatusSetter, waitForTrackedTransactionReceipt } from '../src/component-base.js';
 import { runProjectPayerRelayrDeploys, runRelayrAcrossChains, shouldUseRelayrForChains } from '../src/discover.js';
 
 const ACCOUNT = runtime.account, TARGET = '0x2222222222222222222222222222222222222222';
@@ -51,6 +51,34 @@ describe('Discover routing after testnet Relayr enablement', () => {
     await expect(run()).rejects.toThrow(/Relayr quote boundary/);
     expect(buildForwardedTx.mock.calls.map(args => args[0])).toEqual([84532, 11155420]);
     expect(relayrPostBundle).toHaveBeenCalledOnce(); expect(runtime.wallet.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('shows the fourth named authorization while the wallet is still open, including repeated calls on a chain', async () => {
+    const element = document.createElement('div');
+    const panel = document.createElement('div');
+    panel.append(element);
+    const status = makeStatusSetter(element);
+    const gate = Promise.withResolvers();
+    const seen = [];
+    const sign = async (cid, _from, target, data) => {
+      seen.push(element.textContent);
+      if (seen.length === 4) await gate.promise;
+      return { chain: cid, target, data, value: '0' };
+    };
+    for (let i = 0; i < 4; i++) buildForwardedTx.mockImplementationOnce(sign);
+    const calls = cid => ['Prepare', 'Set rules'].map(step => ({ ...CALLS.find(call => call.chainId === cid), step }));
+    const run = runRelayrAcrossChains(CHAINS, ACCOUNT, calls, 500000n, status, { pendingScope: SCOPE });
+    const finish = expect(run).rejects.toThrow(/Relayr quote boundary/);
+    await vi.waitFor(() => expect(seen).toHaveLength(4));
+    expect(seen).toEqual(['Signature 1 of 4: Sign Prepare on Base Sepolia.', 'Signature 2 of 4: Sign Set rules on Base Sepolia.',
+      'Signature 3 of 4: Sign Prepare on OP Sepolia.', 'Signature 4 of 4: Sign Set rules on OP Sepolia.']);
+    expect(panel.querySelectorAll('.pay-confirm-sequence-step.complete')).toHaveLength(3);
+    expect(panel.querySelector('.pay-confirm-sequence-step.active').textContent).toContain('Set rules on OP Sepolia');
+    expect(relayrPostBundle).not.toHaveBeenCalled();
+    gate.resolve();
+    await finish;
+    expect(element.textContent).toContain('Signed 4 of 4');
+    expect(panel.querySelector('.pay-confirm-sequence')).toBeNull();
   });
 
   it('keeps an old direct batch direct, verifies its completed leg, and sends only its remaining exact call', async () => {
