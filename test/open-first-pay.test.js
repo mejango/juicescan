@@ -11,6 +11,7 @@ vi.mock('../src/component-base.js', async original => ({ ...await original(),
   executeTransaction: runtime.execute,
   createPublicClientForChain: chainId => ({ getBlockNumber: async () => 123n, readContract: call => runtime.contractRead({ ...call, fixtureChainId: Number(chainId) }), getBalance: () => runtime.balance(), getCode: async () => '0x', getBlock: async () => ({ timestamp: 1_800_000_000n }) }) }));
 import { getAddress } from '../src/abi-registry.js';
+import { fetchYouPosition } from '../src/project-position.js';
 import { opsActionsRow, renderPayCard } from '../src/discover.js';
 
 const NATIVE = '0x000000000000000000000000000000000000EEEe';
@@ -119,7 +120,10 @@ it('explains a disabled treasury in the project form while surplus remains unrea
     if (functionName in replies) return replies[functionName];
     throw new Error('Unavailable');
   });
-  document.body.append(opsActionsRow({ id: 705, chainId, ruleset: { start: 0, weight: 0n } }, {noLoans: true}));
+  const project = { id: 705, chainId, ruleset: { start: 0, weight: 0n } };
+  const [position] = await fetchYouPosition(project);
+  expect(position).toMatchObject({balance: 200n * 10n ** 18n, cashOutDisabled: true, cashout: null});
+  document.body.append(opsActionsRow(project, {noLoans: true}));
   document.querySelector('.ops-action-btn').click();
   await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Treasury cash outs are disabled by this ruleset’s 100% cash out tax.'));
   expect(document.querySelector('dialog .modal-submit').disabled).toBe(true);

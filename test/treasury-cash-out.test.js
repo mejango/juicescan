@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { encodeFunctionData } from 'viem';
 import { getAddress } from '../src/abi-registry.js';
-import { treasuryCashOutDisabled } from '../src/project-hook-reads.js';
+import { treasuryCashOutDisabled } from '../src/treasury-cash-out.js';
 
 const zero = '0x0000000000000000000000000000000000000000';
 const holder = '0x0000000000000000000000000000000000000001';

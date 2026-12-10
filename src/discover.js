@@ -33,7 +33,7 @@ import { idMapFromGroup, readSuckerPairsOf, resolveSuckerGroup } from './sucker-
 import { encodeCalldata, cashOutTaxValue, omnichainTokenSalt, legacyTokenSalt, matchingTokenSalt, TOKEN_SAME_ADDRESS_NOTE, contractReverted, amountErrorText } from './encoding.js';
 import { buildForwardedTx, relayrSupportsChain, relayrSupportsChains, relayrSupportsForwarding, relayrPostBundle, relayrRequestFingerprint, relayrResumeQuotedBundle, relayrPendingRecordExists, restoreUnsentRelayrPayment, requireUnpaidRelayrSession, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifiedRelayrCount, relayrErrorIsUncertain, relayrDestinationHash, verifyRelayrDestinationRecords, bindRelayrSafeExecutions, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from './relayr.js';
 import { generationAddresses, generationNames, getABI } from './abi-registry.js';
-import { cashOutCountAfterRevnetFee } from './project-hooks.js';
+import { resolveBuybackHook, cashOutCountAfterRevnetFee } from './project-hooks.js';
 import { chooseRelayrPayment, relayrReceiptStateLabel, renderRelayrReceiptInto } from './relayr-ui.js';
 import { renderFundingChart } from './funding-chart.js';
 import { runDirectBatch, hasDirectBatch, directBatchStatus, clearUnsubmittedDirectBatch } from './direct-batch.js';
@@ -509,6 +509,7 @@ var isTerminalOfAbi = [{ type: 'function', name: 'isTerminalOf', stateMutability
 var terminalsOfAbi = [{ type: 'function', name: 'terminalsOf', stateMutability: 'view', inputs: [{ name: 'projectId', type: 'uint256' }], outputs: [{ type: 'address[]' }] }];
 var controllerOfAbi = [{ type: 'function', name: 'controllerOf', stateMutability: 'view', inputs: [{ name: 'projectId', type: 'uint256' }], outputs: [{ type: 'address' }] }];
 // JBOmnichainDeployer stores a project's real ("extra") data hook here — it inserts itself as the ruleset dataHook.
+var extraDataHookOfAbi = [{ type: 'function', name: 'extraDataHookOf', stateMutability: 'view', inputs: [{ name: 'projectId', type: 'uint256' }, { name: 'rulesetId', type: 'uint256' }], outputs: [{ type: 'tuple', components: [{ name: 'dataHook', type: 'address' }, { name: 'useDataHookForPay', type: 'bool' }, { name: 'useDataHookForCashOut', type: 'bool' }] }] }];
 // The buyback hook's per-(project,terminalToken) TWAP window — public, non-zero iff a pool is initialized for that
 // pair (MIN_TWAP_WINDOW is 5 min, so 0 = unset). The PoolKey (fee/tickSpacing) is stored in an internal mapping and
 // is NOT readable onchain, so this tells us "initialized + TWAP", not the exact fee/tick.
@@ -520,8 +521,8 @@ var setTwapWindowOfAbi = [{ type: 'function', name: 'setTwapWindowOf', stateMuta
 var REVO_TIERED_HOOK_ABI = [{ type: 'function', name: 'tiered721HookOf', stateMutability: 'view', inputs: [{ name: 'revnetId', type: 'uint256' }], outputs: [{ type: 'address' }] }];
 // JBOmnichainDeployer.tiered721HookOf(projectId, rulesetId) — for omnichain (incl. custom) projects the ruleset
 // dataHook is the deployer wrapper; the real 721 hook lives here, keyed per ruleset.
-var OMNI_TIERED_HOOK_ABI = getABI('JBOmnichainDeployer', 1).filter(function (entry) { return entry.name === 'tiered721HookOf'; });
-var OMNI_EXTRA_HOOK_ABI = getABI('JBOmnichainDeployer', 1).filter(function (entry) { return entry.name === 'extraDataHookOf'; });
+var OMNI_TIERED_HOOK_ABI = [{ type: 'function', name: 'tiered721HookOf', stateMutability: 'view', inputs: [{ name: 'projectId', type: 'uint256' }, { name: 'rulesetId', type: 'uint256' }], outputs: [{ name: 'hook', type: 'address' }, { name: 'useDataHookForCashOut', type: 'bool' }] }];
+var OMNI_EXTRA_HOOK_ABI = [{ type: 'function', name: 'extraDataHookOf', stateMutability: 'view', inputs: [{ name: 'projectId', type: 'uint256' }, { name: 'rulesetId', type: 'uint256' }], outputs: [{ name: 'config', type: 'tuple', components: [{ name: 'dataHook', type: 'address' }, { name: 'useDataHookForPay', type: 'bool' }, { name: 'useDataHookForCashOut', type: 'bool' }] }] }];
 var HOOK_STORE_ABI = [{ type: 'function', name: 'STORE', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] }];
 var HOOK_METADATA_ID_TARGET_ABI = [{ type: 'function', name: 'METADATA_ID_TARGET', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] }];
 var HOOK_PROJECT_ID_ABI = [{ type: 'function', name: 'projectId', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] }];
@@ -4751,11 +4752,10 @@ function projectDataHook(project, chainId, opts) {
 }
 
 // The buyback hook the project's current ruleset calls on `chainId`, or null if it calls none. The rule lives in
-// project-hook-reads.js (resolveBuybackHook): through the ruleset's data hook, by its use flag for `opts.direction`
+// project-hooks.js (resolveBuybackHook): through the ruleset's data hook, by its use flag for `opts.direction`
 // ('pay' unless 'cashOut'), never the registry's default. A failed read gives null unless `opts.strict`.
 // readPoolState additionally null-gates on an uninitialized pool, so a mis-recognized hook can't render a phantom pool.
-export async function projectBuybackHook(project, chainId, opts) {
-  const { resolveBuybackHook } = await import('./project-hook-reads.js');
+export function projectBuybackHook(project, chainId, opts) {
   var client = clientFor(chainId);
   return resolveBuybackHook({
     ruleset: function () { return projectDataHook(project, chainId, { strict: true, fresh: !!(opts && opts.fresh) }); },
@@ -5075,7 +5075,7 @@ export function inspectProjectContractsOnChain(project, chain) {
       var omni = getAddress('JBOmnichainDeployer', chainId);
       if (omni && sameAddr(dataHook, omni) && rs && rs.id != null) {
         return baseHookAuditP.then(function () {
-          return read(chainId, 'JBOmnichainDeployer', OMNI_EXTRA_HOOK_ABI, 'extraDataHookOf', [pid, BigInt(rs.id)]);
+          return read(chainId, 'JBOmnichainDeployer', extraDataHookOfAbi, 'extraDataHookOf', [pid, BigInt(rs.id)]);
         })
           .then(function (cfg) {
             var extra = cfg && (cfg.dataHook || cfg[0]);
@@ -5991,7 +5991,32 @@ var feeFreeSurplusOfAbi = [{ type: 'function', name: 'feeFreeSurplusOf', stateMu
 // 2.5%-of-tokens fee + buyback routing), returning the bonding-curve reclaim NET of the hook but BEFORE
 // the terminal's 2.5% protocol fee. This is the only way to price a revnet cash out correctly — the REV
 // fee math (cross-chain effective surplus, local-liquidity scaling) is infeasible to replicate client-side.
-var previewCashOutAbi = getABI('JBMultiTerminal', 1).filter(function (entry) { return entry.name === 'previewCashOutFrom'; });
+var previewCashOutAbi = [{
+  type: 'function', name: 'previewCashOutFrom', stateMutability: 'view',
+  inputs: [
+    { name: 'holder', type: 'address' },
+    { name: 'projectId', type: 'uint256' },
+    { name: 'cashOutCount', type: 'uint256' },
+    { name: 'tokenToReclaim', type: 'address' },
+    { name: 'beneficiary', type: 'address' },
+    { name: 'metadata', type: 'bytes' },
+  ],
+  outputs: [
+    { name: 'ruleset', type: 'tuple', components: [
+      { name: 'cycleNumber', type: 'uint256' }, { name: 'id', type: 'uint256' },
+      { name: 'basedOnId', type: 'uint256' }, { name: 'start', type: 'uint256' },
+      { name: 'duration', type: 'uint256' }, { name: 'weight', type: 'uint256' },
+      { name: 'weightCutPercent', type: 'uint256' }, { name: 'approvalHook', type: 'address' },
+      { name: 'metadata', type: 'uint256' },
+    ]},
+    { name: 'reclaimAmount', type: 'uint256' },
+    { name: 'cashOutTaxRate', type: 'uint256' },
+    { name: 'hookSpecifications', type: 'tuple[]', components: [
+      { name: 'hook', type: 'address' }, { name: 'noop', type: 'bool' },
+      { name: 'amount', type: 'uint256' }, { name: 'metadata', type: 'bytes' },
+    ]},
+  ],
+}];
 var borrowableAbi = [{
   type: 'function', name: 'borrowableAmountFrom', stateMutability: 'view',
   inputs: [
@@ -27894,89 +27919,9 @@ export const treasuryOffText = 'Treasury cash outs are disabled by this ruleset�
 export async function checkTreasuryCashOut(chainId, pid, holder, ruleset) {
   if (ruleset !== undefined && taxRateFromRulesetResult(ruleset, 0) !== 10000) return false;
   try {
-    const { treasuryCashOutDisabled } = await import('./project-hook-reads.js');
+    const { treasuryCashOutDisabled } = await import('./treasury-cash-out.js');
     return await treasuryCashOutDisabled(clientFor(chainId), chainId, pid, holder);
   } catch { return false; }
-}
-
-// Per chain: the connected wallet's token balance, its cash out value (reclaimable ETH), and its max
-// loan (borrowable ETH against that balance via REVLoans). Null fields where unavailable on a chain.
-function fetchYouPosition(project) {
-  var holder = getEffectiveAccount();
-  // Home-chain tax is only the FALLBACK — each chain's own current ruleset is read below, since
-  // rulesets can diverge across chains (approval hooks, drift, per-chain queues).
-  var homeTaxRate = Number(project.metadata && project.metadata.cashOutTaxRate || 0);
-  var chains = (project.chains && project.chains.length) ? project.chains : [{ id: project.chainId, name: chainNameOf(project.chainId) }];
-  return Promise.all(chains.map(function (chain) {
-    var cid = chain.id;
-    var pid = pidOn(project, cid);
-    if (!holder) return Promise.resolve({ id: cid, name: chain.name, balance: null, cashout: null, maxLoan: null });
-    var terminal = getAddress('JBMultiTerminal', cid);
-    var revLoans = getAddress('REVLoans', cid);
-    return Promise.all([
-      readUserBalance(project, cid),
-      // The contract's cash out denominator: total supply plus pending reserved tokens.
-      controllerRead(cid, pid, totalSupplyWithReservedAbi, 'totalTokenSupplyWithReservedTokensOf', [pid]).catch(function () { return null; }),
-      // The terminal's surplus is held in its accounting token (USDC/ETH), not necessarily native ETH.
-      terminal ? resolveAcctToken(cid, pid).catch(function () { return null; }) : Promise.resolve(null),
-      // Unclaimed credits — the rest of the balance is claimed ERC-20. Drives the "Credits"/"ERC-20s" subtext.
-      read(cid, 'JBTokens', creditBalanceOfAbi, 'creditBalanceOf', [holder, pid]).then(toBigInt).catch(function () { return null; }),
-      // THIS chain's ruleset tax rate (falls back to the home chain's on read failure).
-      controllerRead(cid, pid, currentRulesetAbi, 'currentRulesetOf', [pid])
-        .catch(function () { return null; }),
-    ]).then(async function (res) {
-      var bal = res[0], supply = res[1] != null ? toBigInt(res[1]) : null, acct = res[2], credit = res[3], taxRate = taxRateFromRulesetResult(res[4], homeTaxRate);
-      var hasBal = bal != null && bal > 0n;
-      var cashOutDisabled = hasBal && await checkTreasuryCashOut(cid, pid, holder, res[4]);
-      var checkHookQuote = hasBal && taxRate === 10000;
-      var surplusJob = hasBal && !checkHookQuote && terminal && acct
-        // Actual reclaimable surplus (balance − remaining payout limit), in the accounting token's units — not
-        // raw balanceOf, which overstated the cash out value when a payout limit exists.
-        ? read(cid, 'JBTerminalStore', currentSurplusOfAbi, 'currentSurplusOf', [pid, [], [acct.address], BigInt(acct.decimals == null ? 18 : acct.decimals), borrowCurrencyForAccountContext(acct)]).catch(function () { return null; })
-        : Promise.resolve(null);
-      return surplusJob.then(function (surplus) {
-        // Cash out value: what `bal` tokens reclaim now, in the accounting token.
-        var cashJob = (hasBal && supply && supply >= bal && surplus != null)
-          // A revnet with a cash out tax first cashes out a fortieth of the tokens for the fee revnet.
-          ? read(cid, 'JBTerminalStore', reclaimableAbi, 'currentReclaimableSurplusOf', [pid, cashOutCountAfterRevnetFee(bal, !!project.isRevnet && !!taxRate), supply, surplus]).catch(function () { return null; })
-          : Promise.resolve(hasBal ? null : 0n);
-        // At maximum tax a hook can still pay this holder. Only the terminal can quote that route.
-        var hookQuote = (checkHookQuote && !cashOutDisabled && terminal && acct) ? Promise.all([
-          read(cid, 'JBMultiTerminal', previewCashOutAbi, 'previewCashOutFrom', [holder, pid, bal, acct.address, holder, '0x']),
-          projectBuybackHook(project, cid, { direction: 'cashOut', fresh: true, strict: true }),
-          isFeelessAddress(cid, holder, pid),
-          read(cid, 'JBMultiTerminal', feeFreeSurplusOfAbi, 'feeFreeSurplusOf', [pid, acct.address]),
-        ]).then(function ([preview, hook, feeless, feeFree]) {
-          if (feeless == null) return null;
-          return resolveCashOutPreviewRoute(preview, hook, 100, feeless, feeFree).expected;
-        }).catch(function () { return null; }) : null;
-        // Max loan in the selected source accounting token's exact decimals/currency. Returns 0 while
-        // the cash out delay is active.
-        var loanJob = (hasBal && revLoans && acct)
-          ? read(cid, 'REVLoans', borrowableAbi, 'borrowableAmountFrom', [pid, bal, BigInt(acct.decimals == null ? 18 : acct.decimals), borrowCurrencyForAccountContext(acct)]).then(function (r) { return toBigInt(Array.isArray(r) ? r[0] : r); }).catch(function () { return null; })
-          : Promise.resolve(revLoans ? (hasBal ? null : 0n) : null);
-        // The zero-tax protocol fee applies only up to the fee-free surplus, so that read is needed to net
-        // the cash out value; a non-zero tax fees the full reclaim and needs no extra read. A FAILED read
-        // resolves null (unknowable fee) — never a fake 0n that would present gross as net.
-        var feeFreeJob = (!taxRate && hasBal && terminal && acct)
-          ? read(cid, 'JBMultiTerminal', feeFreeSurplusOfAbi, 'feeFreeSurplusOf', [pid, acct.address]).then(toBigInt).catch(function () { return null; })
-          : Promise.resolve(0n);
-        return Promise.all([cashJob, loanJob, feeFreeJob, hookQuote]).then(function (out) {
-          // Show the net cash out value — what the wallet would actually receive after the 2.5% protocol
-          // fee — matching the cash-out modal's quote. When the fee can't be computed (fee-free read
-          // failed), show the gross flagged so the row carries the "before fees" qualifier.
-          var disp = checkHookQuote ? { value: out[3], beforeFees: false } : ambientCashOutDisplay(out[0], taxRate, out[2]);
-          // `borrowableAmountFrom` is gross principal. The ownership summary
-          // shows what reaches the wallet after the standard terminal fee,
-          // the REV fee, and REVLoans' minimum prepaid source fee.
-          var maxLoan = out[1] == null
-            ? null
-            : loanOpeningAmounts(out[1], LOAN_MIN_PREPAID, false).net;
-          return { id: cid, name: chain.name, balance: bal, credit: credit, cashOutDisabled: cashOutDisabled, cashout: disp.value, cashoutBeforeFees: disp.beforeFees, maxLoan: maxLoan, acct: acct };
-        });
-      });
-    });
-  }));
 }
 
 async function readCreditClaimState(project, chainId, holder) {
@@ -28126,7 +28071,7 @@ function renderYouCard(project, opts) {
     var headers = noLoans ? ['Chain', 'Balance', 'Cash out'] : ['Chain', 'Balance', 'Cash out', 'Max loan'];
     if (showLp) headers.push('LP');
     var status = skelOpsTable(headers, 2); body.appendChild(status);
-    Promise.all([fetchYouPosition(project), readCashOutDelay(project)]).then(function (out) {
+    Promise.all([import('./project-position.js').then(function (m) { return m.fetchYouPosition(project); }), readCashOutDelay(project)]).then(function (out) {
       if (seq !== loadSeq || !body.isConnected) return; // a newer load() superseded this one
       // Account switches can race an in-flight position read. Reconcile against the canonical wallet state even
       // if a provider or another view emitted an unusual event sequence.
@@ -33500,6 +33445,7 @@ function splitConfigRow(recipientNode, pct, companion) {
 
 // Shared with the lazily loaded modules (project-draft.js, project-ops-modals.js).
 export {
+  borrowableAbi, controllerRead, creditBalanceOfAbi, LOAN_MIN_PREPAID, reclaimableAbi, totalSupplyWithReservedAbi,
   OMNI_EXTRA_HOOK_ABI, OMNI_TIERED_HOOK_ABI, PERMIT2_ADDRESS, POOL_MANAGER_BY_CHAIN, POSITION_MANAGER_BY_CHAIN,
   PROJECT_DRAFT_721_META_ABI, RESERVED_TOKEN_SPLIT_GROUP, USDC_BY_CHAIN, acctKindsForFunds, chainNameOf,
   classifySuckerInfra, clientFor, controllerAddressFor, currentSurplusOfAbi, draftRecipientFromSplit,
