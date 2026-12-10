@@ -10285,6 +10285,7 @@ export function renderPayCard(project, cart) {
 
   // The Overview preview and Shop tab share the checkout cart.
   cart.subscribe(function (id, added) {
+    if (added != null) clearCompletedPayStatus(); // cart.clear() after settlement has no quantity edit.
     pendingSuggestion = null;
     onNftChange(added);
   });
@@ -10598,6 +10599,10 @@ export function renderPayCard(project, cart) {
 
   var status = el('div', 'paybox-status');
   card.appendChild(status);
+  function clearCompletedPayStatus() {
+    if (status.classList.contains('success')) setPayStatus('paybox-status', '');
+  }
+  card.addEventListener('input', clearCompletedPayStatus, true);
 
   var terminalNotice = el('div', 'paybox-contract-warning');
   card.appendChild(terminalNotice);

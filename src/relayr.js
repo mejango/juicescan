@@ -16,10 +16,10 @@ import { assertShopCallPolicy } from './shop-policy.js';
 import { decodeFunctionData, encodeFunctionData, isAddress, keccak256, stringToHex } from 'viem';
 import { getWalletClient, invokeWallet, isSafeConnected, getAccount, createPublicClientForChain, getAddress, switchChain, getViewAs, VIEW_AS_TX_ERROR, waitForTrackedTransactionReceipt, confirmTransactionModal } from './component-base.js';
 import { CHAINS, chainNameFor } from './chain.js';
+import { decodeSafeExecRelayrTx, hasExactSafeExecutionSuccess, readSafeUintBounded } from './safe.js';
 import { gasWithHeadroom } from './gas.js';
 import { isExplicitWalletRejection } from './write-hold.js';
 import { browserLocks, requestKeeping, isLockLost, assertLocksHeld } from './browser-locks.js';
-import { decodeSafeExecRelayrTx, hasExactSafeExecutionSuccess, readSafeUintBounded } from './safe.js';
 
 var RELAYR_API = 'https://api.relayr.ba5ed.com';
 var RELAYR_PENDING_PREFIX = 'jb-relayr-pending-v1:';
@@ -1387,67 +1387,12 @@ export function relayrDestinationHash(record) {
   return (data && (data.hash || (data.transaction && data.transaction.hash))) || null;
 }
 
-// API status is not an onchain receipt. After the bundle/tx UUID and echoed-request bindings pass, fetch every
-// reported destination transaction from its expected chain and match the exact outer `{to,input,value}` plus a
-// successful receipt. A compromised status endpoint therefore cannot clear a paid receipt with invented hashes.
-export async function verifyRelayrDestinationRecords(expectedTransactions, records, clientFactory) {
-  var expected = Array.isArray(expectedTransactions) ? expectedTransactions : [];
-  var results = Array.isArray(records) ? records : [];
-  if (!expected.length || expected.length !== results.length) {
-    throw new Error('Relayr completion does not match the submitted transaction count.');
-  }
-  clientFactory = clientFactory || createPublicClientForChain;
-  var seenHashes = new Set();
-  await Promise.all(results.map(async function (record, index) {
-    var binding = expected[index];
-    var request = record && record.request;
-    if (!binding || !request || Number(binding.chain) !== Number(request.chain) || relayrRequestFingerprint(request) !== String(binding.requestHash || '').toLowerCase()) {
-      throw new Error('The saved Relayr transaction binding does not match the reviewed request.');
-    }
-    var hash = String(relayrDestinationHash(record) || '');
-    if (!/^0x[0-9a-f]{64}$/i.test(hash)) throw new Error('Relayr did not return a valid destination transaction hash.');
-    var receiptKey = Number(request.chain) + ':' + hash.toLowerCase();
-    if (seenHashes.has(receiptKey)) throw new Error('Relayr returned the same destination transaction for multiple submitted entries.');
-    seenHashes.add(receiptKey);
-    var client = clientFactory(Number(request.chain));
-    if (!client || typeof client.getTransaction !== 'function' || typeof client.getTransactionReceipt !== 'function' || typeof client.getBlock !== 'function') {
-      throw new Error('The destination RPC cannot verify Relayr completion.');
-    }
-    var loaded = await Promise.all([
-      client.getTransaction({ hash: hash }),
-      client.getTransactionReceipt({ hash: hash }),
-    ]);
-    var transaction = loaded[0], receipt = loaded[1];
-    if (!receipt || receipt.status !== 'success' || !transaction || !transaction.to
-        || String(receipt.transactionHash).toLowerCase() !== hash.toLowerCase()
-        || String(transaction.hash).toLowerCase() !== hash.toLowerCase()
-        || typeof receipt.blockNumber !== 'bigint' || receipt.blockNumber !== transaction.blockNumber
-        || !/^0x[0-9a-f]{64}$/i.test(receipt.blockHash) || String(transaction.blockHash).toLowerCase() !== receipt.blockHash.toLowerCase()
-        || String(transaction.to).toLowerCase() !== String(request.target || '').toLowerCase()
-        || String(transaction.input || transaction.data || '').toLowerCase() !== String(request.data || '0x').toLowerCase()
-        || BigInt(transaction.value || 0) !== BigInt(request.value || 0)) {
-      throw new Error('Relayr’s destination transaction does not match the reviewed request on chain ' + request.chain + '.');
-    }
-    var block = await client.getBlock({ blockNumber: receipt.blockNumber });
-    if (!block || block.number !== receipt.blockNumber || String(block.hash).toLowerCase() !== receipt.blockHash.toLowerCase()) {
-      throw new Error('The Relayr destination receipt is no longer on the canonical chain.');
-    }
-    var safeProof = sanitizedRelayrSafeExecution(binding.result);
-    if (binding.result && !safeProof) throw new Error('The saved Relayr Safe execution proof is malformed.');
-    if (safeProof) {
-      if (String(request.target || '').toLowerCase() !== safeProof.safe || BigInt(request.value || 0) !== 0n) {
-        throw new Error('The saved Relayr Safe execution proof does not match its outer request.');
-      }
-      var decoded = decodeSafeExecRelayrTx(Number(request.chain), safeProof.safe, request.data, safeProof.nonce);
-      if (String(decoded.safeTxHash).toLowerCase() !== safeProof.safeTxHash) {
-        throw new Error('The saved Relayr Safe transaction hash does not match its exact execution calldata.');
-      }
-      if (!hasExactSafeExecutionSuccess(receipt.logs, safeProof.safe, safeProof.safeTxHash)) {
-        throw new Error('The Safe did not emit ExecutionSuccess for the reviewed transaction.');
-      }
-      var liveNonce = BigInt(await readSafeUintBounded(client, safeProof.safe, 'nonce'));
-      if (liveNonce <= BigInt(safeProof.nonce)) throw new Error('The Safe nonce did not advance after Relayr execution.');
-    }
-  }));
-  return true;
+// Supply the existing Relayr and Safe decoders to the deferred proof. A static import back into these
+// startup modules would make the browser download the verifier's shared chunks on every visit.
+export async function verifyRelayrDestinationRecords(expected, records, clientFactory) {
+  var verifier = await import('./relayr-destination.js');
+  return verifier.verifyDestinationReceipts(expected, records, clientFactory || createPublicClientForChain, {
+    relayrRequestFingerprint, relayrDestinationHash, sanitizedRelayrSafeExecution,
+    decodeSafeExecRelayrTx, hasExactSafeExecutionSuccess, readSafeUintBounded,
+  });
 }

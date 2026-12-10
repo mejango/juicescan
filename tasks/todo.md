@@ -819,8 +819,22 @@ The Ethereum pre-transaction state at block 26,601,408 reproduced the SOS tier 1
 
 - [x] Verify actual supported paths, pending input, signing and funding controls.
 - [x] Show independently proven destination receipts on the correct chains and preserve recovery.
-- [ ] Run scoped suites, build budget and hosted checks before release.
+- [x] Run scoped suites and verify the production-configured startup budget.
+- [ ] Verify hosted checks on the release commit before publishing.
 
 ### Review
 
 Two Chromium viewports accepted clicks, keyboard input and twelve timer ticks while checking the direct transaction. The Relayr browser replay required an explicit funding selection, showed Base confirmed while Ethereum was absent and kept Ethereum pending until its matching canonical receipt arrived. Launch and owner tests exercise sequential wallet requests, duplicate funding clicks and resuming the original paid bundle. The source, wallet-boundary inventory and bundle-size checks passed.
+
+## Plan refinement
+
+- **Objective:** Ship the verified payment changes within the production IPFS startup budget, and let a payer start a second identical native item checkout without the previous success notice.
+- **System fit:** Receipt proof is needed only by submitted Relayr writes. Direct checkout's previous success is presentation state. The pending write journal and current review retain authority over the next send.
+- **Reuse and simplicity:** Load the existing destination receipt verifier on demand. At the existing native amount/cart editing boundary clear only the prior success line. Retain the original simulation, review and hold logic.
+- **Evidence and unknowns:** The approved release configuration measures 743,324 gzip bytes against a 743,000-byte ceiling. The second identical purchase already asks for its own review and returns a different wallet hash, but the first transaction's inline result survives cart editing.
+- **Verification:** Recheck the exact deploy configuration before pinning, verify two independent identical purchases, rerun affected and complete hosted suites.
+- **Resource budget:** One on-demand implementation module, one pay-presentation change, existing tests and production build checks. No budget change.
+
+### Review
+
+The production build loads 742,806 gzip bytes at startup against the existing 743,000-byte ceiling. All 178 affected checkout, Relayr and recovery tests passed. The mounted checkout accepted a deliberate second purchase of the same items at the same amount, with a fresh review and its own mined transaction hash.

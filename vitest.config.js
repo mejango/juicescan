@@ -68,7 +68,7 @@ export default defineConfig({
           functions: 50,
           lines: 50,
         },
-        'src/relayr.js': {
+        'src/{relayr,relayr-destination}.js': {
           statements: 55,
           branches: 48,
           functions: 85,

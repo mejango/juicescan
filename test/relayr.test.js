@@ -131,6 +131,7 @@ describe('Relayr execution state', () => {
     };
     const polling = relayrPoll(bundle, update, 50, 1000, 2, expected, id => clients[id === 1 ? 0 : 1]);
     await vi.advanceTimersByTimeAsync(0);
+    await vi.dynamicImportSettled();
     const rows = () => [...panel.querySelectorAll('.relayr-pending-chain')];
     expect(rows().map(row => row.textContent)).toEqual(['EthereumWaiting for Relayr', 'BaseConfirmed']);
     expect(rows()[1].querySelector('a').href).toContain(records[1].status.data.hash);
