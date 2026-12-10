@@ -1257,11 +1257,11 @@ export function buildTransactionSequence(steps, introText) {
   });
   sequence.appendChild(sequenceList);
   function setActive(index, allComplete) {
+    sequenceIntro.hidden = !!allComplete;
     items.forEach(function (item, itemIndex) {
       var complete = !!allComplete || itemIndex < index;
       item.classList.toggle('complete', complete);
       item.classList.toggle('active', !allComplete && itemIndex === index);
-      var number = item.querySelector('.pay-confirm-sequence-number');
     });
   }
   setActive(0, false);

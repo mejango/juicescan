@@ -108,6 +108,17 @@ describe('payment attribution on an activity row', () => {
     expect(renderActivityRow(old, project).querySelector('.activity-actor').textContent).toBe('');
   });
 
+  it.each([[BOB, BOB], [null, RELAYER], ['0x0000000000000000000000000000000000000000', RELAYER], [null, null]])('attributes the aggregate payout to its initiator', (caller, initiator) => {
+    const from = caller || initiator ? RELAYER : null;
+    const { row, line } = actorOf({ chainId: BASE, txHash: TX, timestamp: 1, from,
+      sendPayoutsEvent: { caller, from, amountPaidOut: '1000000000000000000', token: ETH, decimals: 18, tokenSymbol: 'ETH' } });
+    expect(row.querySelector('.activity-amount-value').textContent).toContain('1 ETH');
+    if (initiator) {
+      expect(line.textContent).toBe('Initiated by ' + short(initiator));
+      expect(hrefs(line)).toEqual(['#account/' + initiator]);
+    } else expect(line).toBeNull();
+  });
+
   it('leaves other activity as it was', () => {
     const row = activityRowFromEvent({ chainId: BASE, txHash: TX, timestamp: 1, from: ALICE,
       addToBalanceEvent: { amount: '1', amountUsd: null, token: ETH, decimals: 18, tokenSymbol: 'ETH', from: ALICE, txHash: TX, timestamp: 1 } }, project);

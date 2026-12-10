@@ -257,8 +257,6 @@ export function feeMessage(result: FeeResult): string {
     return 'Your fee would create tokens at the issuance rate. Wait for “Buyback ready” to use the pool rate.'
   if (result.status === 'ready')
     return 'Buyback ready — review and submit now. The rate may change before execution.'
-  if (result.status === 'unknown')
-    return 'Fee return unavailable. Retry now, or submit without an estimate.'
   return ''
 }
 export function feeReceipt(fee: Fee): string {

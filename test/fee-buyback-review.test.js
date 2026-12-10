@@ -22,3 +22,32 @@ it('waits in place, updates on blocks, and rechecks before continuing', async ()
   expect(await review.confirm()).toBe(true);
   review.stop(); expect(mocks.stop).toHaveBeenCalled();
 });
+
+it('keeps the exact payout review available while its optional fee estimate is missing', async () => {
+  const { confirmTransactionModal } = await import('../src/component-base.js');
+  let finishEstimate;
+  mocks.check.mockImplementationOnce(() => new Promise(resolve => { finishEstimate = resolve; }));
+  const reviewed = confirmTransactionModal({
+    chain: 'Base', chainId: call.chainId, contract: 'JBMultiTerminal', function: 'sendPayoutsOf',
+    summary: { action: 'Distribute payouts', rows: [['Minimum', '0.99 ETH']] },
+  }, { feeCall: call, keepOpenForProgress: true });
+  const dialog = document.querySelector('dialog');
+  const submit = dialog.querySelector('button.primary');
+  const feePanel = dialog.querySelector('[aria-label="Fee token return"]');
+  expect(dialog.textContent).toContain('0.99 ETH');
+  expect(submit.textContent).toBe('Confirm & send');
+  expect(submit.disabled).toBe(true);
+  dialog.querySelector('.tx-confirm-agree input').click();
+  expect(submit.disabled).toBe(false);
+  expect(feePanel.hidden).toBe(true);
+  finishEstimate({ status: 'unknown', fees: [] });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(feePanel.textContent).toBe('');
+  expect(submit.textContent).toBe('Confirm & send');
+  submit.click();
+  const session = await reviewed;
+  expect(session.ok).toBe(true);
+  expect(mocks.check).toHaveBeenCalledTimes(1);
+  session.close();
+});

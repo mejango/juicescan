@@ -15803,11 +15803,17 @@ export function renderActivityRow(row, project) {
   meta.appendChild(side);
   main.appendChild(meta);
 
-  // "From" for outflows, "To" for inflows, "By" for everything else. A
-  // title-less row already carries its actor in the title slot above.
+  // A title-less row already carries its actor in the title slot above.
   // Legacy rows without proven payment roles have no donor attribution.
   if (row.type === 'pay') {
     main.appendChild(payRoleLine(row.pay || {}));
+  } else if (row.type === 'payout') {
+    var initiator = payAddress(row.account) || payAddress(row.from);
+    if (initiator) {
+      var payoutActor = el('div', 'activity-actor');
+      payoutActor.append(document.createTextNode('Initiated by '), payAccountLink(initiator));
+      main.appendChild(payoutActor);
+    }
   } else if (!row.system && hasTitle) {
     var actorLine = el('div', 'activity-actor');
     var actorPrefix = el('span', '');

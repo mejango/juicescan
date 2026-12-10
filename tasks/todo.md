@@ -838,3 +838,33 @@ Two Chromium viewports accepted clicks, keyboard input and twelve timer ticks wh
 ### Review
 
 The production build loads 742,806 gzip bytes at startup against the existing 743,000-byte ceiling. All 178 affected checkout, Relayr and recovery tests passed. The mounted checkout accepted a deliberate second purchase of the same items at the same amount, with a fresh review and its own mined transaction hash.
+
+## Plan refinement
+
+- **Objective:** Keep a payout's exact reviewed call available when its optional fee return cannot be estimated, and finish the verified receipt without a future wallet prompt.
+- **System fit:** Native payout preparation checks the limit, simulates the amount, and supplies the minimum to the reviewed call. The shared fee panel provides advisory return evidence, and the transaction sequence receives success after receipt verification.
+- **Reuse and simplicity:** Render the existing fee watcher only for a meaningful estimate and use the existing wallet-step completion flag to retire its introduction. Keep each transaction's existing agreement, simulation, and receipt proof.
+- **Evidence and unknowns:** Juicescan main b253ef1 carries the unavailable message and alternate action. The shared sequence retains its wallet introduction after completion. Check transitions for lost quotes, still-pending calls, and repeat reviews.
+- **Verification:** Exercise a mounted review with unavailable, ready and fallback results, including the transition from review to settled. Check release gates, both matching provider pins and the official Center link without submitting a wallet transaction.
+- **Resource budget:** Work from current main, use the existing monitor, sequence, release build, and directory publisher. Keep release changes to the client and its official Center pointer.
+
+- [x] Correct optional review and completed sequence transitions.
+- [ ] Verify the changes with the existing tests and release checks.
+- [ ] Publish and verify the Juicescan release and official pointer.
+
+### Review
+
+The mounted payout review kept its 0.99 ETH minimum and required agreement before enabling Confirm & send with the optional estimate pending or unavailable. All 57 focused tests passed, including a fresh fallback after a ready estimate. Verified completion hid the wallet-step introduction and removed pending status. The production build used 742,803 gzip bytes at startup against the existing 743,000-byte limit.
+
+## Plan refinement
+
+- **Objective:** Correct aggregate payout attribution in the Juicescan project and account activity feeds alongside the payout review release.
+- **System fit:** The indexed sendPayoutsEvent identifies the caller or transaction sender. Its shared activity row can display that initiator with the paid-out total. Payout recipients require independent split evidence.
+- **Reuse and simplicity:** Keep the existing event mapper, chain explorer and address renderer. Use the payout row type to identify its actor role in the shared feed.
+- **Evidence and unknowns:** Both project and account activity currently label the aggregate event's caller as the recipient. This event supplies no recipient allocation.
+- **Verification:** Render an indexed event with distinct caller and sender and the legacy sender-only form. Assert the recipient wording is absent and the correct initiator is linked. Repeat source, production budget and hosted release checks.
+- **Resource budget:** Extend the existing attribution suite and release pull request, then use the single verified production pointer.
+
+### Review
+
+All 88 focused tests passed. The activity card linked the indexed caller, used the sender on older rows and omitted its actor line when both were missing. The production-configured build used 742,861 compressed startup bytes.
