@@ -27857,7 +27857,11 @@ export function opsActionsRow(project, opts) {
   [
     // Which modal opens depends on the NFT inventory read, so the button itself answers the click meanwhile.
     ['Cash out', function (button) { return busyWhile(button, 'Loading…', async function () {
-      var shop; try { shop = await fetchProjectTiers(project).then(afterDefifaActions); } catch (error) { var message = el('div', 'modal-body'); message.textContent = errMessage(error); if (error && error.chunkFailed) { message.appendChild(document.createTextNode(' ')); message.appendChild(chunkReloadButton()); } openModal('Could not verify NFT protocol', message); return; }
+      var shop;
+      try {
+        var identity = await readProjectNftIdentity(clientFor(project.chainId), { chainId: Number(project.chainId), projectId: pidOn(project, project.chainId), isRevnet: !!project.isRevnet });
+        if (isNativeInventory(identity)) shop = await fetchProjectTiers(project).then(afterDefifaActions);
+      } catch (error) { var message = el('div', 'modal-body'); message.textContent = errMessage(error); if (error && error.chunkFailed) { message.appendChild(document.createTextNode(' ')); message.appendChild(chunkReloadButton()); } openModal('Could not verify NFT protocol', message); return; }
       if (isNativeInventory(shop)) { openModal('Defifa NFT actions', renderDefifaActionsForProject(project, shop, { mode: 'holdings' })); return; }
       var h = {}; var content = buildCashOutModal(project, function () { if (h.close) h.close(); }); h.close = openModal('Cash out', content).close;
     }); }],
@@ -29343,11 +29347,17 @@ function buildCashOutModal(project, requestClose) {
       return;
     }
     var terminal = getAddress('JBMultiTerminal', cid);
+    var pid = pidOn(project, cid);
+    var ruleset = controllerRead(cid, pid, currentRulesetAbi, 'currentRulesetOf', [pid]).catch(function () { return null; });
+    ruleset.then(function (current) { return checkTreasuryCashOut(cid, pid, contextAccount, current); }).then(function (disabled) {
+      if (contextSeq !== cashContextSeq || !sameAddr(getEffectiveAccount(), contextAccount)) return;
+      state.cashOutDisabled = disabled;
+      if (disabled && !state.net) preview.textContent = treasuryOffText;
+    });
     var acctP = acctForChain(cid);
     acctP.then(function (acct) {
       if (contextSeq !== cashContextSeq || state.chainId !== cid) return null;
       state.acct = acct;
-      var pid = pidOn(project, cid); // this chain's own project id
       return Promise.all([
         // The contract's cash out denominator: total supply plus pending reserved tokens.
         controllerRead(cid, pid, totalSupplyWithReservedAbi, 'totalTokenSupplyWithReservedTokensOf', [pid]).catch(function () { return null; }),
@@ -29356,7 +29366,7 @@ function buildCashOutModal(project, requestClose) {
         // push the fallback min-reclaimed floor above the real reclaim → cashOutTokensOf revert.
         terminal ? read(cid, 'JBTerminalStore', currentSurplusOfAbi, 'currentSurplusOf', [pid, [], [acct.address], BigInt(acct.decimals), borrowCurrencyForAccountContext(acct)]).catch(function () { return null; }) : Promise.resolve(null),
         // The 2.5% protocol fee on cash out only applies when the ruleset's cash out tax rate is non-zero.
-        controllerRead(cid, pid, currentRulesetAbi, 'currentRulesetOf', [pid]).catch(function () { return null; }),
+        ruleset,
         // Fee-free surplus for this token: on a ZERO-tax project, the fee applies ONLY to this portion (the rest of
         // the reclaim is fee-free). Zero on the common path (no inter-project payout received) → no fee, as before.
         terminal ? read(cid, 'JBMultiTerminal', feeFreeSurplusOfAbi, 'feeFreeSurplusOf', [pid, acct.address]).then(toBigInt).catch(function () { return null; }) : Promise.resolve(null),
@@ -29364,13 +29374,10 @@ function buildCashOutModal(project, requestClose) {
         // same verified context as supply/surplus rather than racing in after the button has enabled.
         isFeelessAddress(cid, contextAccount, pid),
       ]);
-    }).then(async function (r) {
+    }).then(function (r) {
       if (!r || contextSeq !== cashContextSeq || state.chainId !== cid) return;
-      var disabled = await checkTreasuryCashOut(cid, pidOn(project, cid), contextAccount, r[2]);
-      if (contextSeq !== cashContextSeq || state.chainId !== cid) return;
       var currentAccount = getEffectiveAccount();
       if (!currentAccount || currentAccount.toLowerCase() !== contextAccount.toLowerCase()) throw new Error('Connected account changed.');
-      state.cashOutDisabled = disabled;
       if (r[0] == null || r[1] == null || !r[2] || !r[2][1] || r[3] == null || r[4] == null) {
         throw new Error('The live cash out inputs could not be verified.');
       }

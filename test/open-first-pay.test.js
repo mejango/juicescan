@@ -9,7 +9,7 @@ vi.mock('../src/nft-inventory-read.js', async original => ({ ...await original()
 vi.mock('../src/component-base.js', async original => ({ ...await original(),
   getAccount: () => runtime.account, getEffectiveAccount: () => runtime.account, getViewAs: () => null, isSafeConnected: () => false,
   executeTransaction: runtime.execute,
-  createPublicClientForChain: chainId => ({ readContract: call => runtime.contractRead({ ...call, fixtureChainId: Number(chainId) }), getBalance: () => runtime.balance(), getCode: async () => '0x', getBlock: async () => ({ timestamp: 1_800_000_000n }) }) }));
+  createPublicClientForChain: chainId => ({ getBlockNumber: async () => 123n, readContract: call => runtime.contractRead({ ...call, fixtureChainId: Number(chainId) }), getBalance: () => runtime.balance(), getCode: async () => '0x', getBlock: async () => ({ timestamp: 1_800_000_000n }) }) }));
 import { getAddress } from '../src/abi-registry.js';
 import { opsActionsRow, renderPayCard } from '../src/discover.js';
 
@@ -100,4 +100,28 @@ it('marks the Cash out button busy while the inventory read decides which modal 
   await vi.waitFor(() => expect(document.querySelector('dialog')).not.toBeNull());
   expect([button.disabled, button.getAttribute('aria-busy'), button.textContent]).toEqual([false, null, 'Cash out']);
   expect(document.querySelectorAll('dialog').length).toBe(1);
+});
+
+
+it('explains a disabled treasury in the project form while surplus remains unreadable', async () => {
+  const chainId = 8453;
+  const controller = getAddress('JBController', chainId);
+  const deployer = getAddress('JBOmnichainDeployer', chainId);
+  const zero = '0x0000000000000000000000000000000000000000';
+  runtime.contractRead.mockImplementation(async ({ functionName }) => {
+    const replies = {
+      controllerOf: controller, isTerminalOf: true,
+      currentRulesetOf: [{id: 48}, {cashOutTaxRate: 10000, dataHook: deployer, useDataHookForCashOut: true}],
+      tiered721HookOf: [runtime.account, false], extraDataHookOf: {dataHook: zero, useDataHookForCashOut: false},
+      SUCKER_REGISTRY: getAddress('JBSuckerRegistry', chainId), isSuckerOf: false,
+      totalBalanceOf: 200n * 10n ** 18n, accountingContextsOf: [{token: NATIVE, decimals: 18, currency: 61166}],
+    };
+    if (functionName in replies) return replies[functionName];
+    throw new Error('Unavailable');
+  });
+  document.body.append(opsActionsRow({ id: 705, chainId, ruleset: { start: 0, weight: 0n } }, {noLoans: true}));
+  document.querySelector('.ops-action-btn').click();
+  await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Treasury cash outs are disabled by this ruleset’s 100% cash out tax.'));
+  expect(document.querySelector('dialog .modal-submit').disabled).toBe(true);
+  expect(runtime.execute).not.toHaveBeenCalled();
 });

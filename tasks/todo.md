@@ -883,3 +883,4 @@ All 88 focused tests passed. The activity card linked the indexed caller, used t
 ### Review
 
 Read-only checks at Ethereum block 26602939 classified project 13 as treasury-disabled for the connected ordinary holder. The project row, project dialog and standalone form share the rule. The focused suites passed 45 tests, including hook delegation, bridge exemption, stale/malformed configurations and block-pinned contract arguments.
+The production-configured browser displayed “200 GLAMSTERDAMNED” and “Disabled” in Accounts and the 100% tax explanation in the cash-out dialog. The regular cash-out action now reads only the NFT identity needed to choose the form, and its disabled explanation can appear before a slow surplus or fee read. The mounted form test verifies its button stays disabled through that failure.
