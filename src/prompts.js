@@ -2,7 +2,7 @@
 // Generate LLM prompts for protocol auditing and per-function context
 
 import { registry } from './abi-registry.js';
-import { V6_SOURCE_RULE, SIGN_AUDIT_CHECKS } from './sign-audit.js';
+import { V6_SOURCE_RULE, SIGN_AUDIT_INTENT, SIGN_AUDIT_CHECKS } from './sign-audit.js';
 
 var ECOSYSTEM_REPO_URL = 'https://github.com/Bananapus/version-6';
 
@@ -239,6 +239,8 @@ export function getComponentAuditPrompt(fn, contractName, fnNatspec, componentEl
   var lines = [];
   lines.push('I’m about to execute a Juicebox V6 transaction using a frontend component. Please audit what I’m about to sign — verify the parameters are correct, flag any risks, and confirm the onchain effect matches my intent.');
   lines.push('');
+  lines.push(SIGN_AUDIT_INTENT);
+  lines.push('');
 
   pushRepoContext(lines, contractName);
   lines.push(V6_SOURCE_RULE);
@@ -304,10 +306,8 @@ export function getComponentAuditPrompt(fn, contractName, fnNatspec, componentEl
 
   // What to check
   lines.push('## Please Verify');
-  lines.push('1. Do my input values correctly map to the function parameters?');
-  lines.push('2. Will the onchain effect match what I intend (based on the action name and values)?');
-  lines.push('3. Are there any risks, gotchas, or edge cases with these specific values?');
-  SIGN_AUDIT_CHECKS.slice(1).forEach(function (check, n) { lines.push((n + 4) + '. ' + check); });
+  lines.push('Verify the form inputs against the function parameters and flag risks specific to these values. A form is only a preview: withhold signing clearance until you verify the exact wallet request and my intent.');
+  SIGN_AUDIT_CHECKS.forEach(function (check, n) { lines.push((n + 1) + '. ' + check); });
   lines.push('');
 
   // Protocol context

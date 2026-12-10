@@ -695,3 +695,34 @@ The image element has a warm 1px rectangular border and zero padding. Four real-
 The cached-tab assertion checks restoration and the shop route continuation inside the cached branch. The existing inventory navigation test also exercises switching away from a linked item, restoring it and routing to another item. All 30 route and inventory tests passed locally.
 
 - [x] Verified all 12 native browser scenarios at desktop, tablet, mobile, and 320px, including a restored cash-out carrying its transaction kind and hash and offering no payment-sharing action.
+
+## Pre-sign audit questions
+
+## Plan refinement
+
+- **Objective:** Ask signers only for their intended outcome and relevant choices in ordinary language. Have the reviewer verify routing and report material missing evidence before a verdict.
+- **System fit:** The pre-sign dialog copies a payload-backed prompt. The contract inspector copies a form-backed prompt. Both use sign-audit.js, which owns shared pre-sign checks and can own their intent instruction.
+- **Reuse and simplicity:** Replace the mandatory quiz and remove the inference of intent from UI values. Keep exact payloads, explorer and verified source checks, explicit approval scope and verdicts in their existing owners.
+- **Evidence and unknowns:** The existing dialog mandates two to four questions and prints technical checks as questions. The inspector explicitly guesses intent from the action and values. A missing wallet request or unverified technical detail must remain unresolved.
+- **Verification:** Exercise the clipboard action and the inspector prompt, asserting the same user-facing interview and independent verification of route and permissions. Check syntax and the built bundle budget.
+- **Resource budget:** Use the existing prompt test, one pair of local fixture inputs and the lockfile-matched dependencies. The change affects review instructions only.
+
+- [x] Update and verify both pre-sign prompt entry points.
+
+### Review
+
+The full production-configured check passed with 3,107 unit tests, 164 browser cases, deployment parity, live schema checks, coverage and bundle budgets. A signed-out Chromium session opened Pay a project and copied the revised review prompt. The batch clipboard test verifies exact call data and preserves an unknown outer value.
+
+## Publish the Juicescan audit update
+
+## Plan refinement
+
+- **Objective:** Land the prompt after the shop feature and the requested SDK release, then publish both Juicescan features together on the live Center directory.
+- **System fit:** Juicescan maintains its own audit instructions and has no SDK dependency. CI owns the merge gate. The established IPFS publisher owns the immutable client build, and Center owns the public directory pointer.
+- **Reuse and simplicity:** Replay the single prompt commit on fresh merged shop main. Reuse the checked source and normal Filebase and Pinata publisher, then update only Center’s verified CID reference.
+- **Evidence and unknowns:** The SDK release and Juicescan shop PR #170 are in flight. Require the published SDK signal before merging the prompt change; no SDK dependency or wallet transaction is needed by Juicescan.
+- **Verification:** Run exact-head CI, the full pre-publish gate, compare published bytes with the built app, and follow the production Center link. Inspect a copied audit prompt without signing.
+- **Resource budget:** Share the single client publication with the shop work. Coordinate the directory pointer with the owner of the existing Center release and retain the old CID for rollback.
+
+- [ ] Merge the prompt after verified dependencies and CI.
+- [ ] Pin the final checked client and verify live serving.
