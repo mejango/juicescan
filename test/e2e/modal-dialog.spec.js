@@ -108,9 +108,10 @@ test('a submitted payment stays interactive until its own mined receipt arrives'
     const hash = '0x' + 'ab'.repeat(32);
     const mined = { transactionHash: hash, blockNumber: '0x2a', status: '0x1' };
     const publicClient = { getTransactionReceipt: async () => ({ ...mined, transactionHash: '0x' + 'cd'.repeat(32) }) };
+    let reads = 0;
     const wallet = {
       getChainId: async () => 8453,
-      request: async () => new Promise(resolve => { window.releaseReceipt = () => resolve(mined); }),
+      request: async () => ++reads === 1 ? null : new Promise(resolve => { window.releaseReceipt = () => resolve(mined); }),
     };
     openTxConfirm({ action: 'Pay project', chain: 'Base', chainId: 8453, function: 'pay', args: { projectId: 13 } },
       async ctx => {
@@ -131,7 +132,7 @@ test('a submitted payment stays interactive until its own mined receipt arrives'
   await expect(details).toHaveAttribute('open', '');
   await page.keyboard.press('Enter');
   await expect(details).not.toHaveAttribute('open', '');
-  await page.waitForFunction(() => window.receiptBeats >= 12);
+  await page.waitForFunction(() => window.receiptBeats >= 12 && !!window.releaseReceipt);
   await expect(dialog.getByRole('button', { name: 'Confirm', exact: true })).toBeDisabled();
   await expect(dialog.getByRole('button', { name: 'Done' })).toHaveCount(0);
   await page.evaluate(() => window.releaseReceipt());
