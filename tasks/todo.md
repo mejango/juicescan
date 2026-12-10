@@ -867,4 +867,4 @@ The mounted payout review kept its 0.99 ETH minimum and required agreement befor
 
 ### Review
 
-All 87 focused tests passed. The activity card linked the indexed caller, used the sender on older rows and omitted its actor line when both were missing. The production-configured build used 742,839 compressed startup bytes.
+All 88 focused tests passed. The activity card linked the indexed caller, used the sender on older rows and omitted its actor line when both were missing. The production-configured build used 742,861 compressed startup bytes.

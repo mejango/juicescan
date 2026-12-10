@@ -15808,7 +15808,7 @@ export function renderActivityRow(row, project) {
   if (row.type === 'pay') {
     main.appendChild(payRoleLine(row.pay || {}));
   } else if (row.type === 'payout') {
-    var initiator = row.account || row.from;
+    var initiator = payAddress(row.account) || payAddress(row.from);
     if (initiator) {
       var payoutActor = el('div', 'activity-actor');
       payoutActor.append(document.createTextNode('Initiated by '), payAccountLink(initiator));

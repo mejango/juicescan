@@ -108,7 +108,7 @@ describe('payment attribution on an activity row', () => {
     expect(renderActivityRow(old, project).querySelector('.activity-actor').textContent).toBe('');
   });
 
-  it.each([[BOB, BOB], [null, RELAYER], [null, null]])('attributes the aggregate payout to its initiator', (caller, initiator) => {
+  it.each([[BOB, BOB], [null, RELAYER], ['0x0000000000000000000000000000000000000000', RELAYER], [null, null]])('attributes the aggregate payout to its initiator', (caller, initiator) => {
     const from = caller || initiator ? RELAYER : null;
     const { row, line } = actorOf({ chainId: BASE, txHash: TX, timestamp: 1, from,
       sendPayoutsEvent: { caller, from, amountPaidOut: '1000000000000000000', token: ETH, decimals: 18, tokenSymbol: 'ETH' } });
