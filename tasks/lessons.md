@@ -59,3 +59,13 @@
 - Match the actual outer rectangles and label centers of primary and secondary share actions. Measure anchors and buttons at 320px as well as desktop, with right alignment preserved after wrapping.
 
 - Frame each purchased image with a compact, warm rectangular border directly on the image element, with the caption outside. Present all confirmed items in the same keyboard-accessible horizontal row on the receipt and share sheet, and exercise both the first and last item on a narrow screen.
+
+- A pre-sign reviewer can ask the signer what they meant to do. Determine execution routes, contracts and signed fields from verifiable evidence, and label missing evidence. Phrase interview questions in the signer’s own terms without supplying possible answers from the transaction.
+
+- The payment review, including item checkout, should show what the payer sends and receives. Fee-return estimates and their alternate submit buttons belong to fee-bearing administrative or redemption actions.
+
+- Name the price-based voting rule from the matched AddTier creation flag. A custom count can equal price or zero, and an unknown count must stay unknown.
+
+- Use the user’s exact “Same as price” wording when tier voting units inherit their price.
+
+- When an entered payment could earn shop credit or buy suggested items, put the verified alternatives together above those items. Preserve the individual messages when only one is supported. Verify both orders of arrival and recalculate the choice after the cart or amount changes.

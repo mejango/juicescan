@@ -695,3 +695,83 @@ The image element has a warm 1px rectangular border and zero padding. Four real-
 The cached-tab assertion checks restoration and the shop route continuation inside the cached branch. The existing inventory navigation test also exercises switching away from a linked item, restoring it and routing to another item. All 30 route and inventory tests passed locally.
 
 - [x] Verified all 12 native browser scenarios at desktop, tablet, mobile, and 320px, including a restored cash-out carrying its transaction kind and hash and offering no payment-sharing action.
+
+## Pre-sign audit questions
+
+## Plan refinement
+
+- **Objective:** Ask signers only for their intended outcome and relevant choices in ordinary language. Have the reviewer verify routing and report material missing evidence before a verdict.
+- **System fit:** The pre-sign dialog copies a payload-backed prompt. The contract inspector copies a form-backed prompt. Both use sign-audit.js, which owns shared pre-sign checks and can own their intent instruction.
+- **Reuse and simplicity:** Replace the mandatory quiz and remove the inference of intent from UI values. Keep exact payloads, explorer and verified source checks, explicit approval scope and verdicts in their existing owners.
+- **Evidence and unknowns:** The existing dialog mandates two to four questions and prints technical checks as questions. The inspector explicitly guesses intent from the action and values. A missing wallet request or unverified technical detail must remain unresolved.
+- **Verification:** Exercise the clipboard action and the inspector prompt, asserting the same user-facing interview and independent verification of route and permissions. Check syntax and the built bundle budget.
+- **Resource budget:** Use the existing prompt test, one pair of local fixture inputs and the lockfile-matched dependencies. The change affects review instructions only.
+
+- [x] Update and verify both pre-sign prompt entry points.
+
+### Review
+
+The full production-configured check passed with 3,107 unit tests, 164 browser cases, deployment parity, live schema checks, coverage and bundle budgets. A signed-out Chromium session opened Pay a project and copied the revised review prompt. The batch clipboard test verifies exact call data and preserves an unknown outer value.
+
+## Publish the Juicescan audit update
+
+## Plan refinement
+
+- **Objective:** Land the prompt after the shop feature and the requested SDK release, then publish both Juicescan features together on the live Center directory.
+- **System fit:** Juicescan maintains its own audit instructions and has no SDK dependency. CI owns the merge gate. The established IPFS publisher owns the immutable client build, and Center owns the public directory pointer.
+- **Reuse and simplicity:** Replay the single prompt commit on fresh merged shop main. Reuse the checked source and normal Filebase and Pinata publisher, then update only Center’s verified CID reference.
+- **Evidence and unknowns:** The SDK release and Juicescan shop PR #170 are in flight. Require the published SDK signal before merging the prompt change; no SDK dependency or wallet transaction is needed by Juicescan.
+- **Verification:** Run exact-head CI, the full pre-publish gate, compare published bytes with the built app, and follow the production Center link. Inspect a copied audit prompt without signing.
+- **Resource budget:** Share the single client publication with the shop work. Coordinate the directory pointer with the owner of the existing Center release and retain the old CID for rollback.
+
+- [ ] Merge the prompt after verified dependencies and CI.
+- [ ] Pin the final checked client and verify live serving.
+
+## Payment fee-return advisory
+
+## Plan refinement
+
+- **Objective:** Remove the fee-return notice and its estimate, polling and button override from ordinary and shop payments.
+- **System fit:** executeTransaction attaches a feeCall only for eligible operations. A pay transaction’s calldata and metadata already distinguish an ordinary payment from buying tiers. Other fee-bearing operations use the same panel.
+- **Reuse and simplicity:** Remove pay from the existing eligibility list so the review never mounts the advisory on a payment. Leave payment amounts, route checks, signed bytes and confirmations with their existing owners.
+- **Evidence and unknowns:** The fee module starts its RPC check and watcher on mount. The project checkout uses pay for both plain and shop metadata; Defifa’s native mint does not use the fee advisory.
+- **Verification:** Exercise both payment payloads and an eligible held-fee action through executeTransaction and the confirmation boundary. Check preserved calldata and run the full local and hosted release gates before publishing one client.
+- **Resource budget:** A single eligibility edit and one parameterized regression. Reuse the currently open prompt release PR and immutable release steps.
+
+- [x] Verify ordinary and shop payments skip the fee-return check and held-fee actions keep it.
+
+### Review
+
+Both a plain payment and a purchase of tier 5 reproduced the unwanted advisory before the eligibility change. All three confirmation tests now pass, including held-fee processing. Each asserts the reviewed calldata against the encoded terminal call.
+
+## Plan refinement
+
+- **Objective:** Show “Same as price” in Item Info only for a verified price-based voting rule; retain explicit counts, zero, and unavailable values.
+- **System fit:** The ordinary tier store supplies effective voting units but leaves the mode out of tier flags. The original AddTier log contains useVotingUnits. Bendystraw's addNftTierEvents can locate the transaction for the exact chain, project, collection and tier.
+- **Reuse and simplicity:** Resolve the creation receipt on opening the detail for an ambiguous count, using the existing indexer, public client and generated event ABI. Preserve the onchain numeric fallback when provenance cannot be verified.
+- **Evidence and unknowns:** Work Station's Base creation transaction is indexed at 0x604503a103240afe381534db5a5f7264a1ea7862cafec1c253a58d1efa0e89a3. A custom count can equal its price; numbers alone do not prove the selected rule.
+- **Verification:** Exercise the normal item detail entry with matching and unrelated receipts, inherited, custom equal to price, explicit zero and unavailable values. Confirm the live Work Station event, focused tests, source syntax and the startup budget.
+- **Resource budget:** One optional read of the indexed transaction locator and its onchain receipt while opening an affected item. No bulk history scan, transaction or new dependency.
+
+- [x] Show the verified voting rule and exercise item detail provenance.
+
+### Review
+
+The Work Station locator query returned its Base transaction, and the decoded creation event matched the collection, tier 5, its price and useVotingUnits=false. The item detail displays “Same as price” only after reading that evidence. Custom units equal to price, explicit zero, unrelated events and unavailable provenance retained the correct numeric or unknown result. All 26 item detail and inventory tests passed. Source syntax and wallet-boundary inventory checks passed. Startup is 741,376 gzip bytes against 743,000.
+
+- [x] Verified the exact text “Same as price” at the item detail entry in the six-case voting provenance regression.
+
+## Plan refinement
+
+- **Objective:** When a payment offers both retained shop credit and items, present them as alternatives in one introduction above those items. Preserve each standalone result.
+- **System fit:** The current checkout computes eligible credit and item suggestions independently and refreshes feedback after cart, currency, price or amount changes. Combine only results belonging to the same rendering.
+- **Reuse and simplicity:** Reuse verified pricing, availability, quantities and checkout controls. Change presentation only and use the verified number of offered units for singular or plural wording, as Revnet does for a row with multiple units.
+- **Evidence and unknowns:** Either asynchronous read can resolve first. An absent, failed or outdated quote cannot support the combined claim.
+- **Verification:** Exercise ordinary checkout with one and several options, partial cart acceptance, standalone results and a changed amount or route. Run the full checkout suite, source checks and startup budget.
+- **Resource budget:** One feedback presentation change and focused assertions in the existing checkout suite, with no additional network or wallet requests.
+
+- [x] Combine both verified results and verify checkout recalculation and independent results.
+
+### Review
+
+All 114 checkout tests passed. Controlled payment and stock reads verified both orders of arrival, including the standalone credit and offer while the other result is pending. Cart edits, amount changes and conversion quotes updated the credit and remaining items. One offered unit reads “this item” and multiple units read “these items.” The source and transaction inventory checks passed. The production startup bundle is 741,503 gzip bytes against 743,000.

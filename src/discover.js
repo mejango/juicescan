@@ -16,7 +16,7 @@ import { PAY_MAX_SLIPPAGE_BPS, decodePayFailure, payRetrySlippageBps } from './p
 import { confirmedProjectPayment } from './project-pay-receipt.js';
 import { createHookMetadata, hookMetadataId } from './hook-metadata.js';
 import { readProjectNftIdentity, clearProjectNftIdentity, projectFlavor, projectTokenType, rememberProjectInventory, readProjectNftInventory, isNativeInventory, nativeActionUnavailable, renderNativeInventory, requireGenericInventory } from './nft-inventory.js';
-import { createPublicClient, http, keccak256, stringToHex, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodePacked, formatEther, toEventSelector } from 'viem';
+import { createPublicClient, http, keccak256, stringToHex, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodePacked, formatEther, parseEventLogs, toEventSelector } from 'viem';
 import { copyPlainText, busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
 import { CHAINS, chainNameFor, getChainTokens, IPFS_PATH_GATEWAYS, usdcByChain, equivalentTokenAddress } from './chain.js';
 import { splitHookProblem } from './split-hook-check.js';
@@ -1129,7 +1129,7 @@ async function fetchProjectTiersUncached(project) {
     return { id: Number(t.id), price: t.price, remaining: Number(t.remainingSupply), initial: Number(t.initialSupply),
       category: Number(t.category), encodedIpfsUri: t.encodedIpfsUri,
       discountPercent: Number(t.discountPercent || 0), // out of 200 (DISCOUNT_DENOMINATOR); see tierEffectivePrice
-      reserveFrequency: Number(t.reserveFrequency || 0), votingUnits: toBigInt(t.votingUnits || 0),
+      reserveFrequency: Number(t.reserveFrequency || 0), votingUnits: t.votingUnits == null ? null : toBigInt(t.votingUnits),
       reserveBeneficiary: t.reserveBeneficiary, splitPercent: Number(t.splitPercent || 0),
       flags: t.flags || {}, allowOwnerMint: t.flags && t.flags.allowOwnerMint,
       indexedMetadata: indexedByTier && indexedByTier[Number(t.id)] || null };
@@ -3453,6 +3453,22 @@ function shareItemButton(project, shop, tier, url) {
   return button;
 }
 
+// tiersOf reports effective votes. The creation event records whether this tier explicitly chose its own count.
+async function tierFollowsPrice(project, shop, tier) {
+  const chainId = Number(shop.chainId || project.chainId);
+  const query = 'query($chainId:Int!, $projectId:Int!, $version:Int!, $hook:String!, $tierId:Int!) { '
+    + 'addNftTierEvents(where:{chainId:$chainId, projectId:$projectId, version:$version, hook:$hook, tierId:$tierId}, limit:1) { items { txHash } } }';
+  const data = await bendystrawQuery(query, { chainId, projectId: Number(pidOn(project, chainId)), version: BENDYSTRAW_VERSION,
+    hook: shop.hook.toLowerCase(), tierId: Number(tier.id) });
+  const hash = data?.addNftTierEvents?.items?.[0]?.txHash;
+  if (!/^0x[\da-f]{64}$/i.test(hash)) return false;
+  const receipt = await clientFor(chainId).getTransactionReceipt({ hash });
+  if (receipt.status !== 'success' || receipt.transactionHash?.toLowerCase() !== hash.toLowerCase()) return false;
+  const logs = parseEventLogs({ abi: getABI('JB721TiersHook', chainId), eventName: 'AddTier', args: { tierId: BigInt(tier.id) },
+    logs: receipt.logs.filter(log => sameAddr(log.address, shop.hook) && !log.removed) });
+  return logs.length === 1 && logs[0].args.tier.flags.useVotingUnits === false && logs[0].args.tier.price === BigInt(tier.price);
+}
+
 function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
   var content = el('div', 'tier-detail');
   var art = el('div', 'tier-detail-art'); var ph = el('span', 'shop-tier-ph'); ph.textContent = '#' + tier.id; art.appendChild(ph); content.appendChild(art);
@@ -3509,11 +3525,16 @@ function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
 
   var cfg = el('div', 'tier-detail-cfg');
   var cfgH = el('div', 'tier-detail-section-h'); cfgH.textContent = 'Info'; cfg.appendChild(cfgH);
-  function fact(label, val) { var r = el('div', 'tier-detail-fact'); var l = el('span', 'tier-detail-fact-l'); l.textContent = label; var v = el('span'); v.textContent = val; r.appendChild(l); r.appendChild(v); cfg.appendChild(r); }
+  function fact(label, val) { var r = el('div', 'tier-detail-fact'); var l = el('span', 'tier-detail-fact-l'); l.textContent = label; var v = el('span'); v.textContent = val; r.appendChild(l); r.appendChild(v); cfg.appendChild(r); return v; }
   fact('Item ID', '#' + tier.id);
   fact('Category', String(tier.category));
   if (tier.reserveFrequency > 0) fact('Reserve mint', '1 per ' + tier.reserveFrequency + ' sold');
-  if (tier.votingUnits && BigInt(tier.votingUnits) > 0n) fact('Voting units', String(tier.votingUnits));
+  var voting = fact('Voting units', tier.votingUnits == null ? 'Unknown' : String(tier.votingUnits));
+  if (tier.votingUnits != null && tier.price != null && BigInt(tier.votingUnits) === BigInt(tier.price)) {
+    tierFollowsPrice(project, shop, tier).then(function (follows) {
+      if (follows) voting.textContent = 'Same as price';
+    }).catch(function () { /* The effective onchain count remains available. */ });
+  }
   fact('Transfers', tierTransferStatus(shop, tier, project.isRevnet));
   content.appendChild(cfg);
   if (tier.splitPercent > 0) content.appendChild(renderTierSaleRouting(project, shop, tier));
@@ -10664,7 +10685,7 @@ export function renderPayCard(project, cart) {
 
   // The hook normalizes context.amount, charges the full discounted basket, then stores any excess for the
   // beneficiary. A positive net increase covers even credit-restricted items with fresh funds.
-  function appendReceipt(labelled) {
+  function appendReceipt(labelled, offer) {
     var items = nftBlock(); if (items) feedback.appendChild(items);
     var p = state.preview, shop = state.shop, token = state.token, chainId = state.chainId;
     var surface = state.terminalSurfaceChain === chainId ? state.terminalSurface : null;
@@ -10710,12 +10731,19 @@ export function renderPayCard(project, cart) {
       if (anchor.parentNode !== feedback || state.preview !== p || state.shop !== shop || !route?.supported || Date.now() - state.previewAt > 30000) return;
       var value = nftPricingValueFromPayment(amount, pricing.decimals, route.pricePerUnit);
       if (value == null || value <= cost) return;
+      var label;
       if (!labelled) {
-        var label = el('div', 'paybox-yg-label'); label.textContent = 'You get'; anchor.before(label);
+        label = el('div', 'paybox-yg-label'); label.textContent = 'You get'; anchor.before(label);
       }
+      var credit = formatAmount(value - cost, pricing.decimals) + ' ' + pricing.symbol;
       var line = el('div', 'paybox-conv paybox-shop-credits');
-      line.textContent = formatAmount(value - cost, pricing.decimals) + ' ' + pricing.symbol + ' of shop credits';
+      line.textContent = credit + ' of shop credits';
       anchor.replaceWith(line);
+      offer?.then(function (options) {
+        if (!options || !feedback.contains(options.heading) || line.parentNode !== feedback) return;
+        options.heading.textContent = 'Keep ' + credit + ' in shop credit or put it toward ' + (options.count === 1 ? 'this item.' : 'these items.');
+        line.remove(); label?.remove();
+      });
     });
   }
   // A cart kept at the typed amount is refused by an exact-payment collection while value is left over.
@@ -10766,7 +10794,7 @@ export function renderPayCard(project, cart) {
     }
     // The slot marks the offer's place and takes its summary styling only once it has rows to show.
     var slot = el('div'); slot.hidden = true; feedback.appendChild(slot);
-    suggestionRead.result.then(function (quote) {
+    return suggestionRead.result.then(function (quote) {
       if (slot.parentNode !== feedback) return;
       var suggestion = quote && quote.cartPlan;
       // Nothing more is affordable or in stock, or the held items cannot be priced: no offer, and nothing to replay.
@@ -10839,6 +10867,7 @@ export function renderPayCard(project, cart) {
         if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');
       });
       slot.hidden = false;
+      return { heading: heading, count: suggestion.count };
     });
   }
 
@@ -10943,7 +10972,7 @@ export function renderPayCard(project, cart) {
       return;
     }
 
-    renderNftSuggestion();
+    var offer = renderNftSuggestion();
     var checkoutSummary = nftCheckoutSummary();
     if (checkoutSummary) feedback.appendChild(checkoutSummary);
     var plainPay = nftUnavailableNote();
@@ -10982,7 +11011,7 @@ export function renderPayCard(project, cart) {
     // A verified payment can intentionally mint no project tokens (for example, a balance-funding project with
     // weight 0). Keep selected NFT receipts visible.
     if (!payTokenOutputVisible(project.ruleset && project.ruleset.weight, state.phase, p)) {
-      appendReceipt(false);
+      appendReceipt(false, offer);
       return;
     }
 
@@ -10993,7 +11022,7 @@ export function renderPayCard(project, cart) {
     var hasEnteredPay = enteredPay != null && enteredPay > 0n;
     var receivedNonZero = p && p.received != null && toBigInt(p.received) > 0n;
     if (!hasEnteredPay || (state.phase !== 'previewing' && !receivedNonZero && !(p && p.unavailable))) {
-      appendReceipt(false);
+      appendReceipt(false, offer);
       return;
     }
 
@@ -11016,7 +11045,7 @@ export function renderPayCard(project, cart) {
     valRow.appendChild(val);
     feedback.appendChild(valRow);
 
-    appendReceipt(true);
+    appendReceipt(true, offer);
   }
 
   // The payment a preview or a loosened tolerance belongs to.

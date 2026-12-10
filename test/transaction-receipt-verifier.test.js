@@ -5,9 +5,26 @@ const h=vi.hoisted(()=>({wallet:null,client:null,safe:false,account:'0x111111111
 vi.mock('../src/wallet.js',async original=>({...await original(),invokeWallet:(...args)=>walletInvocationFor(h)(...args),getAccount:()=>h.account,getWalletClient:()=>h.wallet,createPublicClientForChain:()=>h.client,isSafeConnected:()=>h.safe,proposeSafeTransactions:(txs)=>h.propose(txs),waitForSafeInitialization:async()=>{}}));
 import {setViewAs,clearViewAs} from '../src/view-as.js';
 import {executeTransaction} from '../src/component-base.js';
+import {buildPayTx, build721PayMetadata} from '../src/pay-prepare.js';
+import {encodeFunctionData} from 'viem';
 const hash='0x'+'a'.repeat(64),receipt={status:'success',blockNumber:10n,transactionHash:hash};
 const args={chainId:8453,address:'0x2222222222222222222222222222222222222222',abi:[{type:'function',name:'noop',inputs:[],outputs:[],stateMutability:'nonpayable'}],functionName:'noop',args:[],skipConfirm:true};
 beforeEach(()=>{clearViewAs();h.account='0x1111111111111111111111111111111111111111';h.safe=false;h.propose=vi.fn(async()=>hash);h.wallet={getChainId:vi.fn(async()=>8453),writeContract:vi.fn(async()=>hash)};h.client={simulateContract:vi.fn(async request=>({request})),estimateContractGas:vi.fn(async()=>100n),getTransactionReceipt:vi.fn(async()=>receipt)};});
+it.each(['ordinary payment', 'shop purchase', 'held-fee processing'])('selects the fee-return review for %s', async action => {
+ const token = '0x000000000000000000000000000000000000EEEe';
+ const metadata = action === 'shop purchase' ? build721PayMetadata({metadataIdTarget: args.address, tierIdsToMint: [5]}) : '0x';
+ const payment = buildPayTx({chainId: args.chainId, terminal: args.address, projectId: 4n, token, amount: 2n, beneficiary: h.account, metadata});
+ const processFees = action === 'held-fee processing';
+ const call = processFees ? {...payment, functionName: 'processHeldFeesOf', args: [4n, token, 1n], value: 0n} : payment;
+ const showNext = vi.fn(async () => ({ok: false}));
+ executeTransaction({...call, confirmSession: {showNext}});
+ await vi.waitFor(() => expect(showNext).toHaveBeenCalledOnce());
+ const [payload, options] = showNext.mock.calls[0];
+ expect(payload.calldata).toBe(encodeFunctionData(call));
+ if (processFees) expect(options.feeCall).toEqual({chainId: args.chainId, from: h.account, to: args.address, data: payload.calldata, value: 0n});
+ else expect(options.feeCall).toBeUndefined();
+ expect(h.wallet.writeContract).not.toHaveBeenCalled();
+});
 it('awaits optional effect verification before reporting success',async()=>{
  let finish;const verifyReceipt=vi.fn(()=>new Promise(resolve=>finish=resolve)),onSuccess=vi.fn();
  executeTransaction({...args,verifyReceipt,onSuccess});

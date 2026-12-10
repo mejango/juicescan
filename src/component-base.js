@@ -8,7 +8,7 @@ import { getViewAs, onViewAsChange, VIEW_AS_TX_ERROR } from './view-as.js';
 import { CHAINS, chainNameFor, getManifestChains, getChainTokens, contractNameByAddress } from './chain.js';
 import { parseAmount, formatAmount } from './encoding.js';
 import { renderError } from './errors.js';
-import { V6_SOURCE_RULE, SIGN_AUDIT_CHECKS } from './sign-audit.js';
+import { V6_SOURCE_RULE, SIGN_AUDIT_INTENT, SIGN_AUDIT_CHECKS } from './sign-audit.js';
 import { decodeFunctionData, encodeFunctionData, isAddress } from 'viem';
 import { getAddress, meta, getABI } from './abi-registry.js';
 import { prettyArgSteps } from './tx-pretty-args.js';
@@ -560,7 +560,9 @@ function buildTxAuditPrompt(payload) {
   var lines = [];
   lines.push("I’m about to sign a blockchain transaction in the Juicebox **V6** web app (the `nana` V6 / revnet V6 protocol release — NOT Juicebox v1/v2/v3/v4/v5). Act as a careful security reviewer: independently verify the transaction, confirm it matches my intent, and only then give a go/no-go. Assume I could be the target of a scam or a spoofed UI — trust the onchain data and the V6 source code over anything the page says. When you look up contract source, use ONLY the V6 repositories (names ending in `-v6`); same-named repos without that suffix are older protocol versions and will mislead you.");
   lines.push('');
-  lines.push('Transaction payload — exactly what will be sent onchain:');
+  lines.push(SIGN_AUDIT_INTENT);
+  lines.push('');
+  lines.push('Transaction payload supplied by the app:');
   lines.push('```json');
   lines.push(JSON.stringify(payload, function (k, v) { return typeof v === 'bigint' ? v.toString() : v; }, 2));
   lines.push('```');
@@ -586,7 +588,7 @@ function buildTxAuditPrompt(payload) {
   // 5) Expected wallet data — what I should match on my wallet / hardware wallet before approving.
   var w = walletExpectations(payload);
   if (w.length) {
-    lines.push('What I should see and verify in my wallet / hardware wallet before approving — if any of these differ, tell me to REJECT:');
+    lines.push('App-reported call details. Independently match each call to the exact wallet request, including any nested calls. Tell me to reject a mismatch:');
     w.forEach(function (e) { lines.push('- ' + e); });
     lines.push('');
   }
@@ -595,12 +597,9 @@ function buildTxAuditPrompt(payload) {
   SIGN_AUDIT_CHECKS.forEach(function (check, n) { lines.push((n + 1) + '. ' + check); });
   lines.push('');
 
-  // 4) Quiz me on intent before the verdict.
-  lines.push('Before giving your verdict, QUIZ me to confirm I understand what I am signing: ask me 2–4 short questions in plain English about what I expect this transaction to do (e.g. what is being created/sent, to whom, for how much, on which chain(s), and what control I am keeping or giving away). Wait for my answers, then compare them against the decoded payload and flag any mismatch between my stated intent and what the transaction actually does.');
-  lines.push('');
   lines.push('Juicebox V6 docs: https://docs.juicebox.money. If the target address is not a recognizable Juicebox V6 deployment, warn me explicitly.');
   lines.push('');
-  lines.push('After the quiz, end with a one-line verdict: SAFE TO SIGN / DO NOT SIGN / NEEDS MORE INFO, followed by the top reasons.');
+  lines.push('End with a one-line verdict: SAFE TO SIGN / DO NOT SIGN / NEEDS MORE INFO, followed by the top reasons. Do not clear signing while material evidence or intent is missing.');
   return lines.join('\n');
 }
 
@@ -655,7 +654,7 @@ function walletExpectations(payload) {
   var txs = Array.isArray(payload.transactions) ? payload.transactions
           : Array.isArray(payload.chains) ? payload.chains : null;
   if (txs) {
-    var multi = ['This action spans ' + txs.length + ' chains — there is one transaction per chain (below). Verify EACH one’s network, "To" address, function and `value`. Each chain sends its own native amount (e.g. the project creation fee), so do NOT expect a single 0 ETH value across them.'];
+    var multi = ['Verify the network, target, function and native value of each listed call.'];
     txs.forEach(function (t) {
       var bits = [];
       if (t.chain) bits.push(t.chain);
@@ -666,20 +665,18 @@ function walletExpectations(payload) {
     return multi;
   }
   var out = [];
-  if (payload.chain) out.push('Network: ' + payload.chain + ' — make sure your wallet is on this network.');
+  if (payload.chain) out.push('Call network: ' + payload.chain + '.');
   var to = payload.address || (typeof payload.contract === 'string' && /^0x/.test(payload.contract) ? payload.contract : null);
-  if (to) out.push('Recipient / "To" address: ' + to + (payload.contract && !/^0x/.test(payload.contract) ? ' (' + payload.contract + ')' : '') + ' — it must match this exactly.');
+  if (to) out.push('Recipient / "To" address: ' + to + (payload.contract && !/^0x/.test(payload.contract) ? ' (' + payload.contract + ')' : '') + '.');
   // `value` may be raw wei (bigint/numeric string, from executeTransaction) OR an already-formatted display
   // string like "0.002 ETH" (from openTxConfirm payloads). Detect the latter by the presence of letters and
   // never call BigInt() on it — BigInt("0.002 ETH") throws and would crash the whole audit-prompt build.
-  var rawVal = payload.value;
-  var preformatted = typeof rawVal === 'string' && /[a-zA-Z]/.test(rawVal);
-  var valDisp = preformatted ? rawVal : (weiToEth(rawVal || 0) + ' ETH');
-  var valZero = false;
-  if (!preformatted) { try { valZero = BigInt(rawVal || 0) === 0n; } catch (_) { valZero = false; } }
-  out.push('Amount / value: ' + valDisp + (valZero ? ' (zero — your wallet should show no ETH being sent)' : '') + '.');
+  if (payload.value != null) {
+    var rawVal = payload.value;
+    var preformatted = typeof rawVal === 'string' && /[a-zA-Z]/.test(rawVal);
+    out.push('Amount / value: ' + (preformatted ? rawVal : weiToEth(rawVal) + ' ETH') + '.');
+  }
   if (payload.function) out.push('Function being called: ' + payload.function + (payload.abi ? ' — signature ' + payload.abi : '') + '.');
-  out.push('If your wallet shows a different "To" address, a higher amount, or a different function/network than the above, REJECT the transaction.');
   return out;
 }
 
@@ -1694,7 +1691,7 @@ export function executeTransaction(opts) {
     // place in it), `keepConfirmOpen` (leave the dialog up on success) and, for the follow-on call,
     // `confirmSession` (the open dialog from the previous call's onSuccess meta) so one dialog carries every step.
     var modalOpts = { title: opts.confirmTitle || 'Confirm transaction', confirmText: opts.confirmText, note: opts.confirmNote, description: opts.confirmDescription, keepOpenForProgress: true, steps: opts.confirmSteps, stepIndex: opts.confirmStepIndex, stepsIntro: opts.confirmStepsIntro };
-    if (/^(borrowFrom|reallocateCollateralFromLoan|repayLoan|cashOutTokensOf|useAllowanceOf|sendPayoutsOf|processHeldFeesOf|pay)$/.test(opts.functionName)) {
+    if (/^(borrowFrom|reallocateCollateralFromLoan|repayLoan|cashOutTokensOf|useAllowanceOf|sendPayoutsOf|processHeldFeesOf)$/.test(opts.functionName)) {
       modalOpts.feeCall = { chainId: opts.chainId, from: account, to: opts.address, data: payload.calldata, value: opts.value || 0n };
     }
     confirmStep = opts.confirmSession && opts.confirmSession.showNext
