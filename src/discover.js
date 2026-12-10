@@ -1,5 +1,5 @@
 import { getProjectAuditPrompt } from './prompts.js';
-import { openShareSheet, paymentShareButton } from './share-sheet.js';
+import { openShareSheet, paymentShareButton, receiptItemsView } from './share-sheet.js';
 import { projectShareUrl, shopItemKey } from './juicescan-share.js';
 import { markdownTools, renderMarkdownInto } from './markdown-edit.js';
 import { boundedMetadataJson, boundedResponseBytes } from './bounded-response.js';
@@ -28682,7 +28682,7 @@ function openTxConfirm(payload, onConfirm, opts) {
         foot.classList.add('pay-receipt-actions');
         sequenceUi.node.remove(); reviewHost.remove(); status.remove();
         content.insertBefore(receipt.node, foot);
-        if (receipt.explorer) foot.appendChild(receipt.explorer);
+        if (receipt.explorer) receipt.node.insertBefore(receipt.explorer, receipt.node.querySelector('.pay-receipt-items, .pay-receipt-totals'));
         if (receipt.share) foot.appendChild(receipt.share);
         cancel.focus();
       },
@@ -28742,6 +28742,7 @@ function payReceiptView(ctx, tx, meta) {
     });
     return button;
   }
+  var purchased = [];
   function build(verified) {
     var node = el('div', 'pay-receipt');
     if (!verified) {
@@ -28765,28 +28766,11 @@ function payReceiptView(ctx, tx, meta) {
       node.appendChild(line('pay-receipt-sub', 'Beneficiary ' + verified.beneficiary));
     }
 
-    if (verified.tiers.length) {
-      var items = el('ul', 'pay-receipt-items' + (verified.tiers.length === 1 ? ' single' : ''));
-      node.appendChild(items);
-      verified.tiers.forEach(function (tier, index) {
-        if (index === 4) {
-          var more = el('details', 'pay-receipt-more');
-          var summary = el('summary'); summary.textContent = 'Show ' + (verified.tiers.length - index) + ' more';
-          items = el('ul', 'pay-receipt-items');
-          more.append(summary, items); node.appendChild(more);
-        }
-        var item = ctx.items[tier.id];
-        var row = el('li', 'pay-receipt-item');
-        if (item && item.image) {
-          var art = el('span', 'pay-receipt-art');
-          renderTierMediaInto(art, { image: item.image, mediaType: 'image' }, '', 'thumb');
-          row.appendChild(art);
-        }
-        var name = (item && item.name) || ('Item #' + tier.id);
-        row.appendChild(line('pay-receipt-name', tier.qty > 1 ? name + ' × ' + tier.qty : name));
-        items.appendChild(row);
-      });
-    }
+    purchased = verified.tiers.map(function (tier) {
+      var item = ctx.items[tier.id];
+      return { quantity: tier.qty, name: item?.name || ('Item #' + tier.id), image: item?.image };
+    });
+    node.appendChild(receiptItemsView(purchased, renderTierMediaInto));
     var amounts = el('dl', 'pay-receipt-totals');
     function value(label, raw, decimals, symbol) {
       var row = el('div', 'pay-receipt-row'), key = el('dt'), amount = el('dd');
@@ -28800,12 +28784,12 @@ function payReceiptView(ctx, tx, meta) {
   }
   var node;
   // A reading this cannot draw falls back to the plain confirmation: the payment itself is confirmed either way.
-  try { node = build(outcome); } catch (_) { outcome = null; node = build(null); }
+  try { node = build(outcome); } catch (_) { outcome = null; purchased = []; node = build(null); }
   var explorer = meta.hash && txUrl(meta.chainId, meta.hash) ? renderExplorerTxLink(meta.chainId, meta.hash, 'View transaction') : null;
-  var purchased = outcome ? outcome.tiers.map(function (tier) {
-    return tier.qty + ' ' + (ctx.items[tier.id]?.name || ('Item #' + tier.id));
-  }) : [];
-  var share = paymentShareButton(meta.chainId, meta.hash, outcome ? ctx.name || ('Project #' + tx.args[0]) : null, purchased);
+  var paid = outcome?.paidAmount != null && ctx.payDecimals != null && ctx.paySymbol
+    ? formatAmount(outcome.paidAmount, ctx.payDecimals) + ' ' + ctx.paySymbol : '';
+  var share = paymentShareButton(meta.chainId, meta.hash, outcome ? ctx.name || ('Project #' + tx.args[0]) : null,
+    { items: purchased, paid: paid, renderMedia: renderTierMediaInto, gift: !!outcome?.beneficiary && !sameAddr(outcome.beneficiary, ctx.payer) });
   return { title: 'Payment confirmed', node: node, explorer: explorer, share: share };
 }
 

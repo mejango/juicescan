@@ -87,8 +87,8 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
     if (type !== 'checkbox') { caption.style.display = 'block'; node.style.width = type === 'number' ? '6ch' : '42ch'; node.style.maxWidth = '100%'; }
     wrap.appendChild(node); parent.appendChild(wrap); return node;
   }
-  function showShare(hash, items) {
-    var share = paymentShareButton(chainId, hash, options.projectName || ('Project #' + projectId), items);
+  function showShare(hash, items, paid) {
+    var share = paymentShareButton(chainId, hash, options.projectName || ('Project #' + projectId), { items: items, paid: paid, renderMedia: options.renderMedia });
     if (share) status.append(' ', share);
   }
   function message(value) { if (!disposed && active) status.textContent = value; }
@@ -211,7 +211,7 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
       if (kind === 'mint') {
         reviewed.selectedTiers.forEach(function (selection) {
           var tier = current.tiers.find(function (item) { return BigInt(item.id) === selection.tierId; });
-          purchasedItems.push(selection.count + ' ' + (tier?.name || ('Item #' + selection.tierId)));
+          purchasedItems.push({ quantity: selection.count, name: tier?.name || ('Item #' + selection.tierId), image: options.cart?.image?.(Number(selection.tierId)) });
           rows.push(['Tier ' + selection.tierId + (tier ? ': ' + tier.name : ''), selection.count + ' NFTs at ' + formatPrice(selection.unitPrice, reviewed.inventory.pricing) + ' each']);
         });
         rows.push(['Total', formatPrice(reviewed.amount, reviewed.inventory.pricing)], ['Voting power recipient', reviewed.effectiveAttestationDelegate]);
@@ -281,7 +281,7 @@ export function renderDefifaNftActions(inventory, chainId, projectId, formatPric
               if (await refresh()) {
                 message(approvalOnly ? 'Token approval verified onchain. Review NFT mint again to continue.' : 'NFT transaction verified onchain.');
               }
-              if (kind === 'mint' && !approvalOnly && !disposed && active && root.isConnected && account === getAccount()) showShare(meta.hash, purchasedItems);
+              if (kind === 'mint' && !approvalOnly && !disposed && active && root.isConnected && account === getAccount()) showShare(meta.hash, purchasedItems, formatPrice(reviewed.amount, reviewed.inventory.pricing));
             } catch (err) { finishPending(err.message || String(err), meta.hash); } finally { resolve(); }
           },
         }));

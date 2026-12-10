@@ -609,3 +609,22 @@ At 320px and 360px, the root card keeps its wordmark, peach artwork and purpose 
 Juicescan now copies stable item URLs for ordinary stores and Defifa. An item link opens the named collection and tier with an empty selection. A removed or replaced item has an explicit unavailable state. The share sheet shows resolved artwork and public sharing actions. Confirmed payment prompts link to the execution transaction, include quantities proved by the receipt, and omit the current cart from recovered payments.
 
 Checks passed on Node 26.13.1: 331 relevant unit and integration cases; final native and project-router suites checked again after the account and tab transitions were tightened. Desktop and narrow browser runs covered 22 inventory/share checks plus two real-art screenshot captures. The unchanged 743,000-byte startup budget passed at 740,535 bytes gzip. Syntax, wallet-boundary inventory and diff checks passed. No wallet transaction, merge or deployment was performed.
+
+## Plan refinement
+
+- **Objective:** Align Juicescan’s confirmed receipt and payment share sheet with the requested branded layout, confirmed purchase art and conversational post. Present three right-aligned sharing choices with a working More options fallback.
+- **System fit:** Receipt and Defifa verification own paid amounts, item quantities and beneficiaries. The share sheet owns copy formatting and optional external share actions. Existing wallet and receipt evidence gates continue to control their availability.
+- **Reuse and simplicity:** Use the existing Juicescan favicon and share the receipt item renderer between the receipt and post preview. Keep the media, clipboard, native-share and Farcaster owners. Provide an email composer as a second fallback option.
+- **Evidence and unknowns:** At 0272516 the stock check is a CSS pseudo-element, item art has a fixed frame, buttons use space-between, and the share post omits the confirmed amount. Unknown input amounts and recovered payments must remain honest.
+- **Verification:** Exercise amount, articles, gifts, multi-item copy, missing details and the native/desktop share paths. Measure artwork aspect ratio, controls and responsive positioning at 320px and desktop widths, and run the client budget and relevant regression suites.
+- **Resource budget:** Only receipt/share owners, scoped styles and owning test fixtures change. Use the pinned dependency set and isolated browser fixtures without an onchain payment.
+
+- [x] Update receipt visuals, copy and sharing fallbacks.
+- [x] Verify browser and receipt behavior, record results and commit locally.
+
+
+### Review
+
+The confirmed receipt and payment share sheet use the same item renderer. The receipt shows the Juicescan mark beside its heading, transaction metadata at the top left, and Done and Share payment together on the right. The post includes the verified amount and purchase when available. A gift names the other wallet as its destination without exposing its address in the post. Recovered receipts and payments without purchases show no artwork.
+
+The 304 payment, receipt-reading and Defifa tests passed. The native checkout suite passed again after adding a check for its verified item artwork. Four browser checks exercised the shipping UI at 1280px and 320px, including the brand mark, centered intrinsic artwork and captions on both surfaces, action placement, gift wording, and native and fallback sharing. Startup is 741,072 bytes gzip against the 743,000-byte budget. Distribution budget, source syntax, wallet-boundary inventory and diff checks passed.

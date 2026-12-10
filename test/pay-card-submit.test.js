@@ -1908,7 +1908,7 @@ const mined = logs => ({ status: 'success', transactionHash: PAID, blockNumber: 
 const openDialogEl = () => document.querySelector('dialog[open]');
 const receiptBox = () => document.querySelector('dialog[open] .pay-receipt');
 const receiptRows = () => [...receiptBox().querySelectorAll('.pay-receipt-row')].map(row => [row.querySelector('dt').textContent, row.querySelector('dd').textContent]);
-const receiptLink = () => openDialogEl().querySelector('.pay-receipt-actions a');
+const receiptLink = () => openDialogEl().querySelector('.pay-receipt > a');
 const reviewGone = () => !openDialogEl().querySelector('.pay-confirm-sequence, .pay-confirm-current-action, .tx-confirm-status') && confirmButton().style.display === 'none';
 async function sentPay(id) {
   runtime.prepare.mockResolvedValue(prepared('0xaa', 900n * 10n ** 18n));
@@ -1984,7 +1984,10 @@ it('replaces the review with what the receipt proves, named from the reviewed ch
   share.click();
   const sheet = document.querySelector('dialog.share-sheet');
   const post = new URL(sheet.querySelector('.share-actions a').href);
-  expect(post.searchParams.get('text')).toBe('I supported Project #951 and bought 2 Blue, 1 Item #9.');
+  expect([...sheet.querySelectorAll('.pay-receipt-name')].map(node => node.textContent)).toEqual(['Blue × 2', 'Item #9']);
+  expect([...sheet.querySelectorAll('img')].map(node => node.src)).toEqual(['https://example.com/blue.png']);
+  expect(sheet.querySelector('.payment-preview').firstElementChild.className).toBe('share-caption');
+  expect(post.searchParams.get('text')).toBe('Just paid Project #951 0.05 ETH and got 2 × Blue and item #9.');
   expect(post.searchParams.get('url')).toBe(receiptLink().href);
   sheet.querySelector('.modal-close').click();
   openDialogEl().querySelector('.pay-receipt-actions .ghost').click();
@@ -2005,6 +2008,10 @@ it('reads the receipt against the metadata as sent, and leaves out what it canno
   expect(box.querySelector('.pay-receipt-totals')).toBeNull();
   expect(box.textContent).not.toMatch(/credits|tokens/);
   expect(box.textContent).toContain('Beneficiary ' + other);
+  openDialogEl().querySelector('.pay-receipt-actions .primary:not([style])').click();
+  const composer = new URL(document.querySelector('.share-sheet .share-actions a').href);
+  expect(document.querySelector('.share-sheet .pay-receipt-items')).toBeNull();
+  expect(composer.searchParams.get('text')).toBe('Just paid Project #602 25 USDC.');
 });
 
 it('separates verified destination value from unproven input spend and expands exact amounts', async () => {

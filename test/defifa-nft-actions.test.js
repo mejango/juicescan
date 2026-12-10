@@ -87,10 +87,21 @@ describe('native Defifa NFT action boundary', () => {
     await render(mintOptions(cartFixture())); expect(h.inventory).not.toHaveBeenCalled(); h.account = hook; h.change(); await flush(); expect(h.inventory).toHaveBeenCalledExactlyOnceWith(h.client, { chainId: 8453, projectId: 27n }); expect(h.holdings).not.toHaveBeenCalled();
   });
   it('clears only an unchanged shared cart after verified native mint and keeps a new selection', async () => {
-    const cart = cartFixture(), root = await render(mintOptions(cart)); click(root, 'Pay'); await flush(); const call = h.execute.mock.lastCall[0]; await call.verifyReceipt({ status: 'success' }); await call.onSuccess('Confirmed', { phase: 'done', hash: TX }); expect(cart.clear).toHaveBeenCalledTimes(1);
+    const cart = cartFixture();
+    cart.image = id => 'https://example.com/tier-' + id + '.png';
+    const options = mintOptions(cart);
+    options.renderMedia = (container, media) => {
+      const image = document.createElement('img');
+      image.src = media.image;
+      container.appendChild(image);
+    };
+    const root = await render(options);
+    click(root, 'Pay'); await flush(); const call = h.execute.mock.lastCall[0]; await call.verifyReceipt({ status: 'success' }); await call.onSuccess('Confirmed', { phase: 'done', hash: TX }); expect(cart.clear).toHaveBeenCalledTimes(1);
     click(root, 'Share payment');
     const sheet = document.querySelector('.share-sheet');
-    expect(new URL(sheet.querySelector('.share-actions a').href).searchParams.get('text')).toBe('I supported Project #27 and bought 1 Blue Team.');
+    expect([...sheet.querySelectorAll('.pay-receipt-art img')].map(img => img.src)).toEqual(['https://example.com/tier-1.png']);
+    expect(sheet.querySelector('.pay-receipt-name').textContent).toBe('Blue Team');
+    expect(new URL(sheet.querySelector('.share-actions a').href).searchParams.get('text')).toBe('Just paid Project #27 3 ETH and got a Blue Team.');
     sheet.querySelector('.modal-close').click();
     const newCart = cartFixture(), other = await render(mintOptions(newCart)); click(other, 'Pay'); await flush(); const second = h.execute.mock.lastCall[0]; newCart.change(7, 3); await second.verifyReceipt({ status: 'success' }); await second.onSuccess('Confirmed', { phase: 'done', hash: TX }); expect(newCart.clear).not.toHaveBeenCalled();
   });

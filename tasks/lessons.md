@@ -53,3 +53,5 @@
 - **Say "items", never "NFT" or "721 hook", in what a payer reads.** The pay review names purchases as `1 Name` (no ×), matching juicebox.money and revnet.money. Contract terms stay in raw data only. (2026-12-07, user correction.)
 
 - Preserve app-specific payment artwork scope. The legacy orange yo-yo belongs to Juicebox Money. Apply shared receipt actions to Juicescan independently of that branding.
+
+- Match cross-client receipt feedback in the product and the preview. Use the local brand mark, use the same intrinsically sized purchase art and centered caption in the receipt and payment share sheet, group footer actions at the right, and keep “More options” usable without native share.
