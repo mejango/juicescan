@@ -726,3 +726,20 @@ The full production-configured check passed with 3,107 unit tests, 164 browser c
 
 - [ ] Merge the prompt after verified dependencies and CI.
 - [ ] Pin the final checked client and verify live serving.
+
+## Payment fee-return advisory
+
+## Plan refinement
+
+- **Objective:** Remove the fee-return notice and its estimate, polling and button override from ordinary and shop payments.
+- **System fit:** executeTransaction attaches a feeCall only for eligible operations. A pay transaction’s calldata and metadata already distinguish an ordinary payment from buying tiers. Other fee-bearing operations use the same panel.
+- **Reuse and simplicity:** Remove pay from the existing eligibility list so the review never mounts the advisory on a payment. Leave payment amounts, route checks, signed bytes and confirmations with their existing owners.
+- **Evidence and unknowns:** The fee module starts its RPC check and watcher on mount. The project checkout uses pay for both plain and shop metadata; Defifa’s native mint does not use the fee advisory.
+- **Verification:** Exercise both payment payloads and an eligible held-fee action through executeTransaction and the confirmation boundary. Check preserved calldata and run the full local and hosted release gates before publishing one client.
+- **Resource budget:** A single eligibility edit and one parameterized regression. Reuse the currently open prompt release PR and immutable release steps.
+
+- [x] Verify ordinary and shop payments skip the fee-return check and held-fee actions keep it.
+
+### Review
+
+Both a plain payment and a purchase of tier 5 reproduced the unwanted advisory before the eligibility change. All three confirmation tests now pass, including held-fee processing. Each asserts the reviewed calldata against the encoded terminal call.

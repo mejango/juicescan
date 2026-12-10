@@ -1691,7 +1691,7 @@ export function executeTransaction(opts) {
     // place in it), `keepConfirmOpen` (leave the dialog up on success) and, for the follow-on call,
     // `confirmSession` (the open dialog from the previous call's onSuccess meta) so one dialog carries every step.
     var modalOpts = { title: opts.confirmTitle || 'Confirm transaction', confirmText: opts.confirmText, note: opts.confirmNote, description: opts.confirmDescription, keepOpenForProgress: true, steps: opts.confirmSteps, stepIndex: opts.confirmStepIndex, stepsIntro: opts.confirmStepsIntro };
-    if (/^(borrowFrom|reallocateCollateralFromLoan|repayLoan|cashOutTokensOf|useAllowanceOf|sendPayoutsOf|processHeldFeesOf|pay)$/.test(opts.functionName)) {
+    if (/^(borrowFrom|reallocateCollateralFromLoan|repayLoan|cashOutTokensOf|useAllowanceOf|sendPayoutsOf|processHeldFeesOf)$/.test(opts.functionName)) {
       modalOpts.feeCall = { chainId: opts.chainId, from: account, to: opts.address, data: payload.calldata, value: opts.value || 0n };
     }
     confirmStep = opts.confirmSession && opts.confirmSession.showNext
