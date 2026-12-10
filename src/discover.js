@@ -10685,7 +10685,7 @@ export function renderPayCard(project, cart) {
 
   // The hook normalizes context.amount, charges the full discounted basket, then stores any excess for the
   // beneficiary. A positive net increase covers even credit-restricted items with fresh funds.
-  function appendReceipt(labelled) {
+  function appendReceipt(labelled, offer) {
     var items = nftBlock(); if (items) feedback.appendChild(items);
     var p = state.preview, shop = state.shop, token = state.token, chainId = state.chainId;
     var surface = state.terminalSurfaceChain === chainId ? state.terminalSurface : null;
@@ -10731,12 +10731,19 @@ export function renderPayCard(project, cart) {
       if (anchor.parentNode !== feedback || state.preview !== p || state.shop !== shop || !route?.supported || Date.now() - state.previewAt > 30000) return;
       var value = nftPricingValueFromPayment(amount, pricing.decimals, route.pricePerUnit);
       if (value == null || value <= cost) return;
+      var label;
       if (!labelled) {
-        var label = el('div', 'paybox-yg-label'); label.textContent = 'You get'; anchor.before(label);
+        label = el('div', 'paybox-yg-label'); label.textContent = 'You get'; anchor.before(label);
       }
+      var credit = formatAmount(value - cost, pricing.decimals) + ' ' + pricing.symbol;
       var line = el('div', 'paybox-conv paybox-shop-credits');
-      line.textContent = formatAmount(value - cost, pricing.decimals) + ' ' + pricing.symbol + ' of shop credits';
+      line.textContent = credit + ' of shop credits';
       anchor.replaceWith(line);
+      offer?.then(function (options) {
+        if (!options || !feedback.contains(options.heading) || line.parentNode !== feedback) return;
+        options.heading.textContent = 'Keep ' + credit + ' in shop credit or put it toward ' + (options.count === 1 ? 'this item.' : 'these items.');
+        line.remove(); label?.remove();
+      });
     });
   }
   // A cart kept at the typed amount is refused by an exact-payment collection while value is left over.
@@ -10787,7 +10794,7 @@ export function renderPayCard(project, cart) {
     }
     // The slot marks the offer's place and takes its summary styling only once it has rows to show.
     var slot = el('div'); slot.hidden = true; feedback.appendChild(slot);
-    suggestionRead.result.then(function (quote) {
+    return suggestionRead.result.then(function (quote) {
       if (slot.parentNode !== feedback) return;
       var suggestion = quote && quote.cartPlan;
       // Nothing more is affordable or in stock, or the held items cannot be priced: no offer, and nothing to replay.
@@ -10860,6 +10867,7 @@ export function renderPayCard(project, cart) {
         if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');
       });
       slot.hidden = false;
+      return { heading: heading, count: suggestion.count };
     });
   }
 
@@ -10964,7 +10972,7 @@ export function renderPayCard(project, cart) {
       return;
     }
 
-    renderNftSuggestion();
+    var offer = renderNftSuggestion();
     var checkoutSummary = nftCheckoutSummary();
     if (checkoutSummary) feedback.appendChild(checkoutSummary);
     var plainPay = nftUnavailableNote();
@@ -11003,7 +11011,7 @@ export function renderPayCard(project, cart) {
     // A verified payment can intentionally mint no project tokens (for example, a balance-funding project with
     // weight 0). Keep selected NFT receipts visible.
     if (!payTokenOutputVisible(project.ruleset && project.ruleset.weight, state.phase, p)) {
-      appendReceipt(false);
+      appendReceipt(false, offer);
       return;
     }
 
@@ -11014,7 +11022,7 @@ export function renderPayCard(project, cart) {
     var hasEnteredPay = enteredPay != null && enteredPay > 0n;
     var receivedNonZero = p && p.received != null && toBigInt(p.received) > 0n;
     if (!hasEnteredPay || (state.phase !== 'previewing' && !receivedNonZero && !(p && p.unavailable))) {
-      appendReceipt(false);
+      appendReceipt(false, offer);
       return;
     }
 
@@ -11037,7 +11045,7 @@ export function renderPayCard(project, cart) {
     valRow.appendChild(val);
     feedback.appendChild(valRow);
 
-    appendReceipt(true);
+    appendReceipt(true, offer);
   }
 
   // The payment a preview or a loosened tolerance belongs to.

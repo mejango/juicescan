@@ -760,3 +760,18 @@ Both a plain payment and a purchase of tier 5 reproduced the unwanted advisory b
 The Work Station locator query returned its Base transaction, and the decoded creation event matched the collection, tier 5, its price and useVotingUnits=false. The item detail displays “Same as price” only after reading that evidence. Custom units equal to price, explicit zero, unrelated events and unavailable provenance retained the correct numeric or unknown result. All 26 item detail and inventory tests passed. Source syntax and wallet-boundary inventory checks passed. Startup is 741,376 gzip bytes against 743,000.
 
 - [x] Verified the exact text “Same as price” at the item detail entry in the six-case voting provenance regression.
+
+## Plan refinement
+
+- **Objective:** When a payment offers both retained shop credit and items, present them as alternatives in one introduction above those items. Preserve each standalone result.
+- **System fit:** The current checkout computes eligible credit and item suggestions independently and refreshes feedback after cart, currency, price or amount changes. Combine only results belonging to the same rendering.
+- **Reuse and simplicity:** Reuse verified pricing, availability, quantities and checkout controls. Change presentation only and use the verified number of offered units for singular or plural wording, as Revnet does for a row with multiple units.
+- **Evidence and unknowns:** Either asynchronous read can resolve first. An absent, failed or outdated quote cannot support the combined claim.
+- **Verification:** Exercise ordinary checkout with one and several options, partial cart acceptance, standalone results and a changed amount or route. Run the full checkout suite, source checks and startup budget.
+- **Resource budget:** One feedback presentation change and focused assertions in the existing checkout suite, with no additional network or wallet requests.
+
+- [x] Combine both verified results and verify checkout recalculation and independent results.
+
+### Review
+
+All 114 checkout tests passed. Controlled payment and stock reads verified both orders of arrival, including the standalone credit and offer while the other result is pending. Cart edits, amount changes and conversion quotes updated the credit and remaining items. One offered unit reads “this item” and multiple units read “these items.” The source and transaction inventory checks passed. The production startup bundle is 741,503 gzip bytes against 743,000.

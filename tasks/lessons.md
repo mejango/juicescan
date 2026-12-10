@@ -67,3 +67,5 @@
 - Name the price-based voting rule from the matched AddTier creation flag. A custom count can equal price or zero, and an unknown count must stay unknown.
 
 - Use the user’s exact “Same as price” wording when tier voting units inherit their price.
+
+- When an entered payment could earn shop credit or buy suggested items, put the verified alternatives together above those items. Preserve the individual messages when only one is supported. Verify both orders of arrival and recalculate the choice after the cart or amount changes.
