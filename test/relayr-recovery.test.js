@@ -25,6 +25,7 @@ import {
   clearRelayrPendingSession, loadRelayrPendingSession, relayrPay, relayrPoll, relayrPostBundle, relayrResumeQuotedBundle,
   saveRelayrPendingSession, verifyRelayrDestinationRecords, retireExpiredUnpaidRelayrSession,
 } from '../src/relayr.js';
+import { makeStatusSetter } from '../src/component-base.js';
 import { chooseRelayrPayment } from '../src/relayr-ui.js';
 
 const SCOPE = 'recovery-test';
@@ -59,6 +60,33 @@ afterEach(() => {
 });
 
 describe('Relayr recovery after payment submission', () => {
+  it('shows the submitted raw payer funding hash on its own chain before the receipt resolves', async () => {
+    const statusEl = document.createElement('div');
+    const panel = document.createElement('div');
+    panel.append(statusEl);
+    const status = makeStatusSetter(statusEl);
+    const receipt = Promise.withResolvers();
+    chooseRelayrPayment.mockResolvedValue({ chain: 8453 });
+    relayrPay.mockImplementation(async (_payment, _account, onSubmitted, _uuid, _verify, onSending) => {
+      onSending();
+      expect(statusEl.textContent).toContain('Confirm payment on Base in your wallet');
+      onSubmitted(HASH);
+      await receipt.promise;
+      return HASH;
+    });
+    relayrPoll.mockResolvedValue(RECORDS);
+    const finished = runProjectPayerRelayrDeploys([{ chainId: 1, to: '0x3333333333333333333333333333333333333333', data: '0x' }], status, SCOPE);
+    await vi.waitFor(() => expect(statusEl.querySelector('a')?.href).toBe('https://basescan.org/tx/' + HASH));
+    expect(statusEl.textContent).toContain('Payment submitted on Base');
+    expect(panel.querySelector('.pay-confirm-sequence')).toBeNull();
+    expect(loadRelayrPendingSession(SCOPE)).toMatchObject({ paymentChainId: 8453, paymentHash: HASH });
+    expect(relayrPoll).not.toHaveBeenCalled();
+    receipt.resolve();
+    await finished;
+    expect(relayrPay).toHaveBeenCalledOnce();
+    expect(relayrPoll.mock.calls[0][6]).toBe(true);
+  });
+
   it('retains every paid receipt when the API reports that all destinations failed', async () => {
     const paid = session();
     const failure = Object.assign(new Error('Relayr reported failure'), {

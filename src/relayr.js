@@ -31,6 +31,11 @@ var RELAYR_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 var RELAYR_KNOWN_QUOTES = new Map();
 var RELAYR_QUOTED_REQUESTS = new Map();
 var RELAYR_SIGNED_FORWARD_REQUESTS = new Map();
+// Proof marks survive this page's UI snapshots. Neither Relayr nor a saved JSON record can supply one.
+var verifiedDestinations = new WeakSet();
+export function relayrDestinationVerified(record) { return verifiedDestinations.has(record); }
+export function verifiedRelayrCount(records) { return (records || []).filter(relayrDestinationVerified).length; }
+
 var RELAYR_NONCE_RESERVATIONS_KEY = 'jb-relayr-forwarder-nonces-v1';
 
 // Exact quotes remain in memory only. After reload the durable marker prevents fresh signatures, while
@@ -823,7 +828,10 @@ export async function relayrPay(payment, expectedAccount, onSubmitted, expectedB
   } catch (cause) {
     throw paymentSubmittedError(hash, chainId, 'Relayr payment ' + hash + ' was submitted, but confirmation tracking is temporarily unavailable. Do not pay again; resume the saved bundle instead.', cause);
   }
-  if (receipt && receipt.status && receipt.status !== 'success') throw new Error('Relayr payment reverted onchain.');
+  if (!receipt || (receipt.status !== 'success' && receipt.status !== 'reverted')) {
+    throw paymentSubmittedError(hash, chainId, 'Relayr payment was submitted, but its receipt is not available yet. Resume this payment to check it.');
+  }
+  if (receipt.status === 'reverted') throw new Error('Relayr payment reverted onchain.');
   return hash;
 }
 
@@ -935,13 +943,16 @@ function relayrStoredValue(key) {
 }
 
 function relayrRecordSnapshot(record) {
-  return {
+  if (!record) return null;
+  var snapshot = {
     tx_uuid: record && record.tx_uuid ? String(record.tx_uuid) : null,
     status: {
       state: String(record && record.status && record.status.state || ''),
       data: { hash: relayrDestinationHash(record) || null },
     },
   };
+  if (relayrDestinationVerified(record)) verifiedDestinations.add(snapshot);
+  return snapshot;
 }
 
 function sanitizedRelayrSafeExecution(value) {
@@ -1213,17 +1224,17 @@ export function relayrBoundStatusRecords(uuid, body, expectedTransactions) {
   var expected = Array.isArray(expectedTransactions) ? expectedTransactions : [];
   if (!expected.length) throw new Error('The Relayr receipt is missing its submitted transaction binding.');
   var expectedByUuid = {};
-  expected.forEach(function (item) {
+  expected.forEach(function (item, index) {
     var txUuid = String(item && item.txUuid || '').toLowerCase();
     var requestHash = String(item && item.requestHash || '').toLowerCase();
     if (!RELAYR_UUID_RE.test(txUuid) || !/^0x[0-9a-f]{64}$/.test(requestHash) || expectedByUuid[txUuid]) {
       throw new Error('The Relayr receipt contains an invalid transaction binding.');
     }
-    expectedByUuid[txUuid] = { item: item, index: Object.keys(expectedByUuid).length };
+    expectedByUuid[txUuid] = { item: item, index: index };
   });
   var records = Array.isArray(body.transactions) ? body.transactions : [];
   if (records.length > expected.length) throw new Error('Relayr status contains unexpected transactions.');
-  var seen = {}, ordered = [];
+  var seen = {}, hashes = new Set(), ordered = Array(expected.length).fill(null);
   records.forEach(function (record) {
     var txUuid = String(record && record.tx_uuid || '').toLowerCase();
     var match = expectedByUuid[txUuid];
@@ -1235,6 +1246,11 @@ export function relayrBoundStatusRecords(uuid, body, expectedTransactions) {
         && !/^0x[0-9a-f]{64}$/i.test(String(relayrDestinationHash(record) || ''))) {
       throw new Error('Relayr reported success without a valid destination transaction hash.');
     }
+    // A Safe MultiSend is one outer request even when it executes several reviewed inner calls.
+    // Distinct successful requests on one chain must have distinct outer transaction receipts.
+    var hash = relayrStateIsSuccess(record.status?.state) && Number(match.item.chain) + ':' + String(relayrDestinationHash(record)).toLowerCase();
+    if (hash && hashes.has(hash)) throw new Error('Relayr returned the same destination transaction for multiple submitted entries.');
+    if (hash) hashes.add(hash);
     seen[txUuid] = true;
     ordered[match.index] = record;
   });
@@ -1244,14 +1260,15 @@ export function relayrBoundStatusRecords(uuid, body, expectedTransactions) {
       && body.payment_received !== true) {
     throw new Error('Relayr reported successful transactions without binding the confirmed payment.');
   }
-  return complete;
+  return ordered;
 }
 
 // Poll GET /v1/bundle/{uuid} every `intervalMs` until every transaction reports Success/Completed.
-// Calls onUpdate(transactions[]) each tick. Resolves with the final transactions; rejects with a structured
+// In verified mode, emit changed rows in submitted order as individual RPC proofs arrive. Resolve only after
+// every destination is verified and payment is attributed. The API-only mode reports Relayr status. Reject with a structured
 // RelayrExecutionError on a terminal Failed record or timeout. A timeout means outcome unknown, not failed.
 // Each transaction's destination hash lives at status.data.hash or status.data.transaction.hash.
-export function relayrPoll(uuid, onUpdate, intervalMs, timeoutMs, expectedCount, expectedTransactions) {
+export function relayrPoll(uuid, onUpdate, intervalMs, timeoutMs, expectedCount, expectedTransactions, verifyDestinations) {
   intervalMs = intervalMs || 2500;
   timeoutMs = timeoutMs || 5 * 60 * 1000;
   expectedCount = Math.max(1, Number(expectedCount) || 1);
@@ -1260,8 +1277,42 @@ export function relayrPoll(uuid, onUpdate, intervalMs, timeoutMs, expectedCount,
     return Promise.reject(relayrExecutionError('The saved Relayr receipt is missing an exact transaction binding.', 'RELAYR_STATUS_UNBOUND', uuid, [], true));
   }
   var start = Date.now();
-  var lastRecords = [];
+  var lastRecords = [], latestBody, running = true, timer, failure, lastDisplay;
+  var checking = new Map(), proven = new Map();
   return new Promise(function (resolve, reject) {
+    function notify() {
+      if (!onUpdate) return;
+      if (verifyDestinations) {
+        var display = JSON.stringify([latestBody.payment_received, lastRecords.map(record => record &&
+          [record.status?.state, relayrDestinationHash(record), relayrDestinationVerified(record)])]);
+        if (display === lastDisplay) return;
+        lastDisplay = display;
+      }
+      onUpdate(lastRecords, latestBody);
+    }
+    function checkReadyRecords() {
+      lastRecords.forEach(function (record, index) {
+        if (!record || !relayrStateIsSuccess(record.status.state)) return;
+        var hash = relayrDestinationHash(record).toLowerCase();
+        if (proven.get(index) === hash) { verifiedDestinations.add(record); return; }
+        if (checking.has(index)) return;
+        checking.set(index, hash);
+        verifyRelayrDestinationRecords([expectedTransactions[index]], [record], typeof verifyDestinations === 'function' ? verifyDestinations : undefined)
+          .then(function () {
+            if (!running) return;
+            var current = lastRecords[index];
+            if (!current || !relayrStateIsSuccess(current.status.state) || String(relayrDestinationHash(current)).toLowerCase() !== hash) return;
+            proven.set(index, hash);
+            verifiedDestinations.add(current);
+            notify();
+            if (latestBody.payment_received === true && verifiedRelayrCount(lastRecords) === expectedCount) resolve(lastRecords);
+          }).catch(function () { /* A missing or mismatched receipt stays pending; the next poll checks again. */ })
+          .finally(function () {
+            checking.delete(index);
+            if (failure && !checking.size) reject(failure);
+          });
+      });
+    }
     // Sentinel body meaning "Relayr keeps saying it has never heard of this uuid" — distinct from any real payload.
     var NOT_FOUND = {};
     var notFoundStreak = 0;
@@ -1270,6 +1321,7 @@ export function relayrPoll(uuid, onUpdate, intervalMs, timeoutMs, expectedCount,
       return relayrExecutionError('Relayr is still processing paid bundle ' + uuid + '. Do not submit this action again; check the original bundle later.', 'RELAYR_TIMEOUT', uuid, lastRecords, true);
     }
     function tick() {
+      if (!running) return;
       var remaining = Math.max(1, timeoutMs - (Date.now() - start));
       relayrFetch(RELAYR_API + '/v1/bundle/' + uuid, null, Math.min(RELAYR_STATUS_REQUEST_TIMEOUT_MS, remaining)).then(function (r) {
         // A 404 is not a transient status error: Relayr has no such bundle. Retrying it to the full window and
@@ -1284,6 +1336,7 @@ export function relayrPoll(uuid, onUpdate, intervalMs, timeoutMs, expectedCount,
         if (!r.ok) throw new Error('Relayr status HTTP ' + r.status);
         return r.json();
       }).then(function (body) {
+        if (!running) return;
         if (body === NOT_FOUND) return reject(relayrExecutionError(
           'Relayr does not currently recognize bundle ' + uuid + '. Its destination outcomes are not verified. Keep the original payment hash and bundle ID, and check the affected chains before submitting anything again.',
           'RELAYR_NOT_FOUND', uuid, lastRecords, false
@@ -1291,14 +1344,21 @@ export function relayrPoll(uuid, onUpdate, intervalMs, timeoutMs, expectedCount,
         var txs;
         try { txs = relayrBoundStatusRecords(uuid, body, expectedTransactions); }
         catch (error) { return reject(relayrExecutionError((error && error.message) || 'Relayr returned mismatched bundle status.', 'RELAYR_STATUS_MISMATCH', uuid, lastRecords, true)); }
+        // Partial API responses may omit a previously reported destination. Keep its exact bound record
+        // until the service supplies a newer one for that slot, including a changed hash.
+        if (verifyDestinations) txs = txs.map((record, index) => record || lastRecords[index] || null);
         lastRecords = txs;
-        if (onUpdate) onUpdate(txs, body);
-        if (txs.length === expectedCount && txs.every(function (t) { return relayrStateIsSuccess(t && t.status && t.status.state); })) return resolve(txs);
+        latestBody = body;
+        if (verifyDestinations) checkReadyRecords();
+        notify();
+        if (verifyDestinations ? body.payment_received === true && verifiedRelayrCount(txs) === expectedCount
+          : txs.length === expectedCount && txs.every(function (t) { return relayrStateIsSuccess(t && t.status && t.status.state); })) return resolve(txs);
         var failed = txs.filter(function (t) { return relayrStateIsFailed(t && t.status && t.status.state); });
-        if (failed.length) return reject(relayrExecutionError(
+        failure = failed.length ? relayrExecutionError(
           'Relayr bundle ' + uuid + ' failed on ' + failed.length + ' chain' + (failed.length > 1 ? 's' : '') + '. Nothing was resubmitted; check confirmed chains before trying again.',
           'RELAYR_FAILED', uuid, txs, false
-        ));
+        ) : null;
+        if (failure && !checking.size) return reject(failure);
         // A wallet receipt only proves that the payment-contract call mined.
         // Relayr separately reports whether it attributed that payment to this
         // bundle. Once an unrecognized quote expires, "Pending" is terminal:
@@ -1311,14 +1371,14 @@ export function relayrPoll(uuid, onUpdate, intervalMs, timeoutMs, expectedCount,
           ));
         }
         if (timedOut()) return reject(timeout());
-        setTimeout(tick, intervalMs);
+        timer = setTimeout(tick, intervalMs);
       }).catch(function () {
         if (timedOut()) return reject(timeout());
-        setTimeout(tick, intervalMs);
+        timer = setTimeout(tick, intervalMs);
       });
     }
     tick();
-  });
+  }).finally(function () { running = false; clearTimeout(timer); });
 }
 
 // Pull the destination tx hash off a polled transaction record, whatever its state shape.
@@ -1341,15 +1401,16 @@ export async function verifyRelayrDestinationRecords(expectedTransactions, recor
   await Promise.all(results.map(async function (record, index) {
     var binding = expected[index];
     var request = record && record.request;
-    if (!binding || relayrRequestFingerprint(request) !== String(binding.requestHash || '').toLowerCase()) {
+    if (!binding || !request || Number(binding.chain) !== Number(request.chain) || relayrRequestFingerprint(request) !== String(binding.requestHash || '').toLowerCase()) {
       throw new Error('The saved Relayr transaction binding does not match the reviewed request.');
     }
     var hash = String(relayrDestinationHash(record) || '');
     if (!/^0x[0-9a-f]{64}$/i.test(hash)) throw new Error('Relayr did not return a valid destination transaction hash.');
-    if (seenHashes.has(hash.toLowerCase())) throw new Error('Relayr returned the same destination transaction for multiple submitted entries.');
-    seenHashes.add(hash.toLowerCase());
+    var receiptKey = Number(request.chain) + ':' + hash.toLowerCase();
+    if (seenHashes.has(receiptKey)) throw new Error('Relayr returned the same destination transaction for multiple submitted entries.');
+    seenHashes.add(receiptKey);
     var client = clientFactory(Number(request.chain));
-    if (!client || typeof client.getTransaction !== 'function' || typeof client.getTransactionReceipt !== 'function') {
+    if (!client || typeof client.getTransaction !== 'function' || typeof client.getTransactionReceipt !== 'function' || typeof client.getBlock !== 'function') {
       throw new Error('The destination RPC cannot verify Relayr completion.');
     }
     var loaded = await Promise.all([
@@ -1358,11 +1419,18 @@ export async function verifyRelayrDestinationRecords(expectedTransactions, recor
     ]);
     var transaction = loaded[0], receipt = loaded[1];
     if (!receipt || receipt.status !== 'success' || !transaction || !transaction.to
-        || (receipt.transactionHash && String(receipt.transactionHash).toLowerCase() !== hash.toLowerCase())
+        || String(receipt.transactionHash).toLowerCase() !== hash.toLowerCase()
+        || String(transaction.hash).toLowerCase() !== hash.toLowerCase()
+        || typeof receipt.blockNumber !== 'bigint' || receipt.blockNumber !== transaction.blockNumber
+        || !/^0x[0-9a-f]{64}$/i.test(receipt.blockHash) || String(transaction.blockHash).toLowerCase() !== receipt.blockHash.toLowerCase()
         || String(transaction.to).toLowerCase() !== String(request.target || '').toLowerCase()
         || String(transaction.input || transaction.data || '').toLowerCase() !== String(request.data || '0x').toLowerCase()
         || BigInt(transaction.value || 0) !== BigInt(request.value || 0)) {
       throw new Error('Relayr’s destination transaction does not match the reviewed request on chain ' + request.chain + '.');
+    }
+    var block = await client.getBlock({ blockNumber: receipt.blockNumber });
+    if (!block || block.number !== receipt.blockNumber || String(block.hash).toLowerCase() !== receipt.blockHash.toLowerCase()) {
+      throw new Error('The Relayr destination receipt is no longer on the canonical chain.');
     }
     var safeProof = sanitizedRelayrSafeExecution(binding.result);
     if (binding.result && !safeProof) throw new Error('The saved Relayr Safe execution proof is malformed.');

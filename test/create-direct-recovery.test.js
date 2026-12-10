@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   account: '0x1111111111111111111111111111111111111111',
   execute: vi.fn(), simulate: vi.fn(), review: vi.fn(), client: vi.fn(), safe: vi.fn(),
   resumeQuote: vi.fn(), paymentOptions: vi.fn(), postBundle: vi.fn(),
-  forward: vi.fn(), pay: vi.fn(), retireExpired: vi.fn(), pending: vi.fn(), pin: vi.fn(),
+  forward: vi.fn(), pay: vi.fn(), poll: vi.fn(), retireExpired: vi.fn(), pending: vi.fn(), pin: vi.fn(),
 }));
 vi.mock('../src/component-base.js', async (original) => ({
   ...await original(),
@@ -21,11 +21,11 @@ vi.mock('../src/wallet.js', async (original) => ({ ...await original(), isSafeCo
 vi.mock('../src/ipfs-pin.js', async (original) => ({ ...await original(), pinJson: mocks.pin }));
 vi.mock('../src/relayr.js', async (original) => ({ ...await original(),
   relayrResumeQuotedBundle: mocks.resumeQuote, relayrPaymentOptions: mocks.paymentOptions, relayrPostBundle: mocks.postBundle,
-  buildForwardedTx: mocks.forward, relayrPay: mocks.pay, retireExpiredUnpaidRelayrSession: mocks.retireExpired,
+  buildForwardedTx: mocks.forward, relayrPay: mocks.pay, relayrPoll: mocks.poll, retireExpiredUnpaidRelayrSession: mocks.retireExpired,
 }));
 
 import { __test, withSafeCreation } from '../src/create-flow.js';
-import { saveRelayrPendingSession, loadRelayrPendingSession } from '../src/relayr.js';
+import { saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from '../src/relayr.js';
 
 const ALICE = '0x1111111111111111111111111111111111111111';
 const TARGET = '0x2222222222222222222222222222222222222222';
@@ -567,6 +567,36 @@ describe('new creation network routing', () => {
     await expect(deploying).resolves.toBe(false);
   });
 
+  it('shows only signatures the wallet actually returned while the next signature or quote is pending', async () => {
+    const draft = state();
+    draft.projectType = 'custom'; draft.chainIds = [1, 10]; draft.details.name = 'Signed launch'; draft.details.owner = ALICE;
+    const first = Promise.withResolvers(), second = Promise.withResolvers(), quoted = Promise.withResolvers();
+    mocks.client.mockImplementation(() => ({ readContract: vi.fn(async () => 7n), estimateContractGas: vi.fn(async () => 2500000n) }));
+    const sign = mocks.forward.getMockImplementation();
+    for (const held of [first, second]) mocks.forward.mockImplementationOnce(async (...args) => { await held.promise; return sign(...args); });
+    mocks.postBundle.mockImplementationOnce(() => quoted.promise);
+    const view = () => __test.renderDeploy(draft, vi.fn());
+    const statuses = () => [...view().querySelectorAll('.create-deploy-state')].map(node => node.textContent);
+    const run = __test.runDeploy(draft, ALICE);
+
+    await vi.waitFor(() => expect(mocks.forward).toHaveBeenCalledTimes(1));
+    expect(statuses()).toEqual(['Waiting for wallet', 'Waiting']);
+    first.resolve();
+    await vi.waitFor(() => expect(mocks.forward).toHaveBeenCalledTimes(2));
+    expect(statuses()).toEqual(['Request signed', 'Waiting for wallet']);
+    expect(mocks.postBundle).not.toHaveBeenCalled();
+    second.resolve();
+    await vi.waitFor(() => expect(mocks.postBundle).toHaveBeenCalledTimes(1));
+    expect(statuses()).toEqual(['Request signed', 'Request signed']);
+    expect(draft._push).toHaveBeenCalledWith('2 of 2 requests signed.');
+    quoted.resolve({ bundle_uuid: 'explicit-fee', payment_info: [{ chain: 1, amount: '5' }] });
+    await vi.waitFor(() => expect(draft.quoteChoice).toBeTruthy());
+    expect(view().querySelector('[aria-label="Funding chain"]').value).toBe('');
+    expect(mocks.pay).not.toHaveBeenCalled();
+    draft.quoteChoice.resolve(null);
+    await expect(run).resolves.toBe(false);
+  });
+
   it('keeps single-chain testnet creation as one direct wallet launch', async () => {
     const draft = state();
     draft.projectType = 'custom'; draft.chainIds = [84532]; draft.details.name = 'One testnet'; draft.details.owner = ALICE;
@@ -636,6 +666,60 @@ describe('creation funding selection', () => {
     draft.quoteChoice.resolve(null);
     await expect(resumed).resolves.toBe(false);
     expect(mocks.postBundle).not.toHaveBeenCalled(); expect(mocks.forward).not.toHaveBeenCalled();
+  });
+
+  it('renders the submitted funding hash while mining and recovers the same bundle after tracking is interrupted', async () => {
+    const draft = state();
+    const quote = { bundle_uuid: 'held-create', payment_info: [{ chain: 1, amount: '1' }] };
+    const session = saveRelayrPendingSession('create-project', {
+      bundleUuid: quote.bundle_uuid, paymentState: 'quoted', account: ALICE, chains: [{ id: 1 }, { id: 10 }],
+    });
+    draft._relayrPending = session;
+    const host = document.createElement('div');
+    draft.deploying = true;
+    draft._render = () => host.replaceChildren(__test.renderDeploy(draft, draft._render));
+    draft._push = text => { draft.statusLines.push({ text }); draft._render(); };
+    mocks.resumeQuote.mockReturnValue(quote);
+    const mined = Promise.withResolvers();
+    mocks.pay.mockImplementationOnce(async (_option, _signer, submitted, _uuid, _verify, sending) => {
+      await sending();
+      submitted(HASH1);
+      return mined.promise;
+    });
+    try {
+      const run = __test.runDeploy(draft, ALICE);
+      const funding = host.querySelector('[aria-label="Funding chain"]');
+      const pay = [...host.querySelectorAll('button')].find(btn => btn.textContent === 'Pay & deploy');
+      expect(pay.disabled).toBe(true);
+      expect(mocks.pay).not.toHaveBeenCalled();
+      funding.value = '0';
+      funding.dispatchEvent(new Event('change'));
+      pay.click(); pay.click();
+      await vi.waitFor(() => expect(host.querySelector('.relayr-pending-meta a')?.href).toContain(HASH1));
+      expect(host.querySelector('.create-status').textContent).toMatch(/submitted.*waiting for confirmation/i);
+      expect(loadRelayrPendingSession('create-project')).toMatchObject({ paymentChainId: 1, paymentHash: HASH1 });
+      expect(mocks.pay).toHaveBeenCalledTimes(1);
+      expect(mocks.poll).not.toHaveBeenCalled();
+      mined.reject(new Error('Tracking interrupted'));
+      await expect(run).rejects.toThrow('Tracking interrupted');
+
+      const partial = [null, { tx_uuid: 'second', status: { state: 'Success' } }];
+      mocks.poll.mockImplementationOnce(async (_id, update) => {
+        update(partial);
+        throw Object.assign(new Error('Still awaiting receipts'), { records: partial });
+      });
+      const resumed = state();
+      await expect(__test.runDeploy(resumed, ALICE)).rejects.toThrow(/awaiting receipts/);
+      expect(mocks.poll).toHaveBeenCalledWith(quote.bundle_uuid, expect.any(Function), 2500, 60000, 2, expect.any(Array), true);
+      expect(mocks.pay).toHaveBeenCalledTimes(1);
+      expect(mocks.forward).not.toHaveBeenCalled();
+      expect(mocks.postBundle).not.toHaveBeenCalled();
+      const recovered = __test.renderDeploy(resumed, vi.fn());
+      expect(recovered.querySelector('.relayr-pending-meta a').href).toContain(HASH1);
+      expect(recovered.querySelectorAll('.relayr-pending-chain-state')[0].textContent).toMatch(/waiting/i);
+      expect(recovered.querySelectorAll('.relayr-pending-chain-state')[1].textContent).toMatch(/verif/i);
+      expect(recovered.querySelector('.relayr-pending-chains').textContent).not.toContain('Deployed');
+    } finally { clearRelayrPendingSession('create-project', session); }
   });
 
   it('blocks a restored known quote whose authenticated funding options were lost', async () => {

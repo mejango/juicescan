@@ -31,10 +31,10 @@ import { PAY_QUOTE_FAILED_MESSAGE, V4_QUOTER_BY_CHAIN, poolKeyOfAbi, uniswapV4Po
 import { bendystrawQuery, setBendystrawNetwork } from './bendystraw-client.js';
 import { idMapFromGroup, readSuckerPairsOf, resolveSuckerGroup } from './sucker-group.js';
 import { encodeCalldata, cashOutTaxValue, omnichainTokenSalt, legacyTokenSalt, matchingTokenSalt, TOKEN_SAME_ADDRESS_NOTE, contractReverted, amountErrorText } from './encoding.js';
-import { buildForwardedTx, relayrSupportsChain, relayrSupportsChains, relayrSupportsForwarding, relayrPostBundle, relayrRequestFingerprint, relayrResumeQuotedBundle, relayrPendingRecordExists, restoreUnsentRelayrPayment, requireUnpaidRelayrSession, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, relayrStateIsSuccess, relayrStateIsFailed, relayrErrorIsUncertain, relayrDestinationHash, verifyRelayrDestinationRecords, bindRelayrSafeExecutions, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from './relayr.js';
+import { buildForwardedTx, relayrSupportsChain, relayrSupportsChains, relayrSupportsForwarding, relayrPostBundle, relayrRequestFingerprint, relayrResumeQuotedBundle, relayrPendingRecordExists, restoreUnsentRelayrPayment, requireUnpaidRelayrSession, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifiedRelayrCount, relayrErrorIsUncertain, relayrDestinationHash, verifyRelayrDestinationRecords, bindRelayrSafeExecutions, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from './relayr.js';
 import { generationAddresses, generationNames, getABI } from './abi-registry.js';
 import { resolveBuybackHook, cashOutCountAfterRevnetFee } from './project-hooks.js';
-import { chooseRelayrPayment, renderRelayrReceiptInto } from './relayr-ui.js';
+import { chooseRelayrPayment, relayrReceiptStateLabel, renderRelayrReceiptInto } from './relayr-ui.js';
 import { renderFundingChart } from './funding-chart.js';
 import { runDirectBatch, hasDirectBatch, directBatchStatus, clearUnsubmittedDirectBatch } from './direct-batch.js';
 import { runSavedActionPlan, hasSavedActionPlan, acknowledgeSavedActionPlan, discardUnsubmittedActionPlan } from './action-plan.js';
@@ -2811,14 +2811,16 @@ function openAddTierModal(project, shop) {
         : progress.failed
         ? 'Nothing was automatically resubmitted. Review the Shop before retrying; some chains may already have confirmed.'
         : (session.persisted === false
-          ? 'This request is already paid. Keep this window open or copy the bundle ID—this browser could not save the receipt. Do not submit these items again.'
-          : 'This request is already paid. It is safe to close this window—the receipt is saved here. Do not submit these items again while it is unresolved.'),
+          ? 'Keep this window open or copy the bundle ID. This browser could not save the receipt.'
+          : 'This request is saved. Checking status follows the original item additions.'),
     });
 
     submit.style.display = 'none';
-    retryRelayr.style.display = '';
+    var canFund = session.paymentState === 'quoted' && relayrResumeQuotedBundle(relayScope);
+    var canCheck = session.paymentState !== 'publication' && session.paymentState !== 'quoted';
+    retryRelayr.style.display = canFund || canCheck ? '' : 'none';
     retryRelayr.disabled = !!checking;
-    retryRelayr.textContent = checking ? 'Checking…' : session.paymentState === 'quoted' && relayrResumeQuotedBundle(relayScope) ? 'Choose funding chain' : 'Check Relayr status';
+    retryRelayr.textContent = canFund ? 'Choose funding chain' : checking ? 'Checking…' : 'Check Relayr status';
     clearRelayr.style.display = progress.failed ? '' : 'none';
   }
   function rememberPendingSession(session, records) {
@@ -2856,9 +2858,9 @@ function openAddTierModal(project, shop) {
     if (pendingSession.paymentState === 'quoted' || pendingSession.paymentState === 'publication' || pendingSession.paymentState === 'sending') {
       setStatus((error && error.message) || 'This Relayr request is saved. Resume it before submitting anything again.', 'pending');
     } else if (progress.failed) {
-      setStatus('Relayr confirmed ' + progress.confirmed + '/' + progress.total + ' chains and reported ' + progress.failed + ' failed. Nothing was resubmitted.', 'error');
+      setStatus(relayrDestinationStatus(pendingSession) + ' Relayr reported ' + progress.failed + ' failed.', 'error');
     } else {
-      setStatus('Relayr reports ' + progress.confirmed + '/' + progress.total + ' complete; exact onchain verification is still pending. ' + (pendingSession.persisted === false ? 'Keep this window open and copy the bundle ID; the receipt could not be saved.' : 'Your paid request is saved; use “Check Relayr status” instead of submitting again.'), 'pending');
+      setStatus(relayrDestinationStatus(pendingSession) + ' ' + (pendingSession.persisted === false ? 'Keep this window open and copy the bundle ID; the receipt could not be saved.' : 'Your request is saved. Check Relayr status to continue.'), 'pending');
     }
     renderPendingSession(pendingSession, false);
     return true;
@@ -2897,9 +2899,8 @@ function openAddTierModal(project, shop) {
       checking = monitorRelayrSession(pendingSession, setStatus, { pendingScope: relayScope }).then(function (session) { return session.records; });
     } else checking = relayrPoll(pendingSession.bundleUuid, function (records) {
       rememberPendingSession(pendingSession, records);
-      var progress = pendingProgress(pendingSession);
-      setStatus('Relayr reports ' + progress.confirmed + '/' + progress.total + ' complete; exact onchain verification is still pending. ' + (pendingSession.persisted === false ? 'Keep this window open; the receipt could not be saved.' : 'This paid request is saved.'), 'pending');
-    }, 2500, timeoutMs || 60 * 1000, pendingSession.expectedCount, pendingSession.expectedTransactions);
+      setStatus(relayrDestinationStatus(pendingSession), 'pending');
+    }, 2500, timeoutMs || 60 * 1000, pendingSession.expectedCount, pendingSession.expectedTransactions, true);
     checking.then(async function (records) {
       if (!quoted) {
         await verifyRelayrDestinationRecords(pendingSession.expectedTransactions, records);
@@ -2955,9 +2956,12 @@ function openAddTierModal(project, shop) {
   if (!pendingSession && hasSelectedProjectAction(relayScope)) { submit.textContent = 'Resume saved item additions'; setStatus('A saved item batch is available. Resume it to verify or finish the original calls.', 'pending'); }
   if (pendingSession) {
     renderPendingSession(pendingSession, false);
-    var restored = pendingProgress(pendingSession);
-    setStatus('A paid Relayr request is still saved, Relayr reports ' + restored.confirmed + '/' + restored.total + ' complete. Verifying it onchain now…', 'pending');
-    setTimeout(function () { if (content.isConnected) checkPendingRelayr(15 * 1000); }, 0);
+    setStatus(pendingSession.paymentState === 'quoted' ? 'A reviewed quote is saved for these items.'
+      : pendingSession.paymentState === 'publication' ? 'The submitted requests are awaiting a quote.'
+      : 'Checking the saved Relayr request…', 'pending');
+    if (!pendingSession.paymentState || pendingSession.paymentState === 'sending') {
+      setTimeout(function () { if (content.isConnected) checkPendingRelayr(15 * 1000); }, 0);
+    }
   }
 }
 
@@ -12924,7 +12928,8 @@ export function relayrActionScope(project, action, suffix) {
 }
 
 function relayrRecoveredMessage(session) {
-  var count = Math.max(1, Number(session && session.expectedCount) || (session && session.chains && session.chains.length) || 1);
+  var destinations = new Set((session && session.chains || []).map(function (chain) { return chain.id; }).filter(Boolean));
+  var count = destinations.size || Math.max(1, Number(session && session.expectedCount) || 1);
   return 'The previously paid Relayr request is confirmed on ' + count + ' chain' + (count === 1 ? '' : 's') + '. Refresh the affected data to review exactly what it changed.';
 }
 
@@ -12965,6 +12970,16 @@ export function offerRefusedActionDiscard(setStatus, discard) {
   statusEl._refusedDiscard = btn;
 }
 
+function showRelayrFundingHash(setStatus, session) {
+  setStatus('Payment submitted on ' + chainNameOf(session.paymentChainId) + '. Checking confirmation: ' + truncAddr(session.paymentHash),
+    'pending', { hash: session.paymentHash, chainId: session.paymentChainId });
+}
+
+function relayrDestinationStatus(session) {
+  var total = session.expectedCount;
+  return verifiedRelayrCount(session.records) + '/' + total + ' destination transaction' + (total === 1 ? '' : 's') + ' verified onchain.';
+}
+
 function removeRelayrRecoveryPanel(setStatus) {
   var statusEl = setStatus && setStatus.element;
   var panel = statusEl && statusEl._relayrRecoveryPanel;
@@ -12988,7 +13003,7 @@ function renderRelayrRecoveryPanel(setStatus, session, mode, onCheck, onClear) {
   if (mode === 'schedule-expired') {
     noteText = 'This schedule expired before payment. Rebuild checks every original authorization is expired and unused onchain, and archives its receipt. No replacement is submitted automatically.';
   } else if (session.paymentState === 'publication') {
-    noteText = 'Signed requests may have reached Relayr, but its quote response was not received. No payment was requested. Keep this record and inspect the destination chains before signing this action again.';
+    noteText = 'Requests may have reached Relayr, but its quote response was not received. No payment was requested. Keep this record and inspect the destination chains before signing this action again.';
   } else if (session.paymentState === 'quoted') {
     noteText = 'This previously reviewed bundle has not been paid. Its funding options are available only in the original window; keep its bundle ID and review the destination chains before signing again.';
   } else if (session.paymentState === 'sending') {
@@ -12997,8 +13012,8 @@ function renderRelayrRecoveryPanel(setStatus, session, mode, onCheck, onClear) {
     noteText = 'Relayr’s reported failure does not prove that every destination is unchanged. Keep this paid receipt and verify each affected chain before attempting any missing work.';
   } else {
     noteText = session.persisted === false
-      ? 'This request is already paid, but this browser could not save the receipt. Keep this window open or copy the bundle ID. Checking status never creates another transaction.'
-      : 'This request is already paid. It is safe to close this window; the receipt is saved. Checking status never creates another transaction.';
+      ? 'Keep this window open or copy the bundle ID. This browser could not save the receipt.'
+      : 'This request is saved. Checking status follows the original bundle.';
   }
   renderRelayrReceiptInto(panel, session, { noteText: noteText });
   if (onCheck && session.paymentState !== 'publication' && session.paymentState !== 'quoted') {
@@ -13046,7 +13061,7 @@ export async function monitorRelayrSession(session, setStatus, opts) {
   function progressUpdate(records) {
     persist(records);
     var progress = relayrProgress(records, expected);
-    setStatus('Relayr reports ' + progress.confirmed + '/' + progress.total + ' complete; exact onchain results are still being verified. ' + (session.persisted === false ? 'Keep this window open; the receipt could not be saved.' : 'This paid request is saved.'), 'pending');
+    setStatus(relayrDestinationStatus(session), 'pending');
     renderRelayrRecoveryPanel(setStatus, session, 'checking');
     if (opts.onProgress) { try { opts.onProgress(session, records, progress); } catch (_) {} }
   }
@@ -13069,7 +13084,7 @@ export async function monitorRelayrSession(session, setStatus, opts) {
         unbound.code = 'RELAYR_STATUS_UNBOUND'; unbound.retryable = true;
         throw unbound;
       }
-      var records = await relayrPoll(session.bundleUuid, progressUpdate, 2500, timeoutMs, expected, session.expectedTransactions);
+      var records = await relayrPoll(session.bundleUuid, progressUpdate, 2500, timeoutMs, expected, session.expectedTransactions, true);
       session.records = records;
       try {
         await verifyRelayrDestinationRecords(session.expectedTransactions, records);
@@ -13102,9 +13117,7 @@ export async function monitorRelayrSession(session, setStatus, opts) {
   }
 
   persist();
-  setStatus(session.paymentState === 'publication'
-    ? 'Checking the saved Relayr publication record. Do not sign or submit again.'
-    : 'Checking the submitted payment request and Relayr execution on ' + expected + ' chain' + (expected === 1 ? '' : 's') + '. Do not submit again.', 'pending');
+  setStatus('Checking the saved Relayr request…', 'pending');
   try {
     return await poll(opts.initialTimeoutMs);
   } catch (initialError) {
@@ -13118,9 +13131,8 @@ export async function monitorRelayrSession(session, setStatus, opts) {
     }
     return await new Promise(function (resolve, reject) {
       function waitAgain(error) {
-        var progress = relayrProgress(session.records, expected);
         setStatus(error && (error.code === 'RELAYR_PUBLICATION_PENDING' || error.code === 'RELAYR_QUOTE_RECOVERY_PENDING') ? error.message
-          : 'Relayr is taking longer than usual, it reports ' + progress.confirmed + '/' + progress.total + ' complete, with exact onchain verification still pending. Use “Check Relayr status”; do not submit again.', 'pending');
+          : relayrDestinationStatus(session) + ' Use “Check Relayr status” to continue.', 'pending');
         renderRelayrRecoveryPanel(setStatus, session, 'waiting', check);
         if (error && typeof error === 'object') error.relayrSession = session;
       }
@@ -13322,10 +13334,14 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
       records: directReceipts.map(function (receipt) { return { status: { state: 'Completed' }, data: { hash: receipt.transactionHash } }; }),
     };
   }
+  var signatureSteps = calls.map(function (call) {
+    var action = call.step || confirmOpts.label || call.functionName || 'change';
+    return 'Sign ' + action + ' on ' + call.name;
+  });
   var ok = await confirmTransactionModal({
     via: 'Relayr: one prepaid payment relays the same change to every chain below',
     action: confirmOpts.label || 'Cross-chain update',
-    summary: confirmOpts.summary ? Object.assign({ action: confirmOpts.label }, confirmOpts.summary, { rows: (confirmOpts.summary.rows || []).concat([chainsRow(chains), ['Relay', 'sign once per chain, then pay the relay fee once']]) }) : undefined,
+    summary: confirmOpts.summary ? Object.assign({ action: confirmOpts.label }, confirmOpts.summary, { rows: (confirmOpts.summary.rows || []).concat([chainsRow(chains), ['Relay', 'Sign each request, then pay the relay fee once']]) }) : undefined,
     chains: calls.map(function (c) {
       var nm = c.contract || resolveContractName(c.to, c.cid);
       return {
@@ -13333,19 +13349,26 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
         abi: c.abi, functionName: c.functionName, rawArgs: c.args,
       };
     }),
-  }, { title: confirmOpts.title || 'Confirm cross-chain transaction', confirmText: 'Confirm & send', steps: confirmOpts.steps, stepsIntro: confirmOpts.stepsIntro });
+  }, { title: confirmOpts.title || 'Confirm cross-chain transaction', confirmText: 'Confirm & send', steps: confirmOpts.steps || signatureSteps.concat('Pay the relay fee once'), stepsIntro: confirmOpts.stepsIntro || 'Review the requests in signing order.' });
   if (!ok || (typeof ok === 'object' && !ok.ok)) { setStatus('Cancelled', ''); throw new Error('Cancelled'); }
 
   if (confirmOpts.reverify) await confirmOpts.reverify();
   setStatus('Simulating the change on each chain…', 'pending');
   await simulateRelayedCalls(calls, account, gas || 400000n);
-  setStatus('Sign the change for ' + chains.length + ' chain' + (chains.length > 1 ? 's' : '') + '…', 'pending');
   var txs = [];
-  for (var j = 0; j < calls.length; j++) {
-    assertScheduleFresh(calls[j].scheduleValidUntil);
-    txs.push(await buildForwardedTx(calls[j].cid, account, calls[j].to, calls[j].data, gas || 400000n, 0n, calls[j].scheduleValidUntil, confirmOpts.locks));
+  var sequence = setStatus.element && buildTransactionSequence(signatureSteps, 'Wallet signatures');
+  if (sequence) setStatus.element.before(sequence.node);
+  try {
+    for (var j = 0; j < calls.length; j++) {
+      assertScheduleFresh(calls[j].scheduleValidUntil);
+      if (sequence) sequence.setActive(j, false);
+      setStatus('Signature ' + (j + 1) + ' of ' + calls.length + ': ' + signatureSteps[j] + '.', 'pending');
+      txs.push(await buildForwardedTx(calls[j].cid, account, calls[j].to, calls[j].data, gas || 400000n, 0n, calls[j].scheduleValidUntil, confirmOpts.locks));
+    }
+  } finally {
+    if (sequence) sequence.node.remove();
   }
-  setStatus('Requesting Relayr quote…', 'pending');
+  setStatus('Signed ' + txs.length + ' of ' + calls.length + ' requests. Requesting the Relayr quote…', 'pending');
   if (confirmOpts.reverify) await confirmOpts.reverify();
   var scheduleLimits = calls.map(function (call) { return call.scheduleValidUntil; }).filter(function (limit) { return limit != null; });
   var scheduleLimit = scheduleLimits.length ? Math.min.apply(Math, scheduleLimits) : null;
@@ -13400,12 +13423,13 @@ export async function fundRelayrQuotedSession(bundle, session, setStatus, confir
     throw cancelled;
   }
   session.paymentChainId = Number(payment.chain);
-  setStatus('Confirm the Relayr payment…', 'pending');
+  setStatus('Review the Relayr payment on ' + chainNameOf(session.paymentChainId) + '…', 'pending');
   try {
     session.paymentHash = await relayrPay(payment, session.account, function (hash) {
       session.paymentHash = hash;
       session.paymentState = null;
       if (confirmOpts.pendingScope) session = saveRelayrPendingSession(confirmOpts.pendingScope, session) || session;
+      showRelayrFundingHash(setStatus, session);
       if (confirmOpts.onSession) { try { confirmOpts.onSession(session); } catch (_) {} }
     }, bundle.bundle_uuid, confirmOpts.reverify, function () {
       requireUnpaidRelayrSession(confirmOpts.pendingScope, bundle.bundle_uuid);
@@ -13419,6 +13443,7 @@ export async function fundRelayrQuotedSession(bundle, session, setStatus, confir
         unavailable.code = 'RELAYR_STORAGE_UNAVAILABLE'; unavailable.relayrSession = session;
         throw unavailable;
       }
+      setStatus('Confirm payment on ' + chainNameOf(session.paymentChainId) + ' in your wallet…', 'pending');
       if (confirmOpts.onSession) confirmOpts.onSession(session);
     }, function () {
       session = restoreUnsentRelayrPayment(confirmOpts.pendingScope, session) || session;
@@ -13433,14 +13458,14 @@ export async function fundRelayrQuotedSession(bundle, session, setStatus, confir
     setStatus(error.message, 'pending');
   }
   if (!confirmOpts.manualRecovery) return monitorRelayrSession(session, setStatus, confirmOpts);
-  setStatus('Payment submitted: checking Relayr execution on ' + session.expectedCount + ' chain' + (session.expectedCount > 1 ? 's' : '') + '. Do not submit again.', 'pending');
+  setStatus('Checking the original Relayr bundle for destination transactions…', 'pending');
   try {
     session.records = await relayrPoll(bundle.bundle_uuid, function (records) {
       session.records = records;
       var progress = relayrProgress(records, session.expectedCount);
-      setStatus('Relayr reports ' + progress.confirmed + '/' + progress.total + ' complete; exact onchain verification is pending. Do not submit it again.', 'pending');
+      setStatus(relayrDestinationStatus(session), 'pending');
       if (confirmOpts.onProgress) { try { confirmOpts.onProgress(session, records, progress); } catch (_) {} }
-    }, undefined, undefined, session.expectedCount, session.expectedTransactions);
+    }, undefined, undefined, session.expectedCount, session.expectedTransactions, true);
     await verifyRelayrDestinationRecords(session.expectedTransactions, session.records);
     await verifyPersistedRelayrHandlePostconditions(session.expectedTransactions, session.records);
   } catch (error) {
@@ -13986,7 +14011,11 @@ function runRelayrBundle(entries, opts) {
   opts = opts || {};
   return new Promise(function (resolve) {
     var wrap = el('div', 'modal-body');
-    var pvStatus = []; // per-chain status spans, indexed in submission order (matches relayr poll order)
+    var pendingScope = opts.pendingScope || relayrBundleScope(entries);
+    var restored = loadRelayrPendingSession(pendingScope);
+    var restoredQuote = relayrResumeQuotedBundle(pendingScope);
+    var showReview = !restored || !!restoredQuote;
+    var pvStatus = []; // Request UUID slots in the reviewed transaction order.
     function previewParts(p) {
       var label = p.details || p.label || '';
       var nonce = p.nonce;
@@ -13997,7 +14026,7 @@ function runRelayrBundle(entries, opts) {
       return { nonce: nonce == null || nonce === '' ? '—' : String(nonce), details: label };
     }
     // Preview of what will run on each chain (opts.preview: [{chain,nonce,details}]), so it's not a black box.
-    if (opts.preview && opts.preview.length) {
+    if (showReview && opts.preview && opts.preview.length) {
       var pv = el('div', 'relayr-preview');
       var head = el('div', 'relayr-preview-head');
       ['Chain', 'Nonce', 'Tx details'].forEach(function (h) { var c = el('div'); c.textContent = h; head.appendChild(c); });
@@ -14019,7 +14048,8 @@ function runRelayrBundle(entries, opts) {
       });
       wrap.appendChild(pv);
     }
-    wrap.appendChild(buildTransactionSequence(['Pay the relay fee once'], 'Your wallet will ask for one payment. Relayr then executes every chain listed above.').node);
+    var fundingStep = showReview && buildTransactionSequence(['Submit the relay fee payment'], 'Your wallet will ask for one payment.');
+    if (fundingStep) wrap.appendChild(fundingStep.node);
     var status = el('div', 'modal-status pending'); status.textContent = 'Requesting a Relayr quote…'; wrap.appendChild(status);
     var setStatus = makeStatusSetter(status, 'modal-status');
     var choiceWrap = el('div', 'relayr-choice'); choiceWrap.style.display = 'none'; wrap.appendChild(choiceWrap);
@@ -14030,15 +14060,11 @@ function runRelayrBundle(entries, opts) {
     var done = false; function finish(r) { if (done) return; done = true; modal.close(); resolve(r); }
     cancel.addEventListener('click', function () { finish({ done: false, cancelled: true }); });
 
-    var pendingScope = opts.pendingScope || relayrBundleScope(entries);
     function updatePreview(txList) {
-      // Relayr returns results in submission order → index maps to our preview rows.
-      (txList || []).forEach(function (t, i) {
-        if (!pvStatus[i]) return;
-        var s = t.status && t.status.state;
-        if (relayrStateIsSuccess(s)) { pvStatus[i].textContent = 'Relayr reported success: verifying…'; pvStatus[i].className = 'relayr-preview-status pending'; }
-        else if (relayrStateIsFailed(s)) { pvStatus[i].textContent = 'failed'; pvStatus[i].className = 'relayr-preview-status err'; }
-        else { pvStatus[i].textContent = 'executing…'; pvStatus[i].className = 'relayr-preview-status pending'; }
+      pvStatus.forEach(function (cell, index) {
+        var state = relayrReceiptStateLabel(txList && txList[index]);
+        cell.textContent = state.text;
+        cell.className = 'relayr-preview-status ' + state.kind;
       });
     }
     function waitForBundle(session) {
@@ -14051,7 +14077,7 @@ function runRelayrBundle(entries, opts) {
         verifyCompletion: session === restored ? null : opts.verifyCompletion,
       })
         .then(function () {
-          setStatus('Executed on ' + entries.length + ' chains.', 'success');
+          setStatus(session.expectedCount + ' destination transaction' + (session.expectedCount === 1 ? '' : 's') + ' confirmed.', 'success');
           document.dispatchEvent(new CustomEvent('jb:bridge-updated'));
           setTimeout(function () { finish({ done: true }); }, 1600);
         })
@@ -14061,11 +14087,8 @@ function runRelayrBundle(entries, opts) {
         });
     }
 
-    var restored = loadRelayrPendingSession(pendingScope);
-    var restoredQuote = relayrResumeQuotedBundle(pendingScope);
     if (restored && !restoredQuote) {
-      setStatus('Found a paid Relayr request. Checking it instead of creating another payment…', 'pending');
-      updatePreview(restored.records);
+      setStatus('Checking the saved Relayr request…', 'pending');
       waitForBundle(restored);
       return;
     }
@@ -14106,7 +14129,7 @@ function runRelayrBundle(entries, opts) {
             var wallet = getWalletClient(); var cur = await wallet.getChainId().catch(function () { return null; });
             if (cur !== o.chain) { status.textContent = 'Switching to ' + chainNameOf(o.chain) + '…'; await switchChain(o.chain); }
             if (opts.reverify) await opts.reverify();
-            status.textContent = 'Confirm the payment in your wallet…';
+            setStatus('Review the Relayr payment on ' + chainNameOf(o.chain) + '…', 'pending');
             var paidSession = {
               account: getAccount(),
               bundleUuid: quote.bundle_uuid, paymentHash: null, paymentChainId: Number(o.chain),
@@ -14120,6 +14143,8 @@ function runRelayrBundle(entries, opts) {
               paidSession.paymentState = null;
               paidSession.paymentHash = hash;
               paidSession = saveRelayrPendingSession(pendingScope, paidSession) || paidSession;
+              fundingStep.setActive(1, true);
+              showRelayrFundingHash(setStatus, paidSession);
             }, quote.bundle_uuid, opts.reverify, function () {
               requireUnpaidRelayrSession(pendingScope, quote.bundle_uuid);
               paidSession.paymentState = 'sending'; paidSession.paymentAttempt = crypto.randomUUID();
@@ -14129,6 +14154,7 @@ function runRelayrBundle(entries, opts) {
                 paidSession = saveRelayrPendingSession(pendingScope, paidSession) || paidSession;
                 throw new Error('The payment request could not be saved. Enable browser storage before submitting; nothing was sent.');
               }
+              setStatus('Confirm payment on ' + chainNameOf(o.chain) + ' in your wallet…', 'pending');
             }, function () {
               paidSession = restoreUnsentRelayrPayment(pendingScope, paidSession) || paidSession;
             }, opts.assertWriteState);

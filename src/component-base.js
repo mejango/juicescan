@@ -1910,20 +1910,22 @@ export function executeTransaction(opts) {
   }
 }
 
-function normalizeWalletReceipt(receipt, hash) {
-  if (!receipt) return null;
+function minedReceiptFor(receipt, hash) {
+  if (!receipt || typeof receipt.transactionHash !== 'string' || typeof hash !== 'string'
+      || receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) return null;
   var rawStatus = receipt.status;
   var succeeded = rawStatus === 'success' || rawStatus === true || rawStatus === 1 || rawStatus === 1n
     || rawStatus === '0x1' || rawStatus === '0x01';
   var reverted = rawStatus === 'reverted' || rawStatus === false || rawStatus === 0 || rawStatus === 0n
     || rawStatus === '0x0' || rawStatus === '0x00';
+  if (!succeeded && !reverted) return null;
   var blockNumber = receipt.blockNumber;
   if (typeof blockNumber === 'string' && /^0x[0-9a-f]+$/i.test(blockNumber)) blockNumber = BigInt(blockNumber);
-  return Object.assign({}, receipt, {
-    status: succeeded ? 'success' : (reverted ? 'reverted' : rawStatus),
-    blockNumber: blockNumber,
-    transactionHash: receipt.transactionHash || hash,
-  });
+  if (Number.isSafeInteger(blockNumber)) blockNumber = BigInt(blockNumber);
+  if (typeof blockNumber !== 'bigint' || blockNumber < 0n) return null;
+  var status = succeeded ? 'success' : 'reverted';
+  if (rawStatus === status && receipt.blockNumber === blockNumber) return receipt;
+  return Object.assign({}, receipt, { status: status, blockNumber: blockNumber });
 }
 
 function walletReceipt(wallet, hash, expectedChainId) {
@@ -1937,7 +1939,7 @@ function walletReceipt(wallet, hash, expectedChainId) {
   return chainCheck.then(function (matches) {
     if (!matches) return null;
     return wallet.request({ method: 'eth_getTransactionReceipt', params: [hash] });
-  }).then(function (receipt) { return normalizeWalletReceipt(receipt, hash); });
+  });
 }
 
 function receiptAttempt(client, wallet, hash, expectedChainId) {
@@ -1969,7 +1971,7 @@ function receiptAttempt(client, wallet, hash, expectedChainId) {
     function track(promise) {
       pending += 1;
       Promise.resolve(promise).then(function (receipt) {
-        if (!done(receipt)) missed();
+        if (!done(minedReceiptFor(receipt, hash))) missed();
       }).catch(missed);
     }
     if (client && typeof client.getTransactionReceipt === 'function') {
@@ -2004,7 +2006,11 @@ export function waitForTrackedTransactionReceipt(client, hash, walletOverride, e
   if (typeof client.getTransactionReceipt === 'function' || (wallet && typeof wallet.request === 'function')) {
     return pollTransactionReceipt(client, wallet, hash, expectedChainId == null && client.chain ? client.chain.id : expectedChainId, 120, 2000);
   }
-  return client.waitForTransactionReceipt({ hash: hash, timeout: 240000 });
+  return client.waitForTransactionReceipt({ hash: hash, timeout: 240000 }).then(function (receipt) {
+    var mined = minedReceiptFor(receipt, hash);
+    if (!mined) throw new Error('The submitted transaction receipt could not be verified.');
+    return mined;
+  });
 }
 
 export function readErc20Allowance(client, tokenAddr, owner, spender, blockNumber) {

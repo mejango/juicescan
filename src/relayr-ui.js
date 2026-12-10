@@ -7,7 +7,7 @@
 import { formatEther } from 'viem';
 import { el, openDialog, truncAddr, txExplorerUrl } from './component-base.js';
 import { chainNameFor } from './chain.js';
-import { relayrPaymentOptions, relayrProgress, relayrStateIsSuccess, relayrStateIsFailed, relayrDestinationHash } from './relayr.js';
+import { relayrPaymentOptions, relayrProgress, verifiedRelayrCount, relayrDestinationVerified, relayrStateIsSuccess, relayrStateIsFailed, relayrDestinationHash } from './relayr.js';
 
 // Choosing a funding chain never signs or pays. The shared payment boundary still reviews the exact quote.
 export function chooseRelayrPayment(quote) {
@@ -43,10 +43,10 @@ export function chooseRelayrPayment(quote) {
 // Default per-chain state label: Confirmed / Failed / the raw Relayr state while pending.
 export function relayrReceiptStateLabel(record, verifiedOnchain) {
   var state = String(record && record.status && record.status.state || '');
-  if (relayrStateIsSuccess(state)) return verifiedOnchain
+  if (relayrStateIsSuccess(state)) return (verifiedOnchain || relayrDestinationVerified(record))
     ? { text: 'Confirmed', kind: 'ok' }
     : { text: 'Relayr reported success: verifying', kind: 'pending' };
-  if (relayrStateIsFailed(state)) return { text: 'Failed', kind: 'err' };
+  if (relayrStateIsFailed(state)) return { text: 'Relayr reported failure', kind: 'err' };
   return { text: state || 'Waiting for Relayr', kind: 'pending' };
 }
 
@@ -56,17 +56,30 @@ export function relayrReceiptStateLabel(record, verifiedOnchain) {
 export function renderRelayrReceiptInto(panel, session, opts) {
   opts = opts || {};
   panel.innerHTML = '';
-  var progress = relayrProgress(session.records, session.expectedCount);
+  var records = session.records || [];
+  // Older saved partial bundles kept only returned records. Match their UUIDs before attaching chain links.
+  if (session.expectedTransactions && session.expectedTransactions.length) {
+    var byUuid = new Map(records.filter(Boolean).map(record => [String(record.tx_uuid).toLowerCase(), record]));
+    records = session.expectedTransactions.map(expected => byUuid.get(String(expected.txUuid).toLowerCase()) || null);
+  }
+  var progress = relayrProgress(records, session.expectedCount);
+  var confirmed = opts.verifiedOnchain ? progress.confirmed : verifiedRelayrCount(records);
   var head = el('div', 'relayr-pending-head');
-  var title = el('strong'); title.textContent = 'Paid request via Relayr'; head.appendChild(title);
+  var title = el('strong');
+  title.textContent = confirmed && confirmed === progress.total ? 'Relayr transactions confirmed'
+    : session.paymentHash ? 'Relayr payment submitted'
+    : session.paymentState === 'quoted' ? 'Relayr funding quote'
+    : session.paymentState === 'sending' ? 'Checking Relayr payment'
+    : 'Relayr request';
+  head.appendChild(title);
   var count = el('span', 'relayr-pending-count' + (progress.failed ? ' err' : ''));
-  count.textContent = progress.confirmed + '/' + progress.total + (opts.verifiedOnchain ? ' confirmed' : ' reported complete'); head.appendChild(count);
+  count.textContent = confirmed + '/' + progress.total + ' confirmed'; head.appendChild(count);
   panel.appendChild(head);
   var bundle = el('div', 'relayr-pending-meta'); bundle.appendChild(document.createTextNode('Bundle '));
   var bundleId = document.createElement('code'); bundleId.textContent = session.bundleUuid; bundle.appendChild(bundleId);
   panel.appendChild(bundle);
   if (session.paymentHash) {
-    var payment = el('div', 'relayr-pending-meta'); payment.appendChild(document.createTextNode('Payment '));
+    var payment = el('div', 'relayr-pending-meta'); payment.appendChild(document.createTextNode((session.paymentChainId ? 'Payment on ' + chainNameFor(session.paymentChainId) : 'Payment') + ' '));
     var href = txExplorerUrl(session.paymentChainId, session.paymentHash);
     if (href) {
       var link = document.createElement('a'); link.href = href; link.target = '_blank'; link.rel = 'noopener';
@@ -75,7 +88,7 @@ export function renderRelayrReceiptInto(panel, session, opts) {
     panel.appendChild(payment);
   }
   var rows = el('div', 'relayr-pending-chains');
-  var chains = session.chains || [], records = session.records || [];
+  var chains = session.chains || [];
   var rowCount = Math.max(Number(session.expectedCount) || 0, chains.length, records.length);
   var stateLabel = opts.stateLabel || function (record) { return relayrReceiptStateLabel(record, opts.verifiedOnchain); };
   for (var i = 0; i < rowCount; i++) {

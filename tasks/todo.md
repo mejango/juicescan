@@ -807,3 +807,20 @@ All 114 checkout tests passed, including both quote arrival orders and single- a
 ### Review
 
 The Ethereum pre-transaction state at block 26,601,408 reproduced the SOS tier 1 purchase. The historical transaction required 99 GLAMSTERDAMNED. With the updated client, the same purchase required 100 and returned 100 in an eth_call simulation. On all 139 recorded preparation vectors, amounts, basis, metadata and refusal outcomes matched the independent SDK revision 743b34f. The mounted checkout distinguished 100 issued tokens from a 99-token market minimum through the review and wallet request. The same mounted entry displayed and sent 100 when a two-route execution proved the return after both initial previews showed zero.
+
+## Plan refinement
+
+- **Objective:** Keep each supported direct and Relayr wallet journey interactive through signing, single funding and verified settlement, including an existing paid bundle on return.
+- **System fit:** Native payments, direct owner writes and Safe proposals retain their own wallet/receipt paths. Forwarded launches and project actions sign per destination; raw deployments and queued Safe executions send their existing prepared calls. Relayr's poll binds UUIDs and requests; destination RPC proof and the action's postconditions establish completion.
+- **Reuse and simplicity:** Use existing dialogs, quote chooser, receipt card, returning session, destination proof and network labels. Place shared per-destination display evidence at the polling boundary, retaining exact onchain verification for final settlement and fresh RPC checks on resume.
+- **Evidence and unknowns:** The paid poll returns only after every reported success, compresses missing records and retries by timer. Card consumers use positional chain labels and some label reported success as deployed. Trace live callers and tests before altering progression or storage.
+- **Verification:** Test second destination reporting first, a delayed or wrong receipt, incomplete and disappearing records, recovery, explicit funding choice and one simulated send. Exercise live timers and input in a mounted pending payment, then check settlement and all affected callers.
+- **Resource budget:** Divide the existing UI owners among scoped investigations in this worktree, with one bounded test worker per owner. Keep the patch to demonstrated gaps, reuse existing release checks and leave publication to the release owner.
+
+- [x] Verify actual supported paths, pending input, signing and funding controls.
+- [x] Show independently proven destination receipts on the correct chains and preserve recovery.
+- [ ] Run scoped suites, build budget and hosted checks before release.
+
+### Review
+
+Two Chromium viewports accepted clicks, keyboard input and twelve timer ticks while checking the direct transaction. The Relayr browser replay required an explicit funding selection, showed Base confirmed while Ethereum was absent and kept Ethereum pending until its matching canonical receipt arrived. Launch and owner tests exercise sequential wallet requests, duplicate funding clicks and resuming the original paid bundle. The source, wallet-boundary inventory and bundle-size checks passed.

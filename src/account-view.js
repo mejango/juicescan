@@ -17,7 +17,7 @@ import {
 } from './discover.js';
 import { isEnsName } from './ens.js';
 import { safesForOwner, hasSafeService } from './safe.js';
-import { listRelayrPendingScopes, loadRelayrPendingSession, saveRelayrPendingSession, clearRelayrPendingSession, relayrPoll, relayrProgress, verifyRelayrDestinationRecords } from './relayr.js';
+import { listRelayrPendingScopes, loadRelayrPendingSession, saveRelayrPendingSession, clearRelayrPendingSession, relayrPoll, verifyRelayrDestinationRecords } from './relayr.js';
 import { renderRelayrReceiptInto } from './relayr-ui.js';
 
 var VERSION = 6;
@@ -733,41 +733,35 @@ function renderPendingRelayrSection() {
     var panel = el('div', 'relayr-pending-panel');
     var verified = false;
     var note = 'Saved on this device' + (scope ? ' (' + scope + ')' : '') + '. Status is checked against Relayr by bundle ID, nothing is ever re-submitted.';
+    var checking = false;
     function paint() {
-      var displaySession = session;
-      if (!verified && relayrProgress(session.records, session.expectedCount).confirmed > 0) {
-        displaySession = Object.assign({}, session, {
-          records: (session.records || []).map(function (record) {
-            if (!record || !record.status || !/^(success|completed)$/i.test(String(record.status.state || ''))) return record;
-            return Object.assign({}, record, { status: Object.assign({}, record.status, { state: 'Verifying onchain' }) });
-          }),
-        });
-      }
-      renderRelayrReceiptInto(panel, displaySession, {
+      renderRelayrReceiptInto(panel, session, {
         verifiedOnchain: verified,
-        noteText: verified ? note + ' Exact destination receipts and saved postconditions verified.' : note + ' Relayr status alone is not treated as confirmation; verify it onchain below.',
+        noteText: verified ? note + ' Exact destination receipts and saved postconditions verified.' : note + ' Check status to verify the destination receipts onchain.',
       });
-      var progress = relayrProgress(session.records, session.expectedCount);
       if (!verified) {
         var btn = el('button', 'account-viewas-go account-pending-check');
         btn.type = 'button';
-        btn.textContent = 'Check status';
+        btn.disabled = checking;
+        btn.textContent = checking ? 'Checking…' : 'Check status';
         btn.addEventListener('click', function () {
-          btn.disabled = true;
-          btn.textContent = 'Checking…';
+          if (checking) return;
+          checking = true;
+          paint();
           // Retry = resume polling the already-paid bundle by its uuid.
           relayrPoll(session.bundleUuid, function (records) {
-            // Persist progress, but do not render API-reported success as confirmed until its exact onchain proof
-            // and any handle/ENS postcondition have both passed below.
+            // The card can show a proven destination while this action's remaining receipts and domain checks continue.
             session.records = records;
             saveRelayrPendingSession(scope, session);
-          }, 2500, 15000, session.expectedCount, session.expectedTransactions).then(async function (records) {
+            if (panel.isConnected) paint();
+          }, 2500, 15000, session.expectedCount, session.expectedTransactions, true).then(async function (records) {
             await verifyRelayrDestinationRecords(session.expectedTransactions, records);
             await verifyPersistedRelayrHandlePostconditions(session.expectedTransactions, records);
             session.records = records; verified = true;
-            if (/^safe-queue:0x[0-9a-f]{40}$/i.test(scope)) clearRelayrPendingSession(scope);
+            if (/^safe-queue:0x[0-9a-f]{40}$/i.test(scope)) clearRelayrPendingSession(scope, session);
             else saveRelayrPendingSession(scope, session);
           }).catch(function () {}).then(function () {
+            checking = false;
             if (panel.isConnected) paint();
           });
         });

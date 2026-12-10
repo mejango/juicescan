@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { renderRelayrReceiptInto } from '../src/relayr-ui.js';
 import { encodeFunctionResult } from 'viem';
 import {
   bindRelayrSafeExecutions,
@@ -13,6 +14,7 @@ import {
   relayrStateIsSuccess,
   saveRelayrPendingSession,
   verifyRelayrDestinationRecords,
+  verifiedRelayrCount,
 } from '../src/relayr.js';
 import { shouldUseRelayrForChains } from '../src/discover.js';
 import { SAFE_EXECUTION_SUCCESS_TOPIC, safeExecRelayrTx, safeTxHashForQueuedTx } from '../src/safe.js';
@@ -96,6 +98,82 @@ describe('Relayr execution state', () => {
     await vi.advanceTimersByTimeAsync(10);
     await expect(polling).resolves.toEqual(complete);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the independently verified second destination while the first is absent or waiting on RPC', async () => {
+    vi.useFakeTimers();
+    const bundle = 'independent-proof';
+    const chains = [{ id: 1, name: 'Ethereum' }, { id: 8453, name: 'Base' }];
+    const blockHash = `0x${'cc'.repeat(32)}`;
+    const records = chains.map((chain, i) => ({
+      tx_uuid: relayrTxUuid(i), request: { ...relayrRequest(i), chain: chain.id },
+      status: { state: 'Success', data: { hash: `0x${String(i + 1).repeat(64)}` } },
+    }));
+    const expected = records.map(record => ({ chain: record.request.chain, txUuid: record.tx_uuid, requestHash: relayrRequestFingerprint(record.request) }));
+    const slow = Promise.withResolvers();
+    const clients = records.map((record, i) => {
+      const { hash } = record.status.data;
+      const receipt = { blockNumber: 10n, blockHash, transactionHash: hash, status: 'success' };
+      return {
+        getTransaction: vi.fn(async () => ({ hash, to: RELAY_TARGET, input: '0x', value: 0n, blockHash, blockNumber: 10n })),
+        getTransactionReceipt: vi.fn(async () => { if (i === 0) await slow.promise; return receipt; }),
+        getBlock: vi.fn(async () => ({ number: 10n, hash: blockHash })),
+      };
+    });
+    // The source may omit an already-reported record on its next partial response.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(relayrResponse(bundle, [records[1]]))
+      .mockResolvedValue(relayrResponse(bundle, [records[0]])));
+    const session = { bundleUuid: bundle, chains, expectedCount: 2, expectedTransactions: expected, records: [] };
+    const panel = document.createElement('div');
+    const update = (rows) => {
+      Object.assign(session, saveRelayrPendingSession('independent', { ...session, records: rows }));
+      renderRelayrReceiptInto(panel, session);
+    };
+    const polling = relayrPoll(bundle, update, 50, 1000, 2, expected, id => clients[id === 1 ? 0 : 1]);
+    await vi.advanceTimersByTimeAsync(0);
+    const rows = () => [...panel.querySelectorAll('.relayr-pending-chain')];
+    expect(rows().map(row => row.textContent)).toEqual(['EthereumWaiting for Relayr', 'BaseConfirmed']);
+    expect(rows()[1].querySelector('a').href).toContain(records[1].status.data.hash);
+    expect(verifiedRelayrCount(session.records)).toBe(1);
+    expect(verifiedRelayrCount(loadRelayrPendingSession('independent').records)).toBe(0);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(verifiedRelayrCount(session.records)).toBe(1);
+    expect(clients.map(client => client.getTransactionReceipt.mock.calls.length)).toEqual([1, 1]);
+    slow.resolve();
+    await expect(polling).resolves.toEqual(records);
+    expect(rows().map(row => row.textContent)).toEqual(['EthereumConfirmed', 'BaseConfirmed']);
+    expect(panel.querySelector('.relayr-pending-count').textContent).toBe('2/2 confirmed');
+  });
+
+  it('keeps an orphaned receipt pending through timeout and never accepts proof fields from the service', async () => {
+    vi.useFakeTimers();
+    const hash = `0x${'12'.repeat(32)}`, blockHash = `0x${'34'.repeat(32)}`;
+    const records = boundRecords([{ verifiedOnchain: true, status: { state: 'Success', data: { hash } } }]);
+    vi.stubGlobal('fetch', vi.fn(async () => relayrResponse('orphan', records)));
+    const client = {
+      getTransaction: async () => ({ hash, to: RELAY_TARGET, input: '0x', value: 0n, blockHash, blockNumber: 10n }),
+      getTransactionReceipt: async () => ({ transactionHash: hash, blockNumber: 10n, blockHash, status: 'success' }),
+      getBlock: async () => ({ number: 10n, hash: `0x${'ee'.repeat(32)}` }),
+    };
+    const update = vi.fn(rows => expect(verifiedRelayrCount(rows)).toBe(0));
+    const polling = relayrPoll('orphan', update, 10, 30, 1, relayrExpected(1), () => client);
+    const error = expect(polling).rejects.toMatchObject({ code: 'RELAYR_TIMEOUT' });
+    await vi.advanceTimersByTimeAsync(30);
+    await error;
+    expect(update).toHaveBeenCalled();
+  });
+
+  it('keeps destination hashes scoped to successful outer requests on their own chain', () => {
+    const hash = `0x${'12'.repeat(32)}`;
+    const records = boundRecords([0, 1].map(() => ({ status: { state: 'Success', data: { hash } } })));
+    const check = () => relayrBoundStatusRecords('bundle', { bundle_uuid: 'bundle', payment_received: true, transactions: records },
+      records.map(record => ({ txUuid: record.tx_uuid, requestHash: relayrRequestFingerprint(record.request), chain: record.request.chain })));
+    expect(check).toThrow(/same destination transaction/);
+    records[1].status.state = 'Pending';
+    expect(check()).toEqual(records);
+    records[1].status.state = 'Success';
+    records[1].request.chain = 8453;
+    expect(check()).toEqual(records);
   });
 
   it('returns structured terminal failure state without suggesting an automatic retry', async () => {
@@ -363,33 +441,35 @@ describe('Relayr exact result binding', () => {
       abi: [{ type: 'function', name: 'nonce', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint256' }] }],
       functionName: 'nonce', result: 8n,
     });
+    const mined = { blockNumber: 10n, blockHash: `0x${'eb'.repeat(32)}` };
     const client = {
-      getTransaction: vi.fn().mockResolvedValue({ to: SAFE, input: call.data, value: 0n }),
+      getBlock: vi.fn().mockResolvedValue({ number: mined.blockNumber, hash: mined.blockHash }),
+      getTransaction: vi.fn().mockResolvedValue({ ...mined, hash: destinationHash, to: SAFE, input: call.data, value: 0n }),
       getTransactionReceipt: vi.fn(),
       request: vi.fn().mockResolvedValue(nonceResult),
     };
     client.getTransactionReceipt.mockResolvedValueOnce({
-      status: 'success', transactionHash: destinationHash,
+      ...mined, status: 'success', transactionHash: destinationHash,
       logs: [{ address: SAFE, topics: [SAFE_EXECUTION_SUCCESS_TOPIC, safeTxHash], data: `0x${'0'.repeat(64)}` }],
     });
     await expect(verifyRelayrDestinationRecords(expected, [record], () => client)).resolves.toBe(true);
 
     client.getTransactionReceipt.mockResolvedValueOnce({
-      status: 'success', transactionHash: destinationHash,
+      ...mined, status: 'success', transactionHash: destinationHash,
       logs: [{ address: SAFE, topics: [SAFE_EXECUTION_SUCCESS_TOPIC], data: safeTxHash + '0'.repeat(64) }],
     });
     await expect(verifyRelayrDestinationRecords(expected, [record], () => client)).resolves.toBe(true);
 
-    client.getTransactionReceipt.mockResolvedValueOnce({ status: 'success', transactionHash: destinationHash, logs: [] });
+    client.getTransactionReceipt.mockResolvedValueOnce({ ...mined, status: 'success', transactionHash: destinationHash, logs: [] });
     await expect(verifyRelayrDestinationRecords(expected, [record], () => client)).rejects.toThrow(/ExecutionSuccess/i);
     client.getTransactionReceipt.mockResolvedValueOnce({
-      status: 'success', transactionHash: destinationHash,
+      ...mined, status: 'success', transactionHash: destinationHash,
       logs: [{ address: SAFE, topics: [SAFE_EXECUTION_SUCCESS_TOPIC, safeTxHash], data: `0x${'0'.repeat(63)}1` }],
     });
     await expect(verifyRelayrDestinationRecords(expected, [record], () => client)).rejects.toThrow(/ExecutionSuccess/i);
 
     client.getTransactionReceipt.mockResolvedValueOnce({
-      status: 'success', transactionHash: destinationHash,
+      ...mined, status: 'success', transactionHash: destinationHash,
       logs: [{ address: SAFE, topics: [SAFE_EXECUTION_SUCCESS_TOPIC, safeTxHash], data: `0x${'0'.repeat(64)}` }],
     });
     client.request.mockResolvedValueOnce(encodeFunctionResult({
