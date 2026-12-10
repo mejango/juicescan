@@ -855,3 +855,16 @@ The production build loads 742,806 gzip bytes at startup against the existing 74
 ### Review
 
 The mounted payout review kept its 0.99 ETH minimum and required agreement before enabling Confirm & send with the optional estimate pending or unavailable. All 57 focused tests passed, including a fresh fallback after a ready estimate. Verified completion hid the wallet-step introduction and removed pending status. The production build used 742,803 gzip bytes at startup against the existing 743,000-byte limit.
+
+## Plan refinement
+
+- **Objective:** Correct aggregate payout attribution in the Juicescan project and account activity feeds alongside the payout review release.
+- **System fit:** The indexed sendPayoutsEvent identifies the caller or transaction sender. Its shared activity row can display that initiator with the paid-out total. Payout recipients require independent split evidence.
+- **Reuse and simplicity:** Keep the existing event mapper, chain explorer and address renderer. Use the payout row type to identify its actor role in the shared feed.
+- **Evidence and unknowns:** Both project and account activity currently label the aggregate event's caller as the recipient. This event supplies no recipient allocation.
+- **Verification:** Render an indexed event with distinct caller and sender and the legacy sender-only form. Assert the recipient wording is absent and the correct initiator is linked. Repeat source, production budget and hosted release checks.
+- **Resource budget:** Extend the existing attribution suite and release pull request, then use the single verified production pointer.
+
+### Review
+
+All 87 focused tests passed. The activity card linked the indexed caller, used the sender on older rows and omitted its actor line when both were missing. The production-configured build used 742,839 compressed startup bytes.

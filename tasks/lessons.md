@@ -79,3 +79,4 @@
 - Bind each Relayr progress row to its submitted request UUID. Confirm a destination from its own chain receipt and canonical block, and exercise a later destination reporting before the first. A Safe batch may include several internal actions in one outer transaction. Verify and count that outer request once.
 
 - An optional fee-return simulation can supply meaningful estimates to a payout review. Keep the ordinary action and agreement usable while the provider is silent. Retire wallet instructions once their sequence is complete.
+- In aggregate payout activity, the terminal caller or transaction sender initiated the distribution. Only a split-level record can identify a destination for allocated funds.
