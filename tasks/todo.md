@@ -838,3 +838,20 @@ Two Chromium viewports accepted clicks, keyboard input and twelve timer ticks wh
 ### Review
 
 The production build loads 742,806 gzip bytes at startup against the existing 743,000-byte ceiling. All 178 affected checkout, Relayr and recovery tests passed. The mounted checkout accepted a deliberate second purchase of the same items at the same amount, with a fresh review and its own mined transaction hash.
+
+## Plan refinement
+
+- **Objective:** Keep a payout's exact reviewed call available when its optional fee return cannot be estimated, and finish the verified receipt without a future wallet prompt.
+- **System fit:** Native payout preparation checks the limit, simulates the amount, and supplies the minimum to the reviewed call. The shared fee panel provides advisory return evidence, and the transaction sequence receives success after receipt verification.
+- **Reuse and simplicity:** Render the existing fee watcher only for a meaningful estimate and use the existing wallet-step completion flag to retire its introduction. Keep each transaction's existing agreement, simulation, and receipt proof.
+- **Evidence and unknowns:** Juicescan main b253ef1 carries the unavailable message and alternate action. The shared sequence retains its wallet introduction after completion. Check transitions for lost quotes, still-pending calls, and repeat reviews.
+- **Verification:** Exercise a mounted review with unavailable, ready and fallback results, including the transition from review to settled. Check release gates, both matching provider pins and the official Center link without submitting a wallet transaction.
+- **Resource budget:** Work from current main, use the existing monitor, sequence, release build, and directory publisher. Keep release changes to the client and its official Center pointer.
+
+- [x] Correct optional review and completed sequence transitions.
+- [ ] Verify the changes with the existing tests and release checks.
+- [ ] Publish and verify the Juicescan release and official pointer.
+
+### Review
+
+The mounted payout review kept its 0.99 ETH minimum and required agreement before enabling Confirm & send with the optional estimate pending or unavailable. All 57 focused tests passed, including a fresh fallback after a ready estimate. Verified completion hid the wallet-step introduction and removed pending status. The production build used 742,803 gzip bytes at startup against the existing 743,000-byte limit.

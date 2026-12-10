@@ -43,6 +43,12 @@ describe('confirm dialog opened before its reads land', () => {
     confirmOf(dialog).click();
     const session = await confirmed;
     expect(session.ok).toBe(true);
+    session.showStatus('Confirming onchain', 'pending');
+    expect(dialog.querySelector('.pay-confirm-sequence-intro').hidden).toBe(false);
+    session.showStatus('Confirmed in block 123', 'success');
+    expect(dialog.querySelector('.pay-confirm-sequence-intro').hidden).toBe(true);
+    expect(dialog.querySelectorAll('.pay-confirm-sequence-step.complete')).toHaveLength(2);
+    expect(dialog.querySelector('.tx-confirm-status.pending')).toBeNull();
     session.close();
   });
 
