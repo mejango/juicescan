@@ -946,7 +946,7 @@ async function addFirstItem() {
 // Read the credit once, whether the checkout presents it on its own or as an alternative to available items.
 function newCredits() {
   const standalone = [...document.querySelectorAll('.paybox-shop-credits')].map(line => line.textContent.match(/^(.+) of shop credits$/)?.[1]);
-  const combined = suggestionHeading()?.match(/^Keep (.+) in shop credit or put it toward (?:this item|these items)\.$/);
+  const combined = suggestionHeading()?.match(/^(.+) in shop credits you could put toward these:$/);
   const amounts = combined ? [...standalone, combined[1]] : standalone;
   expect(amounts.length).toBeLessThan(2);
   return amounts[0];
@@ -986,7 +986,7 @@ it('adds suggested items only on click and reviews the original payment with the
   });
   // Nothing is selected yet: the whole payment earns credits, and the 0.002 ETH already held is not new.
   await vi.waitFor(() => expect(newCredits()).toBe('0.052 ETH'));
-  expect(suggestionHeading()).toBe('Keep 0.052 ETH in shop credit or put it toward these items.');
+  expect(suggestionHeading()).toBe('0.052 ETH in shop credits you could put toward these:');
   expect(document.querySelector('.paybox-shop-credits')).toBeNull();
   expect(cart.entries()).toEqual({});
   expect(runtime.execute).not.toHaveBeenCalled();
@@ -1062,7 +1062,7 @@ it.each(['credit', 'items'])('combines the checkout alternatives when %s is veri
     expect(newCredits()).toBeUndefined();
     quote.resolve(preparedPayment);
   }
-  await vi.waitFor(() => expect(suggestionHeading()).toBe('Keep 0.01 ETH in shop credit or put it toward this item.'));
+  await vi.waitFor(() => expect(suggestionHeading()).toBe('0.01 ETH in shop credits you could put toward these:'));
   expect(suggestedLabels()).toEqual(['1 × Item 1']);
   expect([...document.querySelectorAll('.paybox-feedback .paybox-yg-label')].map(node => node.textContent)).toEqual([suggestionHeading()]);
   expect(document.querySelector('.paybox-shop-credits')).toBeNull();
@@ -1094,7 +1094,7 @@ it('adds one suggested tier, keeps the others on offer at the entered amount, th
   await vi.waitFor(() => expect(suggestedLabels()).toEqual(['1 × Item 3', '1 × Item 1']), { timeout: 5000 });
   // Only the item in the cart is charged: the two still on offer earn nothing until they are added.
   await vi.waitFor(() => expect(newCredits()).toBe('0.04 ETH'), { timeout: 5000 });
-  expect(suggestionHeading()).toBe('Keep 0.04 ETH in shop credit or put it toward these items.');
+  expect(suggestionHeading()).toBe('0.04 ETH in shop credits you could put toward these:');
   expect(document.querySelector('.paybox-amount').value).toBe('0.07');
   const stale = await suggestedAdd('1 × Item 3');
   stale.click();
@@ -1126,7 +1126,7 @@ it.each(['a manual cart edit', 'a retyped amount'])('keeps the typed amount and 
   await vi.waitFor(() => expect(suggestedLabels()).toEqual([manual ? '1 × Item 1' : '1 × Item 3']), { timeout: 5000 });
   expect(cart.entries()).toEqual(manual ? { 2: 1, 3: 1 } : { 2: 1 });
   expect(amountValue()).toBe(manual ? '0.07' : '0.05');
-  await vi.waitFor(() => expect(suggestionHeading()).toBe('Keep 0.02 ETH in shop credit or put it toward this item.'), { timeout: 5000 });
+  await vi.waitFor(() => expect(suggestionHeading()).toBe('0.02 ETH in shop credits you could put toward these:'), { timeout: 5000 });
   expect(document.querySelector('.paybox-shop-credits')).toBeNull();
   expect(runtime.execute).not.toHaveBeenCalled();
 });
@@ -1147,7 +1147,7 @@ it('offers more for the typed amount after an item is added, one is removed and 
   // 0.065 is left after the held item: two of the dearest item, and nothing more of the held one.
   await suggestedAdd('2 × Item 2');
   expect(suggestedLabels()).toEqual(['2 × Item 2']);
-  await vi.waitFor(() => expect(suggestionHeading()).toBe('Keep 0.065 ETH in shop credit or put it toward these items.'), { timeout: 5000 });
+  await vi.waitFor(() => expect(suggestionHeading()).toBe('0.065 ETH in shop credits you could put toward these:'), { timeout: 5000 });
   expect(cart.entries()).toEqual({ 1: 1 });
   (await suggestedAdd('2 × Item 2')).click();
   expect(cart.entries()).toEqual({ 1: 1, 2: 2 });

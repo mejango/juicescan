@@ -775,3 +775,18 @@ The Work Station locator query returned its Base transaction, and the decoded cr
 ### Review
 
 All 114 checkout tests passed. Controlled payment and stock reads verified both orders of arrival, including the standalone credit and offer while the other result is pending. Cart edits, amount changes and conversion quotes updated the credit and remaining items. One offered unit reads “this item” and multiple units read “these items.” The source and transaction inventory checks passed. The production startup bundle is 741,503 gzip bytes against 743,000.
+
+## Plan refinement
+
+- **Objective:** Show the exact requested introduction above available items for both one and multiple units.
+- **System fit:** The checkout already resolves credit and item availability separately. Their existing presentation callback owns this wording.
+- **Reuse and simplicity:** Keep the formatted amount and symbol and simplify the existing heading update and its private result.
+- **Evidence and unknowns:** The current payment checkout tests cover both quote arrival orders, standalone credit or offers, quantities and cart changes.
+- **Verification:** Assert the exact requested wording in those existing checks, then verify the merged build and official IPFS directory.
+- **Resource budget:** One presentation edit, the corresponding existing expectations, and the normal release pipeline.
+
+- [x] Verify checkout wording and retain standalone behavior before publishing.
+
+### Review
+
+All 114 checkout tests passed, including both quote arrival orders and single- and multi-unit offers after amount or cart changes.

@@ -69,3 +69,5 @@
 - Use the user’s exact “Same as price” wording when tier voting units inherit their price.
 
 - When an entered payment could earn shop credit or buy suggested items, put the verified alternatives together above those items. Preserve the individual messages when only one is supported. Verify both orders of arrival and recalculate the choice after the cart or amount changes.
+
+- For combined shop credit and suggested items, show the exact requested wording ending “in shop credits you could put toward these:” for every offered quantity.
