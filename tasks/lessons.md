@@ -55,3 +55,5 @@
 - Preserve app-specific payment artwork scope. The legacy orange yo-yo belongs to Juicebox Money. Apply shared receipt actions to Juicescan independently of that branding.
 
 - Match cross-client receipt feedback in the product and the preview. Use the local brand mark, use the same intrinsically sized purchase art and centered caption in the receipt and payment share sheet, group footer actions at the right, and keep “More options” usable without native share.
+
+- Match the actual outer rectangles and label centers of primary and secondary share actions. Measure anchors and buttons at 320px as well as desktop, with right alignment preserved after wrapping.

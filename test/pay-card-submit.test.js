@@ -2018,7 +2018,7 @@ it('separates verified destination value from unproven input spend and expands e
   const tx = await sentPay(954);
   runtime.parse = vi.fn(() => ({
     paidAmount: null, delivered: { token: NATIVE, decimals: 18, amount: 614030443669543n },
-    tokenCount: null, tiers: Array.from({ length: 6 }, (_, i) => ({ id: i + 1, qty: 1 })), credit: 0n, beneficiary: runtime.account,
+    tokenCount: null, tiers: Array.from({ length: 6 }, (_, i) => ({ id: i + 1, qty: i === 5 ? 2 : 1 })), credit: 0n, beneficiary: runtime.account,
   }));
   tx.onSuccess('Confirmed', done(mined([])));
   const box = receiptBox(), amount = box.querySelector('.pay-receipt-amount');
@@ -2031,6 +2031,13 @@ it('separates verified destination value from unproven input spend and expands e
   expect(amount.textContent).toBe('0.0006140… ETH');
   expect(box.querySelector('details summary').textContent).toBe('Show 2 more');
   expect(box.querySelectorAll('details .pay-receipt-name')).toHaveLength(2);
+  openDialogEl().querySelector('.pay-receipt-actions .primary:not([style])').click();
+  const sheet = document.querySelector('.share-sheet');
+  expect(sheet.querySelectorAll('.payment-preview > ul > li')).toHaveLength(4);
+  expect(sheet.querySelector('details summary').textContent).toBe('Show 2 more');
+  expect([...sheet.querySelectorAll('details .pay-receipt-name')].map(node => node.textContent)).toEqual(['Item #5', 'Item #6 × 2']);
+  const post = new URL(sheet.querySelector('.share-actions a').href);
+  expect(post.searchParams.get('text')).toContain('item #5, and 2 × item #6');
 });
 
 it('shows only that the payment is confirmed when the receipt has no verified match or its reader fails', async () => {

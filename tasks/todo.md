@@ -628,3 +628,20 @@ Checks passed on Node 26.13.1: 331 relevant unit and integration cases; final na
 The confirmed receipt and payment share sheet use the same item renderer. The receipt shows the Juicescan mark beside its heading, transaction metadata at the top left, and Done and Share payment together on the right. The post includes the verified amount and purchase when available. A gift names the other wallet as its destination without exposing its address in the post. Recovered receipts and payments without purchases show no artwork.
 
 The 304 payment, receipt-reading and Defifa tests passed. The native checkout suite passed again after adding a check for its verified item artwork. Four browser checks exercised the shipping UI at 1280px and 320px, including the brand mark, centered intrinsic artwork and captions on both surfaces, action placement, gift wording, and native and fallback sharing. Startup is 741,072 bytes gzip against the 743,000-byte budget. Distribution budget, source syntax, wallet-boundary inventory and diff checks passed.
+
+## Plan refinement
+
+- **Objective:** Give each share action the same visible width and height, with a centered label, and verify expanded six-item receipts and posts.
+- **System fit:** The share sheet owns the three anchors and buttons. Its stylesheet and gallery counterpart determine their geometry. Receipt verification supplies the six test tiers to the existing shared list renderer.
+- **Reuse and simplicity:** Use one scoped CSS rule for all share-action controls and keep the existing right-aligned wrapping group and native disclosure.
+- **Evidence and unknowns:** At e093c8f the controls have intrinsic text widths and different native line boxes. The screenshot shows the effect on Copy link. Verify actual rendered rectangles at desktop and 320px.
+- **Verification:** Compare real browser button rectangles and label alignment, check fallback actions, then test both six-item surfaces before and after expanding their last two items. Capture the rendered example.
+- **Resource budget:** Reuse the existing item and receipt browser fixtures and locked dependencies. Update the gallery stylesheet only and leave publishing to its owner.
+
+- [x] Equalize and verify action geometry in the app and gallery.
+- [x] Verify six-item receipt and post, log evidence and commit the app fix.
+
+
+### Review
+
+The three actions now share a width, touch height and centered label. The desktop preview measures 112 × 44px for each control. At 320px each measures 92 × 44px and the last control wraps against the right edge. Four production Chromium checks and two gallery checks passed. The six-item receipt and share sheet initially displayed four items. Both expanded to six with correct quantities, including two Work Stations and three DJ Decks. The post text included all six. The expanded screenshot captures fit the full action rows. The focused checkout regression and startup bundle budget also passed at 741,119 bytes gzip against 743,000.

@@ -36,6 +36,23 @@ test('a linked item uses its own collection, artwork and copyable public address
   await expect(dialog.locator('.share-caption')).toContainText('Banny Network');
   await expect(dialog.locator('.share-caption')).toContainText('ETH on Base');
   expect(await dialog.locator('.share-actions :is(a,button):visible').allTextContents()).toEqual(['Copy link', 'Post on X', 'More options']);
+  const actionBoxes = await dialog.locator('.share-actions :is(a,button):visible').evaluateAll(nodes => nodes.map(node => {
+    const bounds = node.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const label = range.getBoundingClientRect();
+    return { width: bounds.width, height: bounds.height, labelX: label.x + label.width / 2 - bounds.x - bounds.width / 2,
+      labelY: label.y + label.height / 2 - bounds.y - bounds.height / 2, right: bounds.right };
+  }));
+  for (const action of actionBoxes) {
+    expect(action.width).toBeCloseTo(actionBoxes[0].width);
+    expect(action.height).toBe(actionBoxes[0].height);
+    expect(action.height).toBeGreaterThanOrEqual(44);
+    expect(Math.abs(action.labelX)).toBeLessThan(1);
+    expect(Math.abs(action.labelY)).toBeLessThan(2);
+  }
+  const actionGroup = await dialog.locator('.share-actions').first().boundingBox();
+  expect(actionBoxes.at(-1).right).toBeCloseTo(actionGroup.x + actionGroup.width);
   await page.evaluate(() => Object.defineProperty(navigator, 'share', { configurable: true, value: undefined }));
   const more = dialog.getByRole('button', { name: 'More options' });
   await more.click();
