@@ -662,3 +662,19 @@ The three actions now share a width, touch height and centered label. The deskto
 ### Review
 
 The receipt and share sheet use one native horizontal list containing every confirmed item. The artwork has a one-pixel alpha contour and retains its proportions. Single purchases stay centered. The six-item fixture scrolled from Work Station to Lightsaber using keyboard and wheel input at 320px and 1280px. Both gallery surfaces passed the same checks, including all nine units in the post and the single-item regression. Both screenshot captures now show the strip. All 304 payment, receipt and Defifa checks passed. Startup remains below the 743,000-byte gzip budget at 741,157 bytes.
+
+## Plan refinement
+
+- **Objective:** Put a compact, visible rectangular frame directly around each purchased image in the receipt and payment share.
+- **System fit:** Both views use the purchased artwork stylesheet. The gallery mirrors this single rule and keeps the horizontal item list and caption behavior.
+- **Reuse and simplicity:** Replace the shadow filter with a one-pixel warm muted border on the image. Keep its current intrinsic sizing and padding.
+- **Evidence and unknowns:** The user selected a rectangular image boundary after inspecting transparent clothing. The six-item sample includes the suit, coat and opaque scenes.
+- **Verification:** Check computed bounds and frame on single and multi purchases at 320px and desktop. Check keyboard and wheel scrolling through the last item, and refresh the real-client captures.
+- **Resource budget:** Reuse the locked dependencies and existing browser fixtures. Limit changes to the artwork rule, lesson and verification record.
+
+- [x] Apply the chosen frame in the app and preview; verify and capture the new appearance.
+
+
+### Review
+
+The image element has a warm 1px rectangular border and zero padding. Four real-client browser checks covered receipt and payment share at desktop and 320px. The single non-square image retained its 2:1 content ratio and centered position. Both six-item strips preserved quantities and keyboard and wheel scrolling through the last image. Gallery checks passed for both sizes and the images of the Astronaut Suit and Doc Coat appear fully inside their frames in the refreshed share capture. The startup bundle passed at 741,156 bytes gzip against the 743,000-byte budget.

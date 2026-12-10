@@ -42,6 +42,7 @@
   --testnet-selected-border: var(--c-orange);
   --pill-bg: #f8d0c0;
   --pill-border: #d8a898;
+  --receipt-art-border: #b39b91;
   --focus-ring: var(--c-orange);
   --depth-bg-0: #f7cfc0;
   --depth-bg-1: #f2c0b0;
@@ -3455,7 +3456,7 @@ dialog[data-covered], dialog[data-covered]::backdrop { visibility: hidden; }
 .pay-receipt-art:not(:has(img)) { display: none; }
 .pay-receipt-art img {
   display: block; width: auto; height: auto; max-width: 100%; max-height: 140px; margin: 0 auto;
-  filter: drop-shadow(1px 0 0 var(--text)) drop-shadow(-1px 0 0 var(--text)) drop-shadow(0 1px 0 var(--text)) drop-shadow(0 -1px 0 var(--text));
+  border: 1px solid var(--receipt-art-border);
 }
 .pay-receipt-items.single .pay-receipt-art img { max-height: 220px; }
 .pay-receipt-name { margin-top: 5px; color: var(--text); font-weight: bold; }

@@ -58,4 +58,4 @@
 
 - Match the actual outer rectangles and label centers of primary and secondary share actions. Measure anchors and buttons at 320px as well as desktop, with right alignment preserved after wrapping.
 
-- Outline purchased artwork along its alpha edge. Present all confirmed items in the same keyboard-accessible horizontal row on the receipt and share sheet, and exercise both the first and last item on a narrow screen.
+- Frame each purchased image with a compact, warm rectangular border directly on the image element, with the caption outside. Present all confirmed items in the same keyboard-accessible horizontal row on the receipt and share sheet, and exercise both the first and last item on a narrow screen.
