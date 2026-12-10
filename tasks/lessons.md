@@ -57,3 +57,5 @@
 - Match cross-client receipt feedback in the product and the preview. Use the local brand mark, use the same intrinsically sized purchase art and centered caption in the receipt and payment share sheet, group footer actions at the right, and keep “More options” usable without native share.
 
 - Match the actual outer rectangles and label centers of primary and secondary share actions. Measure anchors and buttons at 320px as well as desktop, with right alignment preserved after wrapping.
+
+- Outline purchased artwork along its alpha edge. Present all confirmed items in the same keyboard-accessible horizontal row on the receipt and share sheet, and exercise both the first and last item on a narrow screen.

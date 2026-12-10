@@ -2029,13 +2029,14 @@ it('separates verified destination value from unproven input spend and expands e
   expect(amount.getAttribute('aria-expanded')).toBe('true');
   amount.click();
   expect(amount.textContent).toBe('0.0006140… ETH');
-  expect(box.querySelector('details summary').textContent).toBe('Show 2 more');
-  expect(box.querySelectorAll('details .pay-receipt-name')).toHaveLength(2);
   openDialogEl().querySelector('.pay-receipt-actions .primary:not([style])').click();
   const sheet = document.querySelector('.share-sheet');
-  expect(sheet.querySelectorAll('.payment-preview > ul > li')).toHaveLength(4);
-  expect(sheet.querySelector('details summary').textContent).toBe('Show 2 more');
-  expect([...sheet.querySelectorAll('details .pay-receipt-name')].map(node => node.textContent)).toEqual(['Item #5', 'Item #6 × 2']);
+  for (const panel of [box, sheet]) {
+    const list = panel.querySelector('ul[aria-label="Purchased items"]');
+    expect(list.tabIndex).toBe(0);
+    expect(list.children).toHaveLength(6);
+    expect(list.lastElementChild.textContent).toBe('Item #6 × 2');
+  }
   const post = new URL(sheet.querySelector('.share-actions a').href);
   expect(post.searchParams.get('text')).toContain('item #5, and 2 × item #6');
 });

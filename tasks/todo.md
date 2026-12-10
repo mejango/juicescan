@@ -645,3 +645,20 @@ The 304 payment, receipt-reading and Defifa tests passed. The native checkout su
 ### Review
 
 The three actions now share a width, touch height and centered label. The desktop preview measures 112 × 44px for each control. At 320px each measures 92 × 44px and the last control wraps against the right edge. Four production Chromium checks and two gallery checks passed. The six-item receipt and share sheet initially displayed four items. Both expanded to six with correct quantities, including two Work Stations and three DJ Decks. The post text included all six. The expanded screenshot captures fit the full action rows. The focused checkout regression and startup bundle budget also passed at 741,119 bytes gzip against 743,000.
+
+## Plan refinement
+
+- **Objective:** Present every confirmed purchase in one horizontal strip on the receipt and share preview, with a thin outline around each artwork silhouette and its quantity below.
+- **System fit:** The confirmed receipt and payment share sheet consume the shared item renderer. The gallery mirrors that renderer using its sample basket. Receipt evidence, text and share actions remain owned by their existing modules.
+- **Reuse and simplicity:** Replace the cutoff and disclosure with one native, keyboard-focusable list. Scope an alpha-aware CSS filter to the images and reserve a little space for their outlines.
+- **Evidence and unknowns:** At a0e1876 the two-column grid overflows into a disclosure after four items. Original Banny backgrounds and transparent clothing provide distinct tests for the outline.
+- **Verification:** Check all six items and quantities in both surfaces, native keyboard and horizontal scrolling at desktop and 320px, single-item centering, original image proportions and unclipped outlines. Recreate the two sample captures and run the bundle budget and checkout regression.
+- **Resource budget:** Reuse the shared receipt renderer, gallery fixture and existing browser harness with local sample assets and dependencies. Commit only Juicescan production changes.
+
+- [x] Update both renderers and the focused receipt regression.
+- [x] Verify both surfaces and recapture the previews.
+
+
+### Review
+
+The receipt and share sheet use one native horizontal list containing every confirmed item. The artwork has a one-pixel alpha contour and retains its proportions. Single purchases stay centered. The six-item fixture scrolled from Work Station to Lightsaber using keyboard and wheel input at 320px and 1280px. Both gallery surfaces passed the same checks, including all nine units in the post and the single-item regression. Both screenshot captures now show the strip. All 304 payment, receipt and Defifa checks passed. Startup remains below the 743,000-byte gzip budget at 741,157 bytes.

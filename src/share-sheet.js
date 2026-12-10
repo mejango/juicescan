@@ -70,19 +70,11 @@ export function openShareSheet({ heading, url, copyPost, project, name, detail, 
 }
 
 export function receiptItemsView(items, renderMedia) {
-  const fragment = document.createDocumentFragment();
-  if (!items.length) return fragment;
-  let list = el('ul', 'pay-receipt-items' + (items.length === 1 ? ' single' : ''));
-  fragment.append(list);
-  items.forEach((item, index) => {
-    if (index === 4) {
-      const more = el('details', 'pay-receipt-more');
-      const summary = el('summary');
-      summary.textContent = 'Show ' + (items.length - index) + ' more';
-      list = el('ul', 'pay-receipt-items');
-      more.append(summary, list);
-      fragment.append(more);
-    }
+  if (!items.length) return document.createDocumentFragment();
+  const list = el('ul', 'pay-receipt-items' + (items.length === 1 ? ' single' : ''));
+  list.setAttribute('aria-label', 'Purchased items');
+  if (items.length > 1) list.tabIndex = 0;
+  items.forEach(item => {
     const row = el('li', 'pay-receipt-item');
     if (item.image && renderMedia) {
       const art = el('span', 'pay-receipt-art');
@@ -94,7 +86,7 @@ export function receiptItemsView(items, renderMedia) {
     row.append(caption);
     list.append(row);
   });
-  return fragment;
+  return list;
 }
 
 function shareItemName({ name, quantity }) {
