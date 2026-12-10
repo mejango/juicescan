@@ -743,3 +743,18 @@ The full production-configured check passed with 3,107 unit tests, 164 browser c
 ### Review
 
 Both a plain payment and a purchase of tier 5 reproduced the unwanted advisory before the eligibility change. All three confirmation tests now pass, including held-fee processing. Each asserts the reviewed calldata against the encoded terminal call.
+
+## Plan refinement
+
+- **Objective:** Show “Follows price” in Item Info only for a verified price-based voting rule; retain explicit counts, zero, and unavailable values.
+- **System fit:** The ordinary tier store supplies effective voting units but leaves the mode out of tier flags. The original AddTier log contains useVotingUnits. Bendystraw's addNftTierEvents can locate the transaction for the exact chain, project, collection and tier.
+- **Reuse and simplicity:** Resolve the creation receipt on opening the detail for an ambiguous count, using the existing indexer, public client and generated event ABI. Preserve the onchain numeric fallback when provenance cannot be verified.
+- **Evidence and unknowns:** Work Station's Base creation transaction is indexed at 0x604503a103240afe381534db5a5f7264a1ea7862cafec1c253a58d1efa0e89a3. A custom count can equal its price; numbers alone do not prove the selected rule.
+- **Verification:** Exercise the normal item detail entry with matching and unrelated receipts, inherited, custom equal to price, explicit zero and unavailable values. Confirm the live Work Station event, focused tests, source syntax and the startup budget.
+- **Resource budget:** One optional read of the indexed transaction locator and its onchain receipt while opening an affected item. No bulk history scan, transaction or new dependency.
+
+- [x] Show the verified voting rule and exercise item detail provenance.
+
+### Review
+
+The Work Station locator query returned its Base transaction, and the decoded creation event matched the collection, tier 5, its price and useVotingUnits=false. The item detail displays “Follows price” only after reading that evidence. Custom units equal to price, explicit zero, unrelated events and unavailable provenance retained the correct numeric or unknown result. All 26 item detail and inventory tests passed. Source syntax and wallet-boundary inventory checks passed. Startup is 741,376 gzip bytes against 743,000.

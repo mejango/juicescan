@@ -63,3 +63,5 @@
 - A pre-sign reviewer can ask the signer what they meant to do. Determine execution routes, contracts and signed fields from verifiable evidence, and label missing evidence. Phrase interview questions in the signer’s own terms without supplying possible answers from the transaction.
 
 - The payment review, including item checkout, should show what the payer sends and receives. Fee-return estimates and their alternate submit buttons belong to fee-bearing administrative or redemption actions.
+
+- Name the price-based voting rule from the matched AddTier creation flag. A custom count can equal price or zero, and an unknown count must stay unknown.
