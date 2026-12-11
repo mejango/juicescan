@@ -938,3 +938,15 @@ Review: All 120 mounted payment tests passed. Chromium checked the desktop activ
 - [ ] Implement, verify and release inline treasury sections.
 
 Review: Two mounted regressions verified Ethereum and Base with distinct project IDs, rates, recipients and owners, the Base action modals, a failed sibling, and a compact single-chain view. All 41 focused tests passed; startup size is 739,651 bytes compressed.
+
+## Plan refinement
+
+- **Objective:** Give the chain heading, limit and payout recipient table more room on phone and desktop.
+- **System fit:** The Funds renderer supplies independent chain sections and actions. Only the presentation of verified readings changes.
+- **Reuse and simplicity:** Use the existing heading and recipient table selectors.
+- **Evidence and unknowns:** The released stylesheet specifies 6px below the chain and 4px before the table. Check geometry using the live SOS project.
+- **Verification:** Measure 8px and 16px gaps in Chromium at 390px and 1280px, run treasury tests and CI, then check the published stylesheet and Center link.
+- **Resource budget:** Keep the patch in CSS and reuse the dual-pin release and browser checks.
+- [ ] Verify and release the more spacious rows.
+
+Review: Verified 8px from heading to limit on all eight rows and 16px before the Ethereum and Base recipient tables in Chromium at 390px and 1280px. Treasury action regressions and production bundle limits passed.

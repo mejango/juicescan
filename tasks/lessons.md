@@ -90,3 +90,5 @@
 - Show reserved-recipient editing only when the displayed ruleset reserves tokens. A positive rate with no recipients still needs a way to add its first recipient. Test both the Rulesets view and its Owner shortcut.
 
 - A chain name drawn beside a treasury action must be the chain used for that action's project ID, accounting token, rules, recipients and authority. Verify a sibling with a different project ID and owner.
+
+- Keep a little space between the chain heading, limit and payout table. Check the rendered gaps on a narrow screen as well as desktop.
