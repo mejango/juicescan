@@ -84,3 +84,7 @@
 - Verify cash-out rules for the chain and holder. A 100% treasury cash-out tax can explain a failed estimate only after accounting for the active hook, including registered bridge holders and independently configured cash-out delegates.
 
 - When displaying or editing a project permission, first resolve the project NFT owner on that deployment. Include only that account’s project and wildcard grants. Keep peers separate across ownership transfers and report read failures as unknown.
+
+- Keep selected NFTs next to the verified token return, before any remaining-credit Add choices. Show “and” only for an available, positive token quote and a ready selection. Measure desktop activity against the active tab’s contents so a tall tab can both grow and shrink the history.
+
+- Show reserved-recipient editing only when the displayed ruleset reserves tokens. A positive rate with no recipients still needs a way to add its first recipient. Test both the Rulesets view and its Owner shortcut.

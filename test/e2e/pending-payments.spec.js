@@ -20,7 +20,7 @@ let harness;
 function harnessSource() {
   if (!harness) harness = esbuild.build({
     stdin: {
-      contents: `import { activityRowFromEvent, renderActivityRow, renderActivityCard } from './src/discover.js';
+      contents: `import { activityRowFromEvent, renderActivityRow, renderActivityCard, fitProjectActivity } from './src/discover.js';
         window.__renderActivityEvent = function (event) {
           const project = { id: 7, chainId: 8453, tokenSymbol: 'JBX' };
           const feed = document.querySelector('.activity-head').parentElement.appendChild(document.createElement('div'));
@@ -44,7 +44,7 @@ function harnessSource() {
             left.appendChild(activity);
             const overview = document.createElement('div'); overview.className = 'detail-card';
             const title = document.createElement('h2'); title.className = 'detail-card-title'; title.textContent = 'Overview';
-            overview.appendChild(title); right.appendChild(overview);
+            overview.appendChild(title); right.appendChild(overview); fitProjectActivity(activity, overview);
           }
           columns.append(left, right); detail.appendChild(columns); content.appendChild(detail);
           document.querySelector('main').replaceChildren(content);
@@ -198,4 +198,29 @@ test('a gifted payment links the payer and token recipient in a compact, wrappin
   const dimensions = await attribution.evaluate(node => ({ visible: node.clientWidth, total: node.scrollWidth }));
   expect(dimensions.total).toBeLessThanOrEqual(dimensions.visible + 1);
   await expect(page.locator('.activity-grouped-memo')).toContainText('A gift');
+});
+
+
+test('desktop activity uses the active tab height and keeps a short history compact', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'The two-column desktop layout uses the adjacent tab height.');
+  await openPendingActivity(page);
+  const feed = page.locator('.activity-head + div').first();
+  await expect(feed).toHaveClass(/activity-empty/);
+  const details = page.locator('.project-detail-right .detail-card').first();
+  await feed.evaluate(el => {
+    el.className = 'activity-feed';
+    el.replaceChildren(...Array.from({ length: 90 }, () => {
+      const row = document.createElement('div');
+      row.className = 'activity-row'; row.textContent = 'Payment'; return row;
+    }));
+  });
+  const height = () => feed.evaluate(el => el.clientHeight);
+  await expect.poll(height).toBe(780);
+  await details.evaluate(el => { el.style.minHeight = '1800px'; });
+  await expect.poll(height).toBeGreaterThan(850);
+  expect(await feed.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await details.evaluate(el => { el.style.minHeight = ''; });
+  await expect.poll(height).toBe(780);
+  await feed.evaluate(el => el.replaceChildren(el.firstElementChild));
+  await expect.poll(height).toBeLessThan(100);
 });
