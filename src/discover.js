@@ -12100,7 +12100,7 @@ export function projectSafeQueueChains(chains) {
 function fetchOwnersPerChain(project) {
   var chains = projectChains(project);
   return Promise.all(chains.map(function (c) {
-    return read(c.id, 'JBProjects', ownerOfAbi, 'ownerOf', [pidOn(project, c.id)])
+    return readProjectOwner(c.id, pidOn(project, c.id))
       .then(function (o) { return { chainId: c.id, projectId: c.projectId, name: c.name, owner: o }; })
       .catch(function () { return { chainId: c.id, projectId: c.projectId, name: c.name, owner: null }; });
   })).then(function (rows) {
@@ -17431,7 +17431,7 @@ function renderAccountCard(project) {
       return chains.map(function (c) { return { c: c, owner: byChain[c.id] || null }; });
     })
     : Promise.all(chains.map(function (c) {
-      return read(c.id, 'JBProjects', ownerOfAbi, 'ownerOf', [pidOn(project, c.id)])
+      return readProjectOwner(c.id, pidOn(project, c.id))
         .then(function (owner) { return { c: c, owner: owner }; })
         .catch(function () { return { c: c, owner: null }; });
     }));
@@ -19287,78 +19287,14 @@ function renderPowerCard(project, titleText, introText, actions) {
   return card;
 }
 
-// Every operator the project has authorized, deduped across chains. Source is bendystraw (no onchain way to
-// ENUMERATE operators — only to check a known one), so an empty result means "nothing indexed", not "nobody".
-// Covers BOTH scopes: grants on this project, and the owner's wildcard (projectId 0) grants, which apply here
-// too. Stale empty grants (permissions cleared but row kept) are dropped.
-async function fetchPermissionOperators(project) {
-  var deployments = projectDeployments(project);
-  if (!deployments.length) return [];
-  var authority = projectAuthorityAddress(project);
-  var scoped = deployments.map(function (deployment) {
-    return fetchBendystrawCollectionPages(BENDYSTRAW_PERMISSION_HOLDERS_QUERY, 'permissionHolders', {
-      projectId: deployment.projectId, chainId: deployment.chainId, version: BENDYSTRAW_VERSION,
-    }, 250).then(function (page) { return { wildcard: false, items: page.items || [] }; });
-  });
-  // Without a resolved authority there's no grantor to scope the wildcard query to, so skip it rather than
-  // pulling every account's wildcards on the chain.
-  var wild = !authority ? [] : deployments.map(function (deployment) {
-    return fetchBendystrawCollectionPages(BENDYSTRAW_WILDCARD_PERMISSION_HOLDERS_QUERY, 'permissionHolders', {
-      account: authority, chainId: deployment.chainId, version: BENDYSTRAW_VERSION,
-    }, 250).then(function (page) { return { wildcard: true, items: page.items || [] }; })
-      .catch(function () { return { wildcard: true, items: [] }; });
-  });
-  var pages = await Promise.all(scoped.concat(wild));
-  var items = [];
-  pages.forEach(function (page) {
-    page.items.forEach(function (it) { items.push(Object.assign({}, it, { wildcard: page.wildcard })); });
-  });
-  return groupPermissionHolders(items, authority, projectChainIds(project).map(Number));
+function readProjectOwner(chainId, projectId) {
+  return read(chainId, 'JBProjects', ownerOfAbi, 'ownerOf', [BigInt(projectId)]);
 }
 
-// Fold indexed permissionHolder rows into one entry per (operator, scope). Two rules the raw rows don't carry:
-//
-//   live — permissions are keyed by (operator, GRANTOR, project) and only bite while the grantor is still the
-//          project's authority. A grant written by a former owner survives the transfer as a row that confers
-//          nothing, so it's flagged rather than listed as a live authorization.
-//   byChain — the granted set is PER CHAIN. Collapsing to a union claims powers the operator may hold on only
-//          one chain, so the per-chain sets are kept and `differs` marks any operator whose grant isn't uniform
-//          across every chain the project is deployed on.
-//
-// Project-scoped and wildcard (projectId 0) grants stay SEPARATE entries: they're distinct grants with
-// different blast radius, and editing one is a different write from editing the other.
-export function groupPermissionHolders(items, authority, chainIds) {
-  var byKey = {}, order = [];
-  (items || []).forEach(function (it) {
-    var perms = (it.permissions || []).map(Number).filter(function (n) { return n > 0; });
-    if (!perms.length) return; // stale/cleared grant — the operator holds nothing
-    var op = (it.operator || '').toLowerCase(); if (!op) return;
-    var wildcard = !!it.wildcard;
-    var key = op + '|' + (wildcard ? 'w' : 'p');
-    var g = byKey[key];
-    if (!g) { g = byKey[key] = { operator: it.operator, account: it.account, isRevnetOperator: false, live: false, wildcard: wildcard, chains: [], byChain: {}, union: {} }; order.push(g); }
-    var cid = Number(it.chainId);
-    g.isRevnetOperator = g.isRevnetOperator || !!it.isRevnetOperator;
-    g.live = g.live || !authority || sameAddr(it.account, authority);
-    if (g.chains.indexOf(cid) === -1) g.chains.push(cid);
-    var set = g.byChain[cid] || (g.byChain[cid] = {});
-    perms.forEach(function (n) { set[n] = true; g.union[n] = true; });
-  });
-  var allChains = (chainIds && chainIds.length) ? chainIds.map(Number) : null;
-  return order.map(function (g) {
-    g.permsUnion = Object.keys(g.union).map(Number).sort(function (a, b) { return a - b; });
-    g.chains.sort(function (a, b) { return chainOrderIndex(a) - chainOrderIndex(b); });
-    Object.keys(g.byChain).forEach(function (cid) {
-      g.byChain[cid] = Object.keys(g.byChain[cid]).map(Number).sort(function (a, b) { return a - b; });
-    });
-    // Uniform means: granted on every chain the project lives on, with the same set each time.
-    var expected = allChains || g.chains;
-    g.differs = expected.some(function (cid) {
-      var set = g.byChain[cid];
-      return !set || set.length !== g.permsUnion.length;
-    });
-    return g;
-  });
+function readPermissionPage(account, chainId, projectId) {
+  return fetchBendystrawCollectionPages(BENDYSTRAW_PROJECT_HANDLE_OPERATOR_QUERY, 'permissionHolders', {
+    account: account, chainId: chainId, projectId: projectId, version: BENDYSTRAW_VERSION,
+  }, 250);
 }
 
 // The ids an operator holds on one chain — the honest seed for an edit that writes that chain.
@@ -19370,98 +19306,13 @@ export function permissionIdsOnChain(grant, chainId) {
 // powers (the default revnet set + any 721 powers granted at deploy) — the operator role is set on the revnet
 // itself, not via setPermissionsFor here. Custom → the owner can add operators and add/revoke their permissions.
 function renderPermissionsCard(project) {
-  var isRev = project.isRevnet;
-  var card = el('div', 'detail-card');
-  var title = el('div', 'detail-card-title'); title.textContent = 'Permissions'; card.appendChild(title);
-  var authorityLabel = isRev ? 'Revnet operator' : 'Project owner';
-  var authority = projectAuthorityAddress(project);
-  var chainIds = projectChainIds(project).map(Number);
-  var intro = el('div', 'detail-card-body backoffice-intro');
-  intro.textContent = isRev
-    ? 'Every account that can act on this revnet, and what each one can do. The revnet operator’s powers come with the role (the default revnet powers plus any NFT powers granted when the revnet was deployed).'
-    : 'Every account that can act on this project, and what each one can do, this is where shop managers get their power to add, mint, or reprice items. The project owner can grant or revoke an operator’s permissions at any time.';
-  card.appendChild(intro);
-
-  // The owner never appears in the indexed grants: JBPermissioned._requirePermissionFrom passes on
-  // `sender == account` before consulting JBPermissions at all, so the most powerful account on the
-  // project holds every power with no grant to index. Listing delegates alone under-reports who can act.
-  var ownerRow = el('div', 'powers-row');
-  var ownerHead = el('div', 'powers-head');
-  var ownerLab = el('span', 'powers-label');
-  if (authority) ownerLab.appendChild(addressNode(authority, project.chainId));
-  else ownerLab.textContent = 'Not resolved';
-  ownerHead.appendChild(ownerLab);
-  var ownerChip = el('span', 'powers-state on'); ownerChip.textContent = authorityLabel; ownerHead.appendChild(ownerChip);
-  ownerRow.appendChild(ownerHead);
-  var ownerDesc = el('div', 'powers-desc');
-  ownerDesc.textContent = 'Every power. The ' + authorityLabel.toLowerCase() + ' acts directly and never needs a grant, so it holds all of the permissions below on every chain.';
-  ownerRow.appendChild(ownerDesc);
-  card.appendChild(ownerRow);
-
-  var body = el('div'); body.appendChild(skel('100%', '40px')); card.appendChild(body);
-
-  fetchPermissionOperators(project).then(function (ops) {
-    body.innerHTML = '';
-    if (!ops.length) {
-      var empty = el('div', 'powers-desc');
-      empty.textContent = 'No other accounts have been granted permissions, according to the indexer. '
-        + 'Grants are read from the index, so one made very recently may not appear yet.';
-      body.appendChild(empty);
-    } else {
-      ops.forEach(function (g) {
-        var row = el('div', 'powers-row');
-        var head = el('div', 'powers-head');
-        var lab = el('span', 'powers-label'); lab.appendChild(addressNode(g.operator, project.chainId)); head.appendChild(lab);
-        if (g.isRevnetOperator) { var b = el('span', 'powers-state on'); b.textContent = 'Revnet operator'; head.appendChild(b); }
-        if (g.wildcard) {
-          var wc = el('span', 'powers-state'); wc.textContent = 'All projects';
-          wc.title = 'Granted on project 0: the wildcard scope. This applies to EVERY project ' + truncAddr(g.account) + ' owns, not just this one.';
-          head.appendChild(wc);
-        }
-        if (g.differs && chainIds.length > 1) {
-          var df = el('span', 'powers-state'); df.textContent = 'Differs by chain';
-          df.title = 'This operator does not hold the same powers on every chain, see the chain badges below.';
-          head.appendChild(df);
-        }
-        if (!g.live) {
-          var dead = el('span', 'powers-state'); dead.textContent = 'Inactive';
-          dead.title = 'Granted by ' + truncAddr(g.account) + ', who is no longer the ' + authorityLabel.toLowerCase() + ', these powers confer nothing. Re-grant them to make them effective.';
-          head.appendChild(dead);
-        }
-        row.appendChild(head);
-        var list = el('div', 'perm-list');
-        g.permsUnion.forEach(function (id) {
-          var it = el('div', 'perm-list-item');
-          var nm = el('span', 'perm-list-name'); nm.textContent = permissionLabel(id); it.appendChild(nm);
-          var ds = el('span', 'perm-list-desc'); ds.textContent = permissionDesc(id); it.appendChild(ds);
-          // Which chains actually carry this id. A union with no per-chain breakdown reads as
-          // "everywhere" for a power the operator may hold on exactly one chain.
-          if (chainIds.length > 1) {
-            var on = el('span', 'perm-list-chains'); on.title = 'Granted on';
-            g.chains.forEach(function (cid) {
-              if (permissionIdsOnChain(g, cid).indexOf(id) === -1) return;
-              on.appendChild(chainLogo(cid, chainNameOf(cid)));
-            });
-            it.appendChild(on);
-          }
-          list.appendChild(it);
-        });
-        row.appendChild(list);
-        if (!isRev) {
-          var act = el('button', 'operator-cta powers-act'); act.textContent = 'Edit permissions';
-          act.addEventListener('click', function (e) { e.preventDefault(); openSetPermissionsModal(project, g); });
-          row.appendChild(act);
-        }
-        body.appendChild(row);
-      });
-    }
-    if (!isRev) {
-      var add = el('button', 'operator-cta powers-act'); add.textContent = '+ Add operator'; add.style.display = 'inline-block'; add.style.marginTop = '12px';
-      add.addEventListener('click', function (e) { e.preventDefault(); openSetPermissionsModal(project, null); });
-      body.appendChild(add);
-    }
-  }).catch(function () { body.innerHTML = ''; body.textContent = 'Could not read permissions.'; });
-  return card;
+  var slot = el('div'); slot.appendChild(skel('100%', '40px'));
+  import('./project-permissions.js').then(function (mod) {
+    slot.replaceChildren(mod.renderPermissionsCard(project, { deployments: projectDeployments(project),
+      readProjectOwner, readPermissionPage, isRevOwner: (cid, owner) => sameAddr(getAddress('REVOwner', cid), owner), isLiveRevnetOperator,
+      el, skel, addressNode, chainLogo, chainNameOf, openSetPermissionsModal, permissionLabel, permissionDesc, permissionIdsOnChain, truncAddr }));
+  }).catch(function () { slot.textContent = CHUNK_FAILED_TEXT + ' '; slot.appendChild(chunkReloadButton()); });
+  return slot;
 }
 
 // Grant/revoke an operator's permissions via JBPermissions.setPermissionsFor. setPermissionsFor REPLACES the
@@ -19469,8 +19320,9 @@ function renderPermissionsCard(project) {
 // type — Safe → proposed per chain; EOA → one relayr payment — via runAuthorityActionAcrossChains.
 function openSetPermissionsModal(project, grant, presetIds) {
   var authorityLabel = (projectAuthorityLabel(project) || 'Project owner').toLowerCase();
-  var account = projectAuthorityAddress(project); // the grantor — for a custom project this is the owner
+  var account = grant ? grant.account : projectAuthorityAddress(project);
   var allChains = (project.chains && project.chains.length) ? project.chains : [{ id: project.chainId, name: chainNameOf(project.chainId) }];
+  if (grant) allChains = allChains.filter(function (c) { return grant.chains.includes(Number(c.id)); });
   var editing = !!(grant && grant.operator);
   var existingOperator = editing ? grant.operator : null;
   var wildcard = !!(grant && grant.wildcard);
@@ -19478,7 +19330,7 @@ function openSetPermissionsModal(project, grant, presetIds) {
   // chain silently widens the grant wherever it was narrower, so a non-uniform operator starts scoped to one
   // chain, seeded from what that chain actually holds.
   var perChain = editing && grant.differs && allChains.length > 1;
-  var seedChain = perChain ? project.chainId : null;
+  var seedChain = perChain ? Number(allChains[0].id) : null;
   var seedIdsFor = function (cid) {
     if (!editing) return presetIds || [];
     return cid == null ? grant.permsUnion : permissionIdsOnChain(grant, cid);
@@ -19588,6 +19440,12 @@ function openSetPermissionsModal(project, grant, presetIds) {
     (async function () {
       var selected = allChains.filter(function (c) { return chainSelected[c.id] !== false; });
       if (!selected.length) { setStatus('Select at least one chain', 'error'); busy = false; return; }
+      try {
+        await Promise.all(selected.map(async function (chain) {
+          var owner = await readProjectOwner(chain.id, pidOn(project, chain.id));
+          if (!sameAddr(owner, account)) throw new Error('The project owner changed on ' + chainNameOf(chain.id) + '. Reopen Permissions to review the current grant.');
+        }));
+      } catch (err) { busy = false; setStatus(errMessage(err, 'Could not verify the project owner.'), 'error'); return; }
       var buildCall = function (cid) {
         var to = getAddress('JBPermissions', cid);
         if (!to) throw new Error('No JBPermissions on ' + chainNameOf(cid));
@@ -23015,18 +22873,7 @@ var BENDYSTRAW_SUCKER_GROUP_STATS_QUERY = 'query($ids: [String], $limit: Int!) {
 // consistent isRevnetOperator marker. Live REVOwner.isOperatorOf checks still decide the one trusted candidate.
 export var BENDYSTRAW_PROJECT_HANDLE_OPERATOR_QUERY = 'query($account: String!, $chainId: Int!, $projectId: Int!, $version: Int!, $limit: Int!, $offset: Int!) { '
   + 'permissionHolders(where: { account: $account, chainId: $chainId, projectId: $projectId, version: $version }, limit: $limit, offset: $offset) { '
-  + 'totalCount items { operator permissions } } }';
-// Every operator that holds permissions on this project, across all chains (drives the Permissions card).
-var BENDYSTRAW_PERMISSION_HOLDERS_QUERY = 'query($projectId: Int!, $chainId: Int!, $version: Int!, $limit: Int!, $offset: Int!) { '
-  + 'permissionHolders(where: { projectId: $projectId, version: $version, chainId: $chainId }, limit: $limit, offset: $offset) { '
-  + 'items { chainId account operator permissions isRevnetOperator } totalCount } }';
-// JBPermissions.WILDCARD_PROJECT_ID (0) grants act on EVERY project the account owns, and `hasPermission`
-// honors them (includeWildcardProjectId: true). They carry projectId 0, so a project-scoped query never sees
-// them — an operator holding ROOT this way controls the project while appearing nowhere. Scoped to the
-// project's own authority as the grantor: other accounts' wildcards confer nothing here.
-var BENDYSTRAW_WILDCARD_PERMISSION_HOLDERS_QUERY = 'query($account: String!, $chainId: Int!, $version: Int!, $limit: Int!, $offset: Int!) { '
-  + 'permissionHolders(where: { projectId: 0, version: $version, chainId: $chainId, account: $account }, limit: $limit, offset: $offset) { '
-  + 'items { chainId account operator permissions isRevnetOperator } totalCount } }';
+  + 'totalCount items { chainId projectId account operator permissions } } }';
 var BENDYSTRAW_PROJECT_PAYERS_QUERY = 'query($projectId: Int!, $chainId: Int!, $version: Int!, $limit: Int!, $offset: Int!) { '
   + 'projectPayers(where: { projectId: $projectId, version: $version, chainId: $chainId }, '
   + 'orderBy: "totalFacilitatedUsd", orderDirection: "desc", limit: $limit, offset: $offset) { '
