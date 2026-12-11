@@ -24357,7 +24357,7 @@ function renderOverviewHolders(project) {
   fetchOwnersDistribution(project).then(function (data) {
     if (!card.isConnected) return;
     if (!data.participants.length || data.totalBalance === 0n) { card.remove(); return; }
-    body.replaceChildren(renderOwnersPieChart(data.participants, data.totalBalance, data.totalSupply, project.tokenSymbol || 'token'));
+    body.replaceChildren(renderOwnersPieChart(data.participants, data.totalBalance, data.totalSupply, project.tokenSymbol || 'token', project.isRevnet));
   }).catch(function () { card.remove(); });
   return card;
 }
@@ -24366,7 +24366,7 @@ function renderOwnersAll(project) {
   var wrap = el('div');
   var sym = project.tokenSymbol || 'token';
   var desc = el('div', 'detail-card-body owners-intro');
-  desc.textContent = sym + ' owners paid in, received splits, received auto-issuance, or got them second-hand.';
+  desc.textContent = sym + (project.isRevnet ? ' owners' : ' holders') + ' paid in, received splits, received auto-issuance, or got them second-hand.';
   wrap.appendChild(desc);
   var body = el('div', 'owners-load');
   body.appendChild(skelOwnersDistribution());
@@ -24382,7 +24382,7 @@ function renderOwnersAll(project) {
       return;
     }
     body.className = 'owners-distribution';
-    body.appendChild(renderOwnersPieChart(data.participants, data.totalBalance, data.totalSupply, sym));
+    body.appendChild(renderOwnersPieChart(data.participants, data.totalBalance, data.totalSupply, sym, project.isRevnet));
     body.appendChild(renderOwnersTable(data.participants, data.totalSupply, sym));
     if (data.totalSupply == null) {
       var supplyNote = el('div', 'owners-footnote');
@@ -24885,7 +24885,8 @@ function renderSplitHookCard(project) {
   return host;
 }
 
-function renderOwnersPieChart(participants, totalBalance, totalSupply, sym) {
+// Revnet holders are "owners"; every other project's are "holders".
+function renderOwnersPieChart(participants, totalBalance, totalSupply, sym, isRevnet) {
   var panel = el('div', 'owners-chart-panel');
   var svgNS = 'http://www.w3.org/2000/svg';
   var svg = document.createElementNS(svgNS, 'svg');
@@ -24931,7 +24932,7 @@ function renderOwnersPieChart(participants, totalBalance, totalSupply, sym) {
   centerB.setAttribute('x', String(cx));
   centerB.setAttribute('y', '132');
   centerB.setAttribute('class', 'owners-pie-center owners-pie-center-sub');
-  centerB.textContent = participants.length === 1 ? 'owner' : 'owners';
+  centerB.textContent = (isRevnet ? 'owner' : 'holder') + (participants.length === 1 ? '' : 's');
   svg.appendChild(centerB);
 
   panel.appendChild(svg);
