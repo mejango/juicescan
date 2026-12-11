@@ -27882,7 +27882,11 @@ export function opsActionsRow(project, opts) {
   [
     // Which modal opens depends on the NFT inventory read, so the button itself answers the click meanwhile.
     ['Cash out', function (button) { return busyWhile(button, 'Loading…', async function () {
-      var shop; try { shop = await fetchProjectTiers(project).then(afterDefifaActions); } catch (error) { var message = el('div', 'modal-body'); message.textContent = errMessage(error); if (error && error.chunkFailed) { message.appendChild(document.createTextNode(' ')); message.appendChild(chunkReloadButton()); } openModal('Could not verify NFT protocol', message); return; }
+      var shop;
+      try {
+        var identity = await readProjectNftIdentity(clientFor(project.chainId), { chainId: Number(project.chainId), projectId: pidOn(project, project.chainId), isRevnet: !!project.isRevnet });
+        if (isNativeInventory(identity)) shop = await fetchProjectTiers(project).then(afterDefifaActions);
+      } catch (error) { var message = el('div', 'modal-body'); message.textContent = errMessage(error); if (error && error.chunkFailed) { message.appendChild(document.createTextNode(' ')); message.appendChild(chunkReloadButton()); } openModal('Could not verify NFT protocol', message); return; }
       if (isNativeInventory(shop)) { openModal('Defifa NFT actions', renderDefifaActionsForProject(project, shop, { mode: 'holdings' })); return; }
       var h = {}; var content = buildCashOutModal(project, function () { if (h.close) h.close(); }); h.close = openModal('Cash out', content).close;
     }); }],
@@ -27911,73 +27915,13 @@ function renderOpsActions(project) {
   return card;
 }
 
-// Per chain: the connected wallet's token balance, its cash out value (reclaimable ETH), and its max
-// loan (borrowable ETH against that balance via REVLoans). Null fields where unavailable on a chain.
-function fetchYouPosition(project) {
-  var acct = getEffectiveAccount();
-  // Home-chain tax is only the FALLBACK — each chain's own current ruleset is read below, since
-  // rulesets can diverge across chains (approval hooks, drift, per-chain queues).
-  var homeTaxRate = Number(project.metadata && project.metadata.cashOutTaxRate || 0);
-  var chains = (project.chains && project.chains.length) ? project.chains : [{ id: project.chainId, name: chainNameOf(project.chainId) }];
-  return Promise.all(chains.map(function (chain) {
-    var cid = chain.id;
-    var pid = pidOn(project, cid);
-    if (!acct) return Promise.resolve({ id: cid, name: chain.name, balance: null, cashout: null, maxLoan: null });
-    var terminal = getAddress('JBMultiTerminal', cid);
-    var revLoans = getAddress('REVLoans', cid);
-    return Promise.all([
-      readUserBalance(project, cid),
-      // The contract's cash out denominator: total supply plus pending reserved tokens.
-      controllerRead(cid, pid, totalSupplyWithReservedAbi, 'totalTokenSupplyWithReservedTokensOf', [pid]).catch(function () { return null; }),
-      // The terminal's surplus is held in its accounting token (USDC/ETH), not necessarily native ETH.
-      terminal ? resolveAcctToken(cid, pid).catch(function () { return null; }) : Promise.resolve(null),
-      // Unclaimed credits — the rest of the balance is claimed ERC-20. Drives the "Credits"/"ERC-20s" subtext.
-      read(cid, 'JBTokens', creditBalanceOfAbi, 'creditBalanceOf', [acct, pid]).then(toBigInt).catch(function () { return null; }),
-      // THIS chain's ruleset tax rate (falls back to the home chain's on read failure).
-      controllerRead(cid, pid, currentRulesetAbi, 'currentRulesetOf', [pid])
-        .then(function (r) { return taxRateFromRulesetResult(r, homeTaxRate); })
-        .catch(function () { return homeTaxRate; }),
-    ]).then(function (res) {
-      var bal = res[0], supply = res[1] != null ? toBigInt(res[1]) : null, acct = res[2], credit = res[3], taxRate = res[4];
-      var hasBal = bal != null && bal > 0n;
-      var surplusJob = terminal && acct
-        // Actual reclaimable surplus (balance − remaining payout limit), in the accounting token's units — not
-        // raw balanceOf, which overstated the cash out value when a payout limit exists.
-        ? read(cid, 'JBTerminalStore', currentSurplusOfAbi, 'currentSurplusOf', [pid, [], [acct.address], BigInt(acct.decimals == null ? 18 : acct.decimals), borrowCurrencyForAccountContext(acct)]).catch(function () { return null; })
-        : Promise.resolve(null);
-      return surplusJob.then(function (surplus) {
-        // Cash out value: what `bal` tokens reclaim now, in the accounting token.
-        var cashJob = (hasBal && supply && supply >= bal && surplus != null)
-          // A revnet with a cash out tax first cashes out a fortieth of the tokens for the fee revnet.
-          ? read(cid, 'JBTerminalStore', reclaimableAbi, 'currentReclaimableSurplusOf', [pid, cashOutCountAfterRevnetFee(bal, !!project.isRevnet && !!taxRate), supply, surplus]).catch(function () { return null; })
-          : Promise.resolve(hasBal ? null : 0n);
-        // Max loan in the selected source accounting token's exact decimals/currency. Returns 0 while
-        // the cash out delay is active.
-        var loanJob = (hasBal && revLoans && acct)
-          ? read(cid, 'REVLoans', borrowableAbi, 'borrowableAmountFrom', [pid, bal, BigInt(acct.decimals == null ? 18 : acct.decimals), borrowCurrencyForAccountContext(acct)]).then(function (r) { return toBigInt(Array.isArray(r) ? r[0] : r); }).catch(function () { return null; })
-          : Promise.resolve(revLoans ? (hasBal ? null : 0n) : null);
-        // The zero-tax protocol fee applies only up to the fee-free surplus, so that read is needed to net
-        // the cash out value; a non-zero tax fees the full reclaim and needs no extra read. A FAILED read
-        // resolves null (unknowable fee) — never a fake 0n that would present gross as net.
-        var feeFreeJob = (!taxRate && hasBal && terminal && acct)
-          ? read(cid, 'JBMultiTerminal', feeFreeSurplusOfAbi, 'feeFreeSurplusOf', [pid, acct.address]).then(toBigInt).catch(function () { return null; })
-          : Promise.resolve(0n);
-        return Promise.all([cashJob, loanJob, feeFreeJob]).then(function (out) {
-          // Show the net cash out value — what the wallet would actually receive after the 2.5% protocol
-          // fee — matching the cash-out modal's quote. When the fee can't be computed (fee-free read
-          // failed), show the gross flagged so the row carries the "before fees" qualifier.
-          var disp = ambientCashOutDisplay(out[0], taxRate, out[2]);
-          // `borrowableAmountFrom` is gross principal. The ownership summary
-          // shows what reaches the wallet after the standard terminal fee,
-          // the REV fee, and REVLoans' minimum prepaid source fee.
-          var maxLoan = out[1] == null
-            ? null
-            : loanOpeningAmounts(out[1], LOAN_MIN_PREPAID, false).net;
-          return { id: cid, name: chain.name, balance: bal, credit: credit, cashout: disp.value, cashoutBeforeFees: disp.beforeFees, maxLoan: maxLoan, acct: acct };
-        });
-      });
-    });
-  }));
+export const treasuryOffText = 'Treasury cash outs are disabled by this ruleset’s 100% cash out tax.';
+export async function checkTreasuryCashOut(chainId, pid, holder, ruleset) {
+  if (ruleset !== undefined && taxRateFromRulesetResult(ruleset, 0) !== 10000) return false;
+  try {
+    const { treasuryCashOutDisabled } = await import('./treasury-cash-out.js');
+    return await treasuryCashOutDisabled(clientFor(chainId), chainId, pid, holder);
+  } catch { return false; }
 }
 
 async function readCreditClaimState(project, chainId, holder) {
@@ -28127,7 +28071,7 @@ function renderYouCard(project, opts) {
     var headers = noLoans ? ['Chain', 'Balance', 'Cash out'] : ['Chain', 'Balance', 'Cash out', 'Max loan'];
     if (showLp) headers.push('LP');
     var status = skelOpsTable(headers, 2); body.appendChild(status);
-    Promise.all([fetchYouPosition(project), readCashOutDelay(project)]).then(function (out) {
+    Promise.all([import('./project-position.js').then(function (m) { return m.fetchYouPosition(project); }), readCashOutDelay(project)]).then(function (out) {
       if (seq !== loadSeq || !body.isConnected) return; // a newer load() superseded this one
       // Account switches can race an in-flight position read. Reconcile against the canonical wallet state even
       // if a provider or another view emitted an unusual event sequence.
@@ -28140,6 +28084,7 @@ function renderYouCard(project, opts) {
       function fmtCash(r, v) { var a = r.acct || { decimals: 18, symbol: 'ETH' }; return formatBalance(v, a.decimals, a.symbol); }
       function fmtLoan(r, v) { var a = r.acct || { decimals: 18, symbol: 'ETH' }; return formatBalance(v, a.decimals, a.symbol); }
       function cashCell(r) {
+        if (r.cashOutDisabled) return { main: 'Disabled', sub: '100% cash out tax' };
         if (r.cashout == null) return '—';
         var subs = [];
         if (locked) subs.push('locked');
@@ -29335,7 +29280,7 @@ function buildCashOutModal(project, requestClose) {
     var contextSeq = ++cashContextSeq;
     ++cashAggregateSeq; // invalidate any cross-chain breakdown for the previous chain/reclaim selection
     refreshBalance();
-    state.supply = null; state.surplus = null; state.acct = null; state.cashOutTaxRate = null; state.feeless = null; state.contextAccount = null;
+    state.cashOutDisabled = false; state.supply = null; state.surplus = null; state.acct = null; state.cashOutTaxRate = null; state.feeless = null; state.contextAccount = null;
     // Supersede any in-flight preview/quote and drop the AMM route on a chain/reclaim switch. updatePreview's
     // early-return (supply == null) fires before its own seq-bump + route-reset, so without this an in-flight
     // chain-A quote (seq still current) could re-install a stale amm route with the wrong-chain hook + no
@@ -29347,11 +29292,17 @@ function buildCashOutModal(project, requestClose) {
       return;
     }
     var terminal = getAddress('JBMultiTerminal', cid);
+    var pid = pidOn(project, cid);
+    var ruleset = controllerRead(cid, pid, currentRulesetAbi, 'currentRulesetOf', [pid]).catch(function () { return null; });
+    ruleset.then(function (current) { return checkTreasuryCashOut(cid, pid, contextAccount, current); }).then(function (disabled) {
+      if (contextSeq !== cashContextSeq || !sameAddr(getEffectiveAccount(), contextAccount)) return;
+      state.cashOutDisabled = disabled;
+      if (disabled && !state.net) preview.textContent = treasuryOffText;
+    });
     var acctP = acctForChain(cid);
     acctP.then(function (acct) {
       if (contextSeq !== cashContextSeq || state.chainId !== cid) return null;
       state.acct = acct;
-      var pid = pidOn(project, cid); // this chain's own project id
       return Promise.all([
         // The contract's cash out denominator: total supply plus pending reserved tokens.
         controllerRead(cid, pid, totalSupplyWithReservedAbi, 'totalTokenSupplyWithReservedTokensOf', [pid]).catch(function () { return null; }),
@@ -29360,7 +29311,7 @@ function buildCashOutModal(project, requestClose) {
         // push the fallback min-reclaimed floor above the real reclaim → cashOutTokensOf revert.
         terminal ? read(cid, 'JBTerminalStore', currentSurplusOfAbi, 'currentSurplusOf', [pid, [], [acct.address], BigInt(acct.decimals), borrowCurrencyForAccountContext(acct)]).catch(function () { return null; }) : Promise.resolve(null),
         // The 2.5% protocol fee on cash out only applies when the ruleset's cash out tax rate is non-zero.
-        controllerRead(cid, pid, currentRulesetAbi, 'currentRulesetOf', [pid]).catch(function () { return null; }),
+        ruleset,
         // Fee-free surplus for this token: on a ZERO-tax project, the fee applies ONLY to this portion (the rest of
         // the reclaim is fee-free). Zero on the common path (no inter-project payout received) → no fee, as before.
         terminal ? read(cid, 'JBMultiTerminal', feeFreeSurplusOfAbi, 'feeFreeSurplusOf', [pid, acct.address]).then(toBigInt).catch(function () { return null; }) : Promise.resolve(null),
@@ -29385,7 +29336,7 @@ function buildCashOutModal(project, requestClose) {
       if (contextSeq !== cashContextSeq || state.chainId !== cid) return;
       state.acct = null; state.supply = null; state.surplus = null; state.net = null; state.feeless = null; state.contextAccount = null;
       btn.disabled = true;
-      preview.textContent = 'Could not verify the accounting context on this chain.';
+      preview.textContent = state.cashOutDisabled ? treasuryOffText : 'Could not verify the accounting context on this chain.';
     });
   }
   // Aggregate the breakdown inputs across every chain: total supply (with reserved) and the selected reclaim
@@ -29427,7 +29378,7 @@ function buildCashOutModal(project, requestClose) {
   var previewSeq = 0;
   function updatePreview() {
     var count; try { count = parseAmount(amt.value, 18); } catch (_) { count = 0n; }
-    if (!count || count === 0n || state.supply == null || state.surplus == null || state.surplus === 0n) { preview.innerHTML = ''; state.reclaim = null; state.net = null; return; }
+    if (!count || count === 0n || state.supply == null || state.surplus == null || state.surplus === 0n) { preview.textContent = state.cashOutDisabled ? treasuryOffText : ''; state.reclaim = null; state.net = null; btn.disabled = true; return; }
     var terminal = getAddress('JBMultiTerminal', state.chainId);
     if (!terminal) { preview.innerHTML = ''; return; }
     var pid = pidOn(project, state.chainId); // this chain's own project id
@@ -29481,11 +29432,11 @@ function buildCashOutModal(project, requestClose) {
           // The hook may override supply, surplus, token count, tax, and routing. A raw bonding-curve estimate is
           // not a safe substitute: it can show the wrong payout and produce a misleading transaction floor.
           state.locked = false; state.exact = null; state.reclaim = null; state.net = null; state.outcome = null;
-          preview.textContent = 'Could not verify the cash out amount under this project’s full rules. Try again before continuing.';
+          preview.textContent = state.cashOutDisabled ? treasuryOffText : 'Could not verify the cash out amount under this project’s full rules. Try again before continuing.';
           btn.disabled = true;
         });
       }
-      state.locked = false; state.exact = true; btn.disabled = false;
+      state.locked = false; state.exact = true; btn.disabled = state.cashOutDisabled;
       // afterHook = reclaim after the data hook (REV fee + buyback) but before the terminal's protocol fee.
       var afterHook = toBigInt(preCut[1]);
       var taxRate = Number(preCut[2] || 0);
@@ -29511,7 +29462,7 @@ function buildCashOutModal(project, requestClose) {
       maybeOfferCashOutRoutes(seq, preCut, revFee, protocolFee, count);
     }).catch(function () {
       if (seq === previewSeq) {
-        preview.textContent = 'Could not verify the cash out amount under this project’s full rules. Try again before continuing.';
+        preview.textContent = state.cashOutDisabled ? treasuryOffText : 'Could not verify the cash out amount under this project’s full rules. Try again before continuing.';
         state.exact = null; state.reclaim = null; state.net = null; state.outcome = null; btn.disabled = true;
       }
     });
@@ -29579,6 +29530,7 @@ function buildCashOutModal(project, requestClose) {
     // Snapshot the selected route/output for BOTH submit validation and the success panel. Fee-token amounts
     // fill in as their previews resolve. Keep the quote so slippage changes can re-render without a re-quote.
     applyCashOutPreviewQuote(state, f, a);
+    if (f.net > 0n) btn.disabled = false;
     var poolRoute = f.route === 'amm' || f.route === 'directsell';
     slipRow.style.display = poolRoute ? '' : 'none';
     if (poolRoute) slip.sync();
@@ -29627,7 +29579,7 @@ function buildCashOutModal(project, requestClose) {
     // cash outs are off (100% tax) or there's no surplus (payout limit covers the whole balance).
     if (f.net != null && f.net === 0n) {
       var why = '';
-      if ((state.cashOutTaxRate || 0) >= 10000) why = 'Cash outs are off this ruleset (cash out tax of 1).';
+      if (state.cashOutDisabled) why = treasuryOffText;
       else if (state.aggSurplus != null && state.aggSurplus === 0n) why = 'No ' + a.symbol + ' surplus: its payout limit covers the whole ' + a.symbol + ' balance.' + (state.kinds && state.kinds.length > 1 ? ' Try reclaiming a different token above.' : '');
       if (why) { var wl = el('div', 'ops-preview-line ops-preview-feetok'); wl.textContent = why; preview.appendChild(wl); }
     }
@@ -33493,6 +33445,7 @@ function splitConfigRow(recipientNode, pct, companion) {
 
 // Shared with the lazily loaded modules (project-draft.js, project-ops-modals.js).
 export {
+  borrowableAbi, controllerRead, creditBalanceOfAbi, LOAN_MIN_PREPAID, reclaimableAbi, totalSupplyWithReservedAbi,
   OMNI_EXTRA_HOOK_ABI, OMNI_TIERED_HOOK_ABI, PERMIT2_ADDRESS, POOL_MANAGER_BY_CHAIN, POSITION_MANAGER_BY_CHAIN,
   PROJECT_DRAFT_721_META_ABI, RESERVED_TOKEN_SPLIT_GROUP, USDC_BY_CHAIN, acctKindsForFunds, chainNameOf,
   classifySuckerInfra, clientFor, controllerAddressFor, currentSurplusOfAbi, draftRecipientFromSplit,

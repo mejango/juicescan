@@ -142,7 +142,7 @@ describe('where the rules are used', () => {
   });
 
   it("nets a revnet's own fee in the holder's cash out value and the unit value", () => {
-    expect(discover).toContain("cashOutCountAfterRevnetFee(bal, !!project.isRevnet && !!taxRate)");
+    expect(readFileSync('src/project-position.js', 'utf8')).toContain("cashOutCountAfterRevnetFee(bal, !!project.isRevnet && !!taxRate)");
     expect(discover).toContain("cashOutCountAfterRevnetFee(ONE_TOKEN, !!project.isRevnet && !!taxRate)");
   });
 });
