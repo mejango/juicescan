@@ -6605,6 +6605,9 @@ button[aria-busy="true"] { cursor: progress; }
 .pay-notice-retry { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .pay-notice-chain { margin-top: 6px; font-weight: 600; }
 .pay-notice-text, .pay-notice-loaded { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pay-review-notice { margin: 12px 0 0; padding: 8px 12px; border-left: 3px solid var(--c-teal); }
+.pay-review-notice-label { font-size: 0.8em; color: var(--muted); }
+.pay-review-notice-text { margin: 4px 0 0; font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Held writes: the wallet's unsettled transactions, bottom right, above page content and below dialogs. */
 .held-writes {

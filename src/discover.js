@@ -4953,8 +4953,17 @@ export function payReviewRows(r) {
   if (!r.addBalance) rows.push(['Beneficiary', r.beneficiary]);
   if (r.memo && String(r.memo).trim()) rows.push(['Note', String(r.memo).trim()]);
   if (!r.addBalance && r.quoteFailed) rows.push(['Quote', PAY_QUOTE_FAILED_MESSAGE]);
-  if (r.notice && String(r.notice).trim()) rows.push(['Project notice', String(r.notice).trim()]);
   return rows;
+}
+// The project's own words, set apart from what the payer entered. Null when there is no notice.
+export function renderPayReviewNotice(notice) {
+  var text = notice && String(notice).trim();
+  if (!text) return null;
+  var box = el('figure', 'pay-review-notice');
+  var label = el('figcaption', 'pay-review-notice-label'); label.textContent = 'Project notice';
+  var quote = el('blockquote', 'pay-review-notice-text'); quote.textContent = text;
+  box.append(label, quote);
+  return box;
 }
 
 // What a payer is shown for the chain they pay on. Each chain keeps its own project file, so the notice can
@@ -11529,14 +11538,13 @@ export function renderPayCard(project, cart) {
         itemsView: tierIds.length ? function () { return renderPayReviewItems(reviewedItemArt); } : null,
         lands: confirmArgs.landsOnChain || null,
         beneficiary: beneficiary, memo: reviewedMemo, quoteFailed: !!(reviewedPreview && reviewedPreview.quoteFailed),
-        notice: noticeView.notice,
-      }), notes: addBalance ? [] : [renderPayNoticeNote(noticeView, function () {
+      }), notes: [renderPayReviewNotice(noticeView.notice)].concat(addBalance ? [] : [renderPayNoticeNote(noticeView, function () {
         return loadNotices().then(function () {
           var again = payNoticeView(reviewedChainId, payNotices || {});
           again.retried = true;
           return again;
         });
-      })] },
+      })]) },
     }, function send(confirmCtx) {
       if (!getAccount() || getAccount().toLowerCase() !== beneficiary.toLowerCase()) {
         var accountError = 'Connected account changed. Review the payment again.';

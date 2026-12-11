@@ -1,24 +1,28 @@
 // The pay review reads in plain rows, and shows the project's payment notice before the payer agrees.
 import { describe, it, expect } from 'vitest';
 import { renderFriendlySummary } from '../src/component-base.js';
-import { payReviewRows, renderPayReviewItems, payNoticeView, renderPayNoticeNote, PAYMENTS_PAUSED_MESSAGE } from '../src/discover.js';
+import { payReviewRows, renderPayReviewItems, renderPayReviewNotice, payNoticeView, renderPayNoticeNote, PAYMENTS_PAUSED_MESSAGE } from '../src/discover.js';
 
 const base = { amount: '1 ETH', chain: 'Base', minimum: '990 TKN', beneficiary: '0x' + '11'.repeat(20), memo: '' };
 describe('pay review rows', () => {
   it('lists Send, On, the minimum and the beneficiary for a payment', () => {
     expect(payReviewRows(base)).toEqual([['Send', '1 ETH'], ['On', 'Base'], ['You get at least', '990 TKN'], ['Beneficiary', base.beneficiary]]);
   });
-  it('shows the project notice and the note', () => {
+  it('shows the note, and the project notice in its own box instead of a row', () => {
     const rows = payReviewRows({ ...base, memo: ' gm ', notice: ' Refunds are not offered. ' });
     expect(rows).toContainEqual(['Note', 'gm']);
-    expect(rows[rows.length - 1]).toEqual(['Project notice', 'Refunds are not offered.']);
+    expect(rows.map(r => r[0])).not.toContain('Project notice');
+    const box = renderPayReviewNotice(' Refunds are not offered. ');
+    expect(box.querySelector('figcaption').textContent).toBe('Project notice');
+    expect(box.querySelector('blockquote').textContent).toBe('Refunds are not offered.');
+    expect(renderPayReviewNotice('  ')).toBeNull();
   });
   it('repeats a failed market quote in the review', () => {
     expect(payReviewRows({ ...base, quoteFailed: true }).map(r => r[0])).toContain('Quote');
   });
-  it('add to balance has no minimum or beneficiary, and keeps the notice', () => {
-    const rows = payReviewRows({ ...base, addBalance: true, lands: '≈ 1 USDC after swap', notice: 'Notice' });
-    expect(rows.map(r => r[0])).toEqual(['Send', 'On', 'Lands', 'Project notice']);
+  it('add to balance has no minimum or beneficiary', () => {
+    const rows = payReviewRows({ ...base, addBalance: true, lands: '≈ 1 USDC after swap' });
+    expect(rows.map(r => r[0])).toEqual(['Send', 'On', 'Lands']);
   });
   it('draws each bought item beside its artwork under what the payer gets, with no row of its own', () => {
     const items = [{ id: 3, qty: 2, name: 'Astronaut Head', image: 'https://example.com/a.png' }, { id: 4, qty: 1, name: 'Hat' }];
