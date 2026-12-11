@@ -4163,7 +4163,7 @@ function renderPayShopStrip(project, cart, payCard, opts) {
     var head = el('div', 'paybox-shop-head');
     var lbl = el('span', 'paybox-shop-label'); lbl.textContent = 'Shop'; head.appendChild(lbl);
     if (home) {
-      var all = el('button', 'paybox-shop-all'); all.textContent = 'All';
+      var all = el('button', 'paybox-shop-all'); all.textContent = 'See all';
       all.addEventListener('click', function () { if (opts.onViewAll) opts.onViewAll(); });
       head.appendChild(all);
     }
@@ -10255,7 +10255,7 @@ export function renderPayCard(project, cart) {
   // behind a live countdown (paying before start reverts in the terminal).
   var startsAt = Number((project.ruleset && project.ruleset.start) || 0);
 
-  // Open the Shop tab (and scroll it into view). Used by the strip's "All →" link.
+  // Open the Shop tab (and scroll it into view). Used by the strip's "See all" link.
   function openShopTab() {
     if (!_activeDetail || !_activeDetail.showTab) return;
     var immediate = navigateProjectSection(project, 'Shop', null, function () { _activeDetail.showTab('Shop'); });
