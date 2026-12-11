@@ -82,3 +82,5 @@
 - In aggregate payout activity, the terminal caller or transaction sender initiated the distribution. Only a split-level record can identify a destination for allocated funds.
 
 - Verify cash-out rules for the chain and holder. A 100% treasury cash-out tax can explain a failed estimate only after accounting for the active hook, including registered bridge holders and independently configured cash-out delegates.
+
+- When displaying or editing a project permission, first resolve the project NFT owner on that deployment. Include only that account’s project and wildcard grants. Keep peers separate across ownership transfers and report read failures as unknown.

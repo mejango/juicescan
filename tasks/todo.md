@@ -884,3 +884,19 @@ All 88 focused tests passed. The activity card linked the indexed caller, used t
 
 Read-only checks at Ethereum block 26602939 classified project 13 as treasury-disabled for the connected ordinary holder. The project row, project dialog and standalone form share the rule. The focused suites passed 45 tests, including hook delegation, bridge exemption, stale/malformed configurations and block-pinned contract arguments.
 The production-configured browser displayed “200 GLAMSTERDAMNED” and “Disabled” in Accounts and the 100% tax explanation in the cash-out dialog. The regular cash-out action now reads only the NFT identity needed to choose the form, and its disabled explanation can appear before a slow surplus or fee read. The mounted form test verifies its button stays disabled through that failure.
+
+## Current owners in Permissions
+
+## Plan refinement
+
+- **Objective:** Show the owner and its actual project and wildcard grants on each deployment. SOS must not list a previous owner's operator or offer to edit that grant.
+- **System fit:** JBProjects.ownerOf on each chain is authoritative, including REVOwner for a Revnet. Bendystraw enumerates grants for that account and deployment. A missing read leaves that chain unknown.
+- **Reuse and simplicity:** Use one paginated query for both scopes, the existing deployment map, permissions editor and chain labels. Isolate the grant reads from the startup bundle.
+- **Evidence and unknowns:** The current list queries project rows from all grantors and combines their permissions before checking ownership. The editor currently selects the home owner for every chain.
+- **Verification:** Cover ownership transfers, grantor changes across chains, wildcards, partial reads and editing. Run local tests, size gate and CI. Verify served release bytes on both gateways and the official Center link.
+- **Resource budget:** One owner read per deployment; independent chain and scope queries run concurrently. No wallet transactions. Reuse the existing release path.
+
+- [x] Filter and group current grants, show verified owners and scope edits.
+- [ ] Run regression and release checks, publish, and verify Center.
+
+Review: The built SOS Owner tab displayed jango.eth using live chain and indexer reads, with no splitsbankrbot.eth row or edit button. The 88 focused tests passed and startup is 741,701 bytes compressed.
