@@ -191,9 +191,6 @@ var PRICE_HISTORY_MAX_POINTS = 3000;
 var ACTIVITY_PAGE_SIZE = 10;
 // Project feed rows loaded per indexer query before the "more" control asks for the next page.
 var ACTIVITY_FETCH_PAGE = 250;
-// Default .activity-feed scroll height (mirrors style.css). sizeActivity() grows the feed to 2x this (or the body
-// height) so loaded activity isn't hidden behind a short scrollbox.
-var ACTIVITY_FEED_BASE_PX = 390;
 // Inline chain logos (brand marks), keyed by chain family. Testnets reuse their parent chain's mark.
 var CHAIN_LOGO_SVG = {
   eth: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="12" cy="12" r="12" fill="#627EEA"/><path d="M12 4v5.9l5 2.25z" fill="#fff" fill-opacity=".6"/><path d="M12 4L7 12.15l5-2.25z" fill="#fff"/><path d="M12 16v3.99l5-6.92z" fill="#fff" fill-opacity=".6"/><path d="M12 19.99V16l-5-3.07z" fill="#fff"/><path d="M12 15.07l5-2.92-5-2.24z" fill="#fff" fill-opacity=".2"/><path d="M7 12.15l5 2.92v-5.16z" fill="#fff" fill-opacity=".6"/></svg>',
@@ -9449,23 +9446,9 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
   // On phones, Activity becomes the first detail subtab (added below, and default) instead of a tall
   // always-on card wedged between Pay and the tabs; on wider screens it stays in the left column.
   var activityAsTab = !!(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
-  // Give long histories a roomy scroll viewport, but let shorter histories keep their natural height so the
-  // prompt footer follows the final activity row instead of being pushed to the bottom of an empty panel.
-  function sizeActivity() {
-    if (activityAsTab || !activityCardEl || !activityCardEl.isConnected) return;
-    var feed = activityCardEl.querySelector('.activity-feed');
-    if (!feed) return;
-    if (!feed.querySelector('.activity-row')) { feed.style.minHeight = ''; feed.style.maxHeight = ''; return; }
-    // A tall ceiling: twice the default 390px feed, and at least most of the viewport. Content shorter than
-    // this shows at its natural height; longer histories scroll within the panel.
-    var target = Math.max(2 * ACTIVITY_FEED_BASE_PX, Math.round(0.82 * (window.innerHeight || 900)));
-    feed.style.minHeight = '';
-    feed.style.maxHeight = target + 'px';
-  }
-  activityCardEl = renderActivityCard(project, { asTab: activityAsTab, onContent: function () { requestAnimationFrame(sizeActivity); } });
+  activityCardEl = renderActivityCard(project, { asTab: activityAsTab });
   if (!activityAsTab) leftCol.appendChild(activityCardEl);
   columns.appendChild(leftCol);
-  window.addEventListener('resize', function () { requestAnimationFrame(sizeActivity); });
 
   var rightCol = el('div', 'project-detail-right');
   // Sections build lazily on first view so the cross-chain "Ops" fan-out only fires when opened.
@@ -9667,6 +9650,7 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
   showTab(startTab);
   rightCol.appendChild(contentArea);
   columns.appendChild(rightCol);
+  if (!activityAsTab) fitProjectActivity(activityCardEl, contentArea);
 
   wrap.appendChild(columns);
   return wrap;
@@ -10665,18 +10649,18 @@ export function renderPayCard(project, cart) {
     });
   }
 
-  // The selected NFTs, listed under "You get" with a small preview thumbnail (juicy-vision "+ Original").
+  // Purchased items use the cart's media, quantity and price.
   function nftBlock() {
     var sel = nftSelectionList();
     var previous = selectedThumbnails;
     selectedThumbnails = new Map();
     if (!sel.length) return null;
     var box = el('div', 'paybox-nft-list');
+    box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Selected NFTs');
     // Tier ids repeat across collections: only the cart's own collection, once read, prices its rows.
     var priced = state.shop && cart.matches(state.shop) ? state.shop : null;
     sel.forEach(function (s) {
       var row = el('div', 'paybox-nft-row');
-      var plus = el('span', 'paybox-nft-plus'); plus.textContent = '+'; row.appendChild(plus);
       // Preserve the decoded image (or its gateway fallback) when a cart or quote update redraws this same item.
       var url = cart.image(s.id);
       var image = previous.get(s.id);
@@ -10700,9 +10684,16 @@ export function renderPayCard(project, cart) {
 
   // The hook normalizes context.amount, charges the full discounted basket, then stores any excess for the
   // beneficiary. A positive net increase covers even credit-restricted items with fresh funds.
-  function appendReceipt(labelled, offer) {
-    var items = nftBlock(); if (items) feedback.appendChild(items);
+  function appendReceipt(labelled) {
     var p = state.preview, shop = state.shop, token = state.token, chainId = state.chainId;
+    var items = nftBlock();
+    if (items) {
+      if (labelled && payPreviewCanSubmit(state.phase, p) && !p.quoteFailed && !nftCheckoutBlock() && toBigInt(p.minReturnedTokens) > 0n) {
+        var and = el('div', 'paybox-yg-label'); and.textContent = 'and'; items.prepend(and);
+      }
+      feedback.appendChild(items);
+    }
+    var offer = renderNftSuggestion();
     var surface = state.terminalSurfaceChain === chainId ? state.terminalSurface : null;
     if (state.mode !== 'pay' || !payPreviewCanSubmit(state.phase, p) || p.quoteFailed || Date.now() - state.previewAt > 30000
       || !state.contextsReady || !token || token.viaRouter || p.viaRouter || !sameAddr(p.terminal, getAddress('JBMultiTerminal', chainId))
@@ -10987,7 +10978,6 @@ export function renderPayCard(project, cart) {
       return;
     }
 
-    var offer = renderNftSuggestion();
     var checkoutSummary = nftCheckoutSummary();
     if (checkoutSummary) feedback.appendChild(checkoutSummary);
     var plainPay = nftUnavailableNote();
@@ -11006,7 +10996,7 @@ export function renderPayCard(project, cart) {
         whyRow.appendChild(retryQuote);
       }
       feedback.appendChild(whyRow);
-      var nbW = nftBlock(); if (nbW) feedback.appendChild(nbW);
+      appendReceipt(false);
       return;
     }
 
@@ -11026,7 +11016,7 @@ export function renderPayCard(project, cart) {
     // A verified payment can intentionally mint no project tokens (for example, a balance-funding project with
     // weight 0). Keep selected NFT receipts visible.
     if (!payTokenOutputVisible(project.ruleset && project.ruleset.weight, state.phase, p)) {
-      appendReceipt(false, offer);
+      appendReceipt(false);
       return;
     }
 
@@ -11037,7 +11027,7 @@ export function renderPayCard(project, cart) {
     var hasEnteredPay = enteredPay != null && enteredPay > 0n;
     var receivedNonZero = p && payHasBeneficiaryTokens(p);
     if (!hasEnteredPay || (state.phase !== 'previewing' && !receivedNonZero && !(p && p.unavailable))) {
-      appendReceipt(false, offer);
+      appendReceipt(false);
       return;
     }
 
@@ -11052,7 +11042,7 @@ export function renderPayCard(project, cart) {
       val.textContent = 'preview unavailable';
       valRow.appendChild(val);
       feedback.appendChild(valRow);
-      var nbU = nftBlock(); if (nbU) feedback.appendChild(nbU);
+      appendReceipt(false);
       return;
     }
     if (state.phase === 'previewing') val.textContent = '…';
@@ -11060,7 +11050,7 @@ export function renderPayCard(project, cart) {
     valRow.appendChild(val);
     feedback.appendChild(valRow);
 
-    appendReceipt(true, offer);
+    appendReceipt(true);
   }
 
   // The payment a preview or a loosened tolerance belongs to.
@@ -15316,6 +15306,23 @@ export function renderProjectPendingPayments(project) {
   });
   onEffectiveAccountChange(function () { if (panel.isConnected) panel._refresh(); });
   return panel;
+}
+
+// A long feed can use the space beside the current tab. Measure the tab content itself: the stretched
+// right column also reflects the feed's height, so using it would prevent the feed shrinking again.
+export function fitProjectActivity(card, tabContent) {
+  if (typeof ResizeObserver === 'undefined') return;
+  var feed = card.querySelector('.activity-feed');
+  var observer = new ResizeObserver(function () {
+    if (!card.isConnected) { observer.disconnect(); return; }
+    var feedRect = feed.getBoundingClientRect();
+    var footer = card.getBoundingClientRect().bottom - feedRect.bottom;
+    var space = Math.max(0, Math.floor(tabContent.getBoundingClientRect().bottom - feedRect.top - footer));
+    feed.style.setProperty('--activity-tab-space', space + 'px');
+  });
+  observer.observe(tabContent);
+  // Payment, filter and pagination changes can shift the available space without resizing the right tab.
+  Array.from(card.parentElement.children).forEach(function (block) { observer.observe(block); });
 }
 
 export function renderActivityCard(project, opts) {

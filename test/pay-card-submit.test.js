@@ -1034,6 +1034,14 @@ it('adds suggested items only on click and reviews the original payment with the
   expect(runtime.execute).not.toHaveBeenCalled();
   (await suggestedAdd('1 × Orange')).click();
   expect(cart.entries()).toEqual({ 2: 1 });
+  await vi.waitFor(() => {
+    const group = document.querySelector('[aria-label="Selected NFTs"]');
+    expect(group?.firstElementChild.textContent).toBe('and');
+    expect(group.textContent).toContain('Orange');
+    expect(group.previousElementSibling.querySelector('.paybox-yg-val')).toBeTruthy();
+    expect(group.nextElementSibling).toBe(suggestionBox());
+    expect(suggestionHeading()).toBe('0.022 ETH in shop credits you could put toward these:');
+  });
   (await suggestedAdd('1 × Blue')).click();
   expect(cart.entries()).toEqual({ 1: 1, 2: 1 });
   expect(suggestedRows()).toEqual([]);
@@ -1570,6 +1578,17 @@ it('shows a credit-only receipt for a payment that issues no tokens, and drops i
   const mode = document.querySelector('.paybox-mode'); mode.value = 'addbalance'; mode.dispatchEvent(new Event('change'));
   await settle(600);
   expect(newCredits()).toBeUndefined();
+});
+
+it('keeps the selected item without a conjunction when the payment issues no tokens', async () => {
+  liveShop();
+  runtime.prepare.mockResolvedValue({ metadata: '0xaa', payHooks: [HOOK], minReturnedTokens: 0n,
+    preview: { beneficiaryTokenCount: 0n, reservedTokenCount: 0n } });
+  await shopCard(881, makeNftCart());
+  await addFirstItem();
+  const group = document.querySelector('[aria-label="Selected NFTs"]');
+  expect(group.querySelector('.paybox-nft-row')).toBeTruthy();
+  expect(group.querySelector('.paybox-yg-label')).toBeNull();
 });
 
 it('claims no new credits for a cart paid at exactly its price', async () => {

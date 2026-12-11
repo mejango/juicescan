@@ -900,3 +900,17 @@ The production-configured browser displayed “200 GLAMSTERDAMNED” and “Disa
 - [ ] Run regression and release checks, publish, and verify Center.
 
 Review: The built SOS Owner tab displayed jango.eth using live chain and indexer reads, with no splitsbankrbot.eth row or edit button. The 88 focused tests passed and startup is 741,701 bytes compressed.
+
+## Plan refinement
+
+- **Objective:** Keep selected NFTs immediately below the quoted return, with “and” only for a verified token-and-item return. Place remaining optional purchases and Add buttons afterward. Let desktop project activity use space beside a tall active tab.
+- **System fit:** Juicescan already computes all cart offers, net credits and exact payment data. Only their presentation and the existing desktop feed height calculation need changing.
+- **Reuse and simplicity:** Reuse nftBlock, appendReceipt, renderNftSuggestion and sizeActivity. Keep the short-history intrinsic height, scrollable feed, footer and existing mobile Latest tab.
+- **Evidence and unknowns:** The suggestion placeholder is inserted before the token amount today; the desktop activity cap is independent of actual tab height.
+- **Verification:** Test the selected item and optional Add together, loading or missing token return, stable receipts, and resizing a long and short history. Verify the public release with no wallet actions, matching dual pins and Center routes.
+- **Resource budget:** Reuse existing fixtures and CSS. Avoid new dependencies, network reads and duplicate cart logic.
+
+- [x] Adjust and test preview order and desktop activity sizing.
+- [ ] Verify and release the merged build through the official link.
+
+Review: All 120 mounted payment tests passed. Chromium checked the desktop activity feed growing beyond its ordinary scroll cap, shrinking when details collapse, and keeping a one-event history compact. The bundle passed its compressed startup budget.

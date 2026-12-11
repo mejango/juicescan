@@ -4138,6 +4138,12 @@ dialog[data-covered], dialog[data-covered]::backdrop { visibility: hidden; }
   padding-right: 12px;
 }
 
+@media (min-width: 601px) {
+  .project-detail-left .activity-feed:has(.activity-row) {
+    max-height: max(780px, 82vh, var(--activity-tab-space, 0px));
+  }
+}
+
 .activity-empty {
   color: var(--muted-2);
 }
