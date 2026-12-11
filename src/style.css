@@ -4438,10 +4438,12 @@ dialog[data-covered], dialog[data-covered]::backdrop { visibility: hidden; }
 
 /* Payouts table: percent · recipient · current amount. */
 /* Funds bottom: Payouts | Surplus allowance side by side, with a bg-color vertical divider between. */
-.funds-bottom-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); column-gap: 0; row-gap: 18px; align-items: start; }
-.funds-bottom-grid > .rf-funds-col { align-self: start; }
-.funds-bottom-grid > .rf-funds-col:first-child { padding-right: 32px; }
-.funds-bottom-grid > .rf-funds-col + .rf-funds-col { border-left: 1px solid var(--bg); padding-left: 32px; }
+.funds-access-sections { display: grid; gap: 20px; margin-top: 18px; }
+.funds-access-section + .funds-access-section { border-top: 1px solid var(--muted-4); padding-top: 16px; }
+.funds-access-chain { padding: 10px 0; }
+.funds-access-chain + .funds-access-chain { border-top: 1px solid var(--depth-bg-1); }
+.funds-access-chain > h4 { margin: 0 0 6px; }
+.funds-access-chain > button { margin-top: 12px; }
 .funds-chain-table { margin-top: 6px; }
 .funds-chain-row {
   display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; align-items: center; gap: 8px;

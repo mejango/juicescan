@@ -84,3 +84,5 @@
 - Verify cash-out rules for the chain and holder. A 100% treasury cash-out tax can explain a failed estimate only after accounting for the active hook, including registered bridge holders and independently configured cash-out delegates.
 
 - When displaying or editing a project permission, first resolve the project NFT owner on that deployment. Include only that account’s project and wildcard grants. Keep peers separate across ownership transfers and report read failures as unknown.
+
+- A chain name drawn beside a treasury action must be the chain used for that action's project ID, accounting token, rules, recipients and authority. Verify a sibling with a different project ID and owner.

@@ -20384,9 +20384,9 @@ async function readProjectPayoutAccess(project, cid, acct) {
   return { term: term, balance: toBigInt(head[0]), ruleset: ruleset, controller: controller, limits: rows };
 }
 
-function buildPayoutsModal(project, acctKind) {
+function buildPayoutsModal(project, acctKind, chainId) {
   var wrap = el('div', 'modal-body');
-  var state = { chainId: (project.chains && project.chains[0] && project.chains[0].id) || project.chainId, acct: null, balance: null, limits: [], selected: null, currency: null, meta: null, maxAmount: null };
+  var state = { chainId: chainId, acct: null, balance: null, limits: [], selected: null, currency: null, meta: null, maxAmount: null };
   // When a funds block opened this for a specific accounting context, resolve that token per chain;
   // otherwise fall back to the project's primary accounting token.
   function resolveAcct(cid) {
@@ -20403,9 +20403,7 @@ function buildPayoutsModal(project, acctKind) {
     wrap.appendChild(across);
   }
 
-  var chainRow = el('div', 'ops-chainrow');
-  var chainSel = opsChainSelect(project, function (cid) { state.chainId = cid; onChainChange(); });
-  chainRow.appendChild(chainSel); wrap.appendChild(chainRow);
+  wrap.appendChild(kvRow('Chain', chainNameOf(chainId)));
 
   var bal = el('div', 'modal-balance'); wrap.appendChild(bal);
 
@@ -20609,23 +20607,22 @@ function buildPayoutsModal(project, acctKind) {
 
 // Use surplus allowance: the owner/operator withdraws surplus (balance beyond the payout limit), up to
 // the ruleset's surplus allowance, on one chain. Owner-gated (needs USE_ALLOWANCE permission).
-function buildUseAllowanceModal(project, acctKind) {
+function buildUseAllowanceModal(project, acctKind, chainId) {
   var wrap = el('div', 'modal-body');
-  var authorityLabel = (projectAuthorityLabel(project) || 'Operator').toLowerCase();
-  var operatorAddr = projectAuthorityAddress(project);
-  var state = { chainId: (project.chains && project.chains[0] && project.chains[0].id) || project.chainId, acct: null, surplus: null, allowances: [], selected: null, usable: null, currency: null, meta: null };
+  var state = { chainId: chainId, acct: null, surplus: null, allowances: [], selected: null, usable: null, currency: null, meta: null };
   function resolveAcct(cid) {
     var pid = pidOn(project, cid);
     if (acctKind) return resolveFundsKindAcct(cid, pid, acctKind);
     return resolveAcctToken(cid, pid);
   }
 
-  wrap.appendChild(operatorGateNode(authorityLabel, operatorAddr, 'to use the surplus allowance.'));
+  var gate = el('div'); wrap.appendChild(gate);
+  liveProjectHandleAuthorityOf(chainId, pidOn(project, chainId)).then(function (authority) {
+    gate.appendChild(operatorGateNode(authority.kind, authority.address, 'to use the surplus allowance.', chainId));
+  }).catch(function () { gate.textContent = 'Could not verify the project authority on ' + chainNameOf(chainId) + '.'; });
   var desc = el('div', 'modal-balance'); desc.textContent = 'Withdraw funds left after planned payouts, up to the amount the current rules allow.'; wrap.appendChild(desc);
 
-  var chainRow = el('div', 'ops-chainrow');
-  var chainSel = opsChainSelect(project, function (cid) { state.chainId = cid; onChainChange(); });
-  chainRow.appendChild(chainSel); wrap.appendChild(chainRow);
+  wrap.appendChild(kvRow('Chain', chainNameOf(chainId)));
 
   var bal = el('div', 'modal-balance'); wrap.appendChild(bal);
 
@@ -21032,12 +21029,9 @@ function renderFundsCard(project) {
 
 // One accounting-context block. `showHead` adds a token-symbol heading (when the project has >1 context).
 // `onBalance` receives the exact aggregate used by the panel so a parent tab never races it with another read.
-function buildFundsTokenBlock(project, kind, showHead, onBalance) {
-  var chains = (project.chains && project.chains.length) ? project.chains : [{ id: project.chainId, name: 'This chain' }];
+export function buildFundsTokenBlock(project, kind, showHead, onBalance) {
+  var chains = (project.chains && project.chains.length) ? project.chains : [{ id: project.chainId, name: chainNameOf(project.chainId) }];
   var home = project.chainId;
-  var homePid = pidOn(project, home);
-  var splitsAddr = getAddress('JBSplits', home);
-  var homeToken = kind.addrForChain(home);
   var fmt = function (v) { return v == null ? '—' : formatBalance(v, kind.decimals, kind.symbol); };
 
   function rulesetLink(text) {
@@ -21062,76 +21056,90 @@ function buildFundsTokenBlock(project, kind, showHead, onBalance) {
   ['Chain', 'Balance', 'Payout limit remaining', 'Surplus'].forEach(function (h) { var s = el('span'); s.textContent = h; cHead.appendChild(s); });
   chainTable.appendChild(cHead);
 
-  var bottomGrid = el('div', 'funds-bottom-grid'); bottomGrid.style.marginTop = '14px'; wrap.appendChild(bottomGrid);
-  var payCol = el('div', 'rf-funds-col'); bottomGrid.appendChild(payCol);
-  var surCol = el('div', 'rf-funds-col'); bottomGrid.appendChild(surCol);
+  var sections = el('div', 'funds-access-sections'); wrap.appendChild(sections);
+  function section(title) {
+    var group = el('section', 'funds-access-section');
+    var heading = el('h3', 'rf-funds-mid'); heading.textContent = title; group.appendChild(heading);
+    sections.appendChild(group);
+    return group;
+  }
+  var payoutsSection = section('Payouts');
+  var allowanceSection = section('Surplus allowance');
 
-  var limitLbl = el('div', 'rf-funds-label');
-  limitLbl.appendChild(rulesetLink('Current')); limitLbl.appendChild(document.createTextNode(' payout limit remaining on ' + chainNameOf(home) + ':'));
-  payCol.appendChild(limitLbl);
-  var limitVal = el('div', 'rf-funds-mid'); limitVal.textContent = '…'; payCol.appendChild(limitVal);
-  var payHead = el('div', 'rf-funds-label'); payHead.style.marginTop = '18px'; payHead.textContent = 'Payouts'; payCol.appendChild(payHead);
-  var payBox = el('div'); payBox.textContent = 'Reading…'; payCol.appendChild(payBox);
-  var distBtn = el('button', 'detail-check-btn'); distBtn.style.marginTop = '12px'; distBtn.textContent = 'Distribute payouts';
-  distBtn.addEventListener('click', function () { openModal('Distribute payouts', buildPayoutsModal(project, kind)); });
-  payCol.appendChild(distBtn);
+  function deployment(group, chain) {
+    var row = el('div', 'funds-access-chain'); group.appendChild(row);
+    if (chains.length > 1) {
+      var label = el('h4', 'funds-chain-name'); label.appendChild(chainLogo(chain.id, null));
+      label.appendChild(document.createTextNode(chain.name)); row.appendChild(label);
+    }
+    return row;
+  }
+  function action(row, label, chain, builder) {
+    var btn = el('button', 'detail-check-btn'); btn.textContent = label;
+    btn.setAttribute('aria-label', label + ' on ' + chain.name);
+    btn.addEventListener('click', function () { openModal(label, builder(project, kind, chain.id)); });
+    row.appendChild(btn);
+    return btn;
+  }
 
-  var saHead = el('div', 'rf-funds-label');
-  saHead.appendChild(rulesetLink('Current')); saHead.appendChild(document.createTextNode(' surplus allowance remaining on ' + chainNameOf(home) + ':'));
-  surCol.appendChild(saHead);
-  var saV = el('div', 'rf-funds-mid'); saV.textContent = '…'; surCol.appendChild(saV);
-  var useBtn = el('button', 'detail-check-btn'); useBtn.style.marginTop = '12px'; useBtn.textContent = 'Use surplus allowance';
-  useBtn.addEventListener('click', function () { openModal('Use surplus allowance', buildUseAllowanceModal(project, kind)); });
-  surCol.appendChild(useBtn);
-
-  // Per-chain live state. A single failed chain suppresses the aggregate total instead of making it look smaller.
-  var snapshotsP = Promise.all(chains.filter(function (c) { return !!kind.addrForChain(c.id); }).map(function (c) {
-    return readFundsAccessSnapshot(project, kind, c.id)
-      .then(function (snapshot) { return { c: c, snapshot: snapshot }; })
-      .catch(function () { return { c: c, snapshot: null }; });
-  }));
-  snapshotsP.then(function (rows) {
-    var complete = rows.every(function (x) { return !!x.snapshot; });
-    var total = complete ? rows.reduce(function (sum, x) { return sum + x.snapshot.balance; }, 0n) : null;
-    rows.forEach(function (x) {
-      var snapshot = x.snapshot;
-      var row = el('div', 'funds-chain-row');
-      var nm = el('span', 'funds-chain-name'); nm.appendChild(chainLogo(x.c.id, null));
-      var t = el('span'); t.textContent = ' ' + x.c.name; nm.appendChild(t); row.appendChild(nm);
-      var auditLabel = fundsKindAuditLabel(kind, x.c.id);
-      var b = el('span'); b.textContent = snapshot ? fmt(snapshot.balance) : '—'; b.title = auditLabel; row.appendChild(b);
-      var a = el('span'); a.textContent = snapshot ? formatAccessRows(snapshot.payouts, snapshot.acct) : '—'; a.title = auditLabel; row.appendChild(a);
-      var s = el('span'); s.textContent = snapshot ? fmt(snapshot.surplus) : '—'; s.title = auditLabel; row.appendChild(s);
-      chainTable.appendChild(row);
+  var balances = chains.map(async function (chain) {
+    var payout = deployment(payoutsSection, chain);
+    var allowance = deployment(allowanceSection, chain);
+    var balanceRow = el('div', 'funds-chain-row');
+    var name = el('span', 'funds-chain-name'); name.appendChild(chainLogo(chain.id, null));
+    name.appendChild(document.createTextNode(chain.name)); balanceRow.appendChild(name);
+    var cells = [0, 1, 2].map(function () {
+      var cell = el('span'); cell.textContent = '…'; cell.title = fundsKindAuditLabel(kind, chain.id);
+      balanceRow.appendChild(cell); return cell;
     });
+    chainTable.appendChild(balanceRow);
+    var payoutBody = el('div'); payoutBody.textContent = 'Reading…'; payout.appendChild(payoutBody);
+    var allowanceBody = el('div'); allowanceBody.textContent = 'Reading…'; allowance.appendChild(allowanceBody);
+    function unavailable(text) {
+      cells.forEach(function (cell) { cell.textContent = '—'; });
+      payoutBody.textContent = text; allowanceBody.textContent = text;
+    }
+    if (!kind.addrForChain(chain.id)) {
+      unavailable('No matching ' + kind.symbol + ' accounting token on this chain.');
+      return 0n;
+    }
+    var snapshot;
+    try { snapshot = await readFundsAccessSnapshot(project, kind, chain.id); }
+    catch (_) { unavailable('Could not read fund access on this chain.'); return null; }
+    var limit = formatAccessRows(snapshot.payouts, snapshot.acct);
+    cells[0].textContent = fmt(snapshot.balance); cells[1].textContent = limit; cells[2].textContent = fmt(snapshot.surplus);
+    payoutBody.textContent = ''; payoutBody.appendChild(rulesetLink('Payout limit remaining')); payoutBody.appendChild(document.createTextNode(' ' + limit));
+    allowanceBody.textContent = ''; allowanceBody.appendChild(rulesetLink('Allowance remaining'));
+    allowanceBody.appendChild(document.createTextNode(' ' + formatAccessRows(snapshot.allowances, snapshot.acct)));
+    var recipients = el('div'); payout.appendChild(recipients);
+    var distribute = action(payout, 'Distribute payouts', chain, buildPayoutsModal);
+    distribute.disabled = snapshot.balance === 0n || !snapshot.payouts.some(function (row) { return row.remaining > 0n; });
+    var use = action(allowance, 'Use surplus allowance', chain, buildUseAllowanceModal);
+    use.disabled = snapshot.surplus === 0n || !snapshot.allowances.some(function (row) { return row.remaining > 0n; });
+    var direct = snapshot.payouts.find(function (row) { return currencyMeta(row.currency, snapshot.acct).tokenKeyed; });
+    if (!snapshot.payouts.length) {
+      recipients.textContent = 'No payout limit is configured for this token in the current ruleset.';
+    } else {
+      recipients.textContent = 'Reading recipients…';
+      var localId = pidOn(project, chain.id);
+      read(chain.id, 'JBSplits', splitsOfAbi, 'splitsOf', [localId, toBigInt(snapshot.ruleset.id), BigInt(snapshot.token)])
+        .then(function (splits) { renderRecipients(recipients, chain.id, localId, snapshot, direct, splits); })
+        .catch(function () { recipients.textContent = 'Could not read payout recipients.'; });
+    }
+    return snapshot.balance;
+  });
+  Promise.all(balances).then(function (values) {
+    var total = values.some(function (v) { return v == null; }) ? null : values.reduce(function (sum, v) { return sum + v; }, 0n);
     balTotal.textContent = fmt(total);
     if (onBalance) onBalance(total);
-    var homeRow = rows.filter(function (x) { return x.c.id === home; })[0];
-    limitVal.textContent = homeRow && homeRow.snapshot ? formatAccessRows(homeRow.snapshot.payouts, homeRow.snapshot.acct) : '—';
-    saV.textContent = homeRow && homeRow.snapshot ? formatAccessRows(homeRow.snapshot.allowances, homeRow.snapshot.acct) : '—';
   });
 
-  // Payouts table (home chain): percent | recipient | amount distributable now. Splits keyed by the home
-  // accounting token; leftover → owner. Cross-currency limits need a live price conversion, so the exact
-  // recipient amounts stay in the transaction modal where the terminal call is simulated.
-  snapshotsP.then(function (rows) {
-    var homeRow = rows.filter(function (x) { return x.c.id === home; })[0];
-    if (!homeRow || !homeRow.snapshot || !splitsAddr || !homeToken) throw new Error('Home-chain fund access is unavailable.');
-    var snapshot = homeRow.snapshot;
-    return read(home, 'JBSplits', splitsOfAbi, 'splitsOf', [homePid, toBigInt(snapshot.ruleset.id), BigInt(homeToken)])
-      .then(function (splits) { return { snapshot: snapshot, splits: splits || [] }; });
-  }).then(function (res) {
-    var snapshot = res.snapshot;
-    var direct = snapshot.payouts.filter(function (limit) { return currencyMeta(limit.currency, snapshot.acct).tokenKeyed; })[0] || null;
-    payBox.innerHTML = '';
-    if (!direct) {
-      payBox.textContent = snapshot.payouts.length
-        ? 'Recipient amounts require live currency conversion. Open Distribute payouts for an exact simulated quote.'
-        : 'No payout limit is configured for this token in the current ruleset.';
-      return;
+  function renderRecipients(payBox, chainId, localId, snapshot, direct, splits) {
+    payBox.textContent = '';
+    var distributable = direct ? (snapshot.balance < direct.remaining ? snapshot.balance : direct.remaining) : null;
+    if (distributable == null) {
+      payBox.textContent = 'Recipient amounts are quoted in Distribute payouts using the current exchange rate.';
     }
-    var distributable = snapshot.balance < direct.remaining ? snapshot.balance : direct.remaining;
-    var splits = res.splits;
 
     var table = el('div', 'payouts-table');
     var head = el('div', 'payouts-row payouts-head');
@@ -21147,8 +21155,8 @@ function buildFundsTokenBlock(project, kind, showHead, onBalance) {
     var sumPct = 0, sumAmt = 0n;
     splits.forEach(function (sp) {
       var pct = Number(sp.percent) / 1e9 * 100; sumPct += pct;
-      var amt = distributable * BigInt(sp.percent) / 1000000000n; sumAmt += amt;
-      addRow(pct, splitAccountNode(sp, project, home, { kind: 'payout' }), amt);
+      var amt = distributable == null ? null : distributable * BigInt(sp.percent) / 1000000000n; if (amt != null) sumAmt += amt;
+      addRow(pct, splitAccountNode(sp, project, chainId, { kind: 'payout' }), amt);
     });
     var leftoverPct = 100 - sumPct;
     if (splits.length === 0 || leftoverPct > 0.0001) {
@@ -21157,13 +21165,13 @@ function buildFundsTokenBlock(project, kind, showHead, onBalance) {
       // some configured recipient who happens to be at 100%.
       var ownerPct = splits.length === 0 ? 100 : leftoverPct;
       var ownerName = el('span'); ownerName.textContent = projectOwnerRecipientLabel(project);
-      var setOwner = function (a) { if (a) { ownerName.appendChild(document.createTextNode(' ')); ownerName.appendChild(addressNode(a, home)); } };
-      if (project.owner) setOwner(project.owner);
-      else read(home, 'JBProjects', ownerOfAbi, 'ownerOf', [homePid]).then(function (o) { project.owner = o; setOwner(o); }).catch(function () {});
-      addRow(ownerPct, ownerName, distributable - sumAmt);
+      readProjectOwner(chainId, localId).then(function (owner) {
+        if (owner) { ownerName.appendChild(document.createTextNode(' ')); ownerName.appendChild(addressNode(owner, chainId)); }
+      }).catch(function () {});
+      addRow(ownerPct, ownerName, distributable == null ? null : distributable - sumAmt);
     }
     payBox.appendChild(table);
-  }).catch(function () { payBox.textContent = 'Could not read payouts.'; });
+  }
 
   return wrap;
 }
