@@ -164,9 +164,12 @@ describe('prepareUserPay preserves recorded routes and protects full issuance', 
     const count = (predicate) => prepared.filter(predicate).length;
     const tolerances = new Set(prepared.map((c) => (c.input.slippageBps === undefined ? 'default' : String(c.input.slippageBps))));
     for (const bps of ['default', '0', '100', '4950', '9999', '10000', '-1']) expect(tolerances.has(bps), 'slippage ' + bps).toBe(true);
-    // A quoted swap carries a nonzero minimum in its metadata; the fallback keeps the zero-minimum quote.
-    const minimumOf = (metadata) => BigInt('0x' + metadata.slice(2 + 64 * 3, 2 + 64 * 4));
-    expect(count((c) => !c.output.$error && minimumOf(c.output.metadata) > 0n)).toBeGreaterThan(15);
+    // A quoted swap carries a nonzero minimum in its metadata; the fallback keeps the zero-minimum quote, and a
+    // multi-terminal payment no buyback hook reads sends no quote at all.
+    const quoteless = (c) => c.output.metadata === buildUserPayMetadata({ chainId: c.input.chainId, tiers: c.input.tiers, hook: null });
+    const minimumOf = (c) => (quoteless(c) ? 0n : BigInt('0x' + c.output.metadata.slice(2 + 64 * 3, 2 + 64 * 4)));
+    expect(count((c) => !c.output.$error && minimumOf(c) > 0n)).toBeGreaterThan(15);
+    expect(count((c) => !c.output.$error && quoteless(c))).toBe(21);
     expect(count((c) => Object.keys(c.reads).some((k) => k.startsWith('call|')))).toBeGreaterThan(30);
     expect(count((c) => Object.keys(c.reads).some((k) => k.includes('|previewTerminalPayOf|')))).toBeGreaterThan(5);
     expect(count((c) => Object.keys(c.reads).some((k) => k.includes('|extraDataHookOf|')))).toBeGreaterThan(2);

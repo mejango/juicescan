@@ -632,7 +632,11 @@ export async function prepareUserPay(client, { tiers, includePayHooks = false, s
       return { metadata, routerConvertsCurrency: true, preview: routed.preview, minimumBasis: 'issuance', minReturnedTokens: routed.preview.beneficiaryTokenCount };
     });
   }
-  if (!buyback || buyback.amountToSwapWith === 0n) return fallback;
+  // No buyback spec on a direct terminal: no hook reads the quote (a hook with no pool for this token ignores a
+  // zero one), so leave it out of the payment the payer reviews. The preview is the same either way. Same rule as
+  // the SDK's prepareUserPay.
+  if (!buyback) return { ...fallback, metadata: buildUserPayMetadata({ chainId, tiers, skipSplits, hook: null }) };
+  if (buyback.amountToSwapWith === 0n) return fallback;
 
   return withRetry(async (watched) => {
     const pool = await buybackPoolOf(watched, { chainId, hook: buyback.hook, projectId, token, poolId: buyback.poolId });
@@ -743,8 +747,9 @@ export function buildBuybackPayMetadata({ hook, amountToSwapWith, minimumSwapAmo
  * prepareUserPay, which picks the minimum and the hook.
  */
 export function buildUserPayMetadata({ chainId, tiers, minimumSwapAmountOut = 0n, skipSplits = true, hook = v6Address('JBBuybackHookRegistry', chainId) }) {
-  const ids = [hookMetadataId(hook, 'pay')];
-  const data = [encodeAbiParameters([{ type: 'uint256' }, { type: 'uint256' }, { type: 'bool' }], [0n, minimumSwapAmountOut, skipSplits])];
+  // A null hook leaves the quote out, for a payment no buyback hook reads.
+  const ids = hook ? [hookMetadataId(hook, 'pay')] : [];
+  const data = hook ? [encodeAbiParameters([{ type: 'uint256' }, { type: 'uint256' }, { type: 'bool' }], [0n, minimumSwapAmountOut, skipSplits])] : [];
   if (tiers && tiers.tierIdsToMint.length > 0) {
     ids.push(hookMetadataId(tiers.metadataIdTarget, 'pay'));
     data.push(encodeAbiParameters([{ type: 'bool' }, { type: 'uint16[]' }], [tiers.allowOverspending ?? DEFAULT_ALLOW_OVERSPENDING, tiers.tierIdsToMint.map(Number)]));
