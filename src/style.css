@@ -5282,6 +5282,8 @@ a.tier-media-badge:hover .tier-media-badge-ext { color: var(--c-teal); border-co
 .paybox-shop-label { font-size: 11px; font-weight: bold; color: var(--muted); }
 .paybox-shop-all { font-size: 11px; color: var(--c-teal); background: none; border: none; cursor: pointer; padding: 0; }
 .paybox-shop-all:hover { text-decoration: underline; }
+.detail-card-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.detail-card-title-row .paybox-shop-all { text-transform: none; letter-spacing: 0; font-weight: normal; }
 /* top padding leaves room for the badge (sticks up 6px); overflow-x:auto would otherwise clip it */
 .paybox-shop-strip { display: flex; gap: 8px; overflow-x: auto; padding: 8px 3px 4px; }
 .paybox-shop-item { position: relative; flex: 0 0 auto; width: 128px; border: 1px solid var(--c-orange-light); border-radius: 4px; display: flex; flex-direction: column; }

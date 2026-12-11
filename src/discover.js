@@ -24341,7 +24341,16 @@ async function fetchOwnersDistribution(project) {
 // The holder donut on its own, under the Overview chart. The Owners tab pairs it with the table.
 function renderOverviewHolders(project) {
   var card = el('div', 'detail-card');
-  var title = el('div', 'detail-card-title'); title.textContent = project.isRevnet ? 'Owners' : 'Holders'; card.appendChild(title);
+  var title = el('div', 'detail-card-title detail-card-title-row');
+  var label = el('span'); label.textContent = project.isRevnet ? 'Owners' : 'Holders'; title.appendChild(label);
+  // Like the Shop strip's See all: opens the tab with the full holder list.
+  var tabName = project.isRevnet ? 'Owners' : 'Tokens';
+  var view = el('button', 'paybox-shop-all'); view.type = 'button'; view.textContent = 'View token info';
+  view.addEventListener('click', function () {
+    if (_activeDetail && _activeDetail.showTab) navigateProjectSection(project, tabName, undefined, function () { _activeDetail.showTab(tabName); });
+  });
+  title.appendChild(view);
+  card.appendChild(title);
   var body = el('div', 'owners-load');
   var ghost = skel('170px', '170px', 'skel-circle'); ghost.style.margin = '0 auto'; body.appendChild(ghost);
   card.appendChild(body);
