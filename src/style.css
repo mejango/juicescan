@@ -2859,6 +2859,8 @@ input[type="checkbox"].field {
 }
 .usd-balance-pop-chain { color: var(--muted-2); }
 .usd-balance-pop-amt { color: var(--text); font-variant-numeric: tabular-nums; }
+.usd-balance-pop-line { display: block; text-align: right; }
+.usd-balance-pop-sub { font-size: 11px; color: var(--muted-2); }
 .usd-balance-pop-row--empty { opacity: 0.5; }
 .usd-balance-pop-total {
   margin-top: 4px;
@@ -4028,6 +4030,7 @@ dialog[data-covered], dialog[data-covered]::backdrop { visibility: hidden; }
   }
 }
 .skel-circle { border-radius: 50%; }
+.skel-inline { display: inline-block; height: 0.9em; vertical-align: middle; }
 .skel-table .detail-ops-row { align-items: center; }
 
 .detail-card {

@@ -3,7 +3,7 @@
 // Flow: Project ID -> chain -> token count -> memo -> execute
 
 import {
-  el, createComponentWrapper, createProjectAndChainInput,
+  el, valueShimmer, createComponentWrapper, createProjectAndChainInput,
   createWalletButton, selectChain, firstChainForNetwork,
   executeTransaction, executeRead, openPendingReview, renderError, getAddress, getAccount, getViewAs,
   getChainTokens, parseAmount, formatAmount, parseHashDefaults,
@@ -100,7 +100,8 @@ export function renderBurnComponent() {
       lbl.textContent = 'Your project token balance';
       row.appendChild(lbl);
       var val = el('span', 'preview-value');
-      val.textContent = state.balance !== null ? formatAmount(state.balance, 18) : (state.balanceFailed ? 'Could not load' : 'Loading…');
+      if (state.balance === null && !state.balanceFailed) val.appendChild(valueShimmer());
+      else val.textContent = state.balance !== null ? formatAmount(state.balance, 18) : 'Could not load';
       row.appendChild(val);
       balBox.appendChild(row);
       if (getViewAs()) {

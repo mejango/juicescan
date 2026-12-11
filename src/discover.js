@@ -17,7 +17,7 @@ import { confirmedProjectPayment } from './project-pay-receipt.js';
 import { createHookMetadata, hookMetadataId } from './hook-metadata.js';
 import { readProjectNftIdentity, clearProjectNftIdentity, projectFlavor, projectTokenType, rememberProjectInventory, readProjectNftInventory, isNativeInventory, nativeActionUnavailable, renderNativeInventory, requireGenericInventory } from './nft-inventory.js';
 import { createPublicClient, http, keccak256, stringToHex, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodePacked, formatEther, parseEventLogs, toEventSelector } from 'viem';
-import { copyPlainText, busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
+import { valueShimmer, copyPlainText, busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
 import { CHAINS, chainNameFor, getChainTokens, IPFS_PATH_GATEWAYS, usdcByChain, equivalentTokenAddress } from './chain.js';
 import { splitHookProblem } from './split-hook-check.js';
 import { bucketPoolReserves, downsampleTimeSeries, smoothPriceSeries } from './time-series.js';
@@ -6679,7 +6679,7 @@ function mountUsdBalance(project, opts) {
   opts = opts || {};
   var wrap = el('span', 'usd-balance');
   var fig = el('strong', 'usd-balance-fig');
-  fig.textContent = '…';
+  fig.appendChild(valueShimmer('4.5em'));
   wrap.appendChild(fig);
   if (opts.suffix) wrap.appendChild(document.createTextNode(opts.suffix));
 
@@ -6733,15 +6733,18 @@ function appendIndexedStats(statLine, stats) {
   statLine.appendChild(document.createTextNode(stats.paymentsCount === 1 ? ' payment' : ' payments'));
 }
 
-// What each chain raised in dollars, for the hover on the header's raised figure, chains in the project's own
-// order. Empty unless at least one chain raised.
+// What each chain raised, for the hover on the header's raised figure, chains in the project's own order: the
+// amount paid in each token, then the dollars. Empty unless at least one chain raised.
 export function raisedByChainRows(byChain, order) {
   var rank = function (cid) { var i = (order || []).indexOf(Number(cid)); return i < 0 ? 1e9 : i; };
   return (byChain || []).filter(function (row) { return toBigInt(row.volumeUsd) > 0n; })
     .sort(function (a, b) { return rank(a.chainId) - rank(b.chainId); })
     .map(function (row) {
-      // Dollars only: a chain that took more than one token has no single token amount to state.
-      return { name: chainNameOf(row.chainId), text: formatUsd(usdFromScaled(row.volumeUsd)) };
+      // Per-token rows: the project's own volume adds every token together and has no unit.
+      var tokens = ((row.projectTokenBalances && row.projectTokenBalances.items) || [])
+        .filter(function (t) { return toBigInt(t.volume) > 0n; })
+        .map(function (t) { return formatBalance(toBigInt(t.volume), t.decimals, t.tokenSymbol || 'tokens'); });
+      return { name: chainNameOf(row.chainId), tokens: tokens, text: formatUsd(usdFromScaled(row.volumeUsd)) };
     });
 }
 
@@ -6761,7 +6764,9 @@ export function appendHeaderStats(statLine, project) {
       rows.concat([{ name: 'All chains', text: formatUsd(raised), total: true }]).forEach(function (r) {
         var row = el('div', 'usd-balance-pop-row' + (r.total ? ' usd-balance-pop-total' : ''));
         var name = el('span', 'usd-balance-pop-chain'); name.textContent = r.name;
-        var val = el('span', 'usd-balance-pop-amt'); val.textContent = r.text;
+        var val = el('span', 'usd-balance-pop-amt');
+        (r.tokens || []).forEach(function (text) { var line = el('span', 'usd-balance-pop-line'); line.textContent = text; val.appendChild(line); });
+        var usd = el('span', r.tokens && r.tokens.length ? 'usd-balance-pop-line usd-balance-pop-sub' : 'usd-balance-pop-line'); usd.textContent = r.text; val.appendChild(usd);
         row.appendChild(name); row.appendChild(val); pop.appendChild(row);
       });
       rWrap.classList.add('usd-balance--has-pop'); rWrap.appendChild(pop);
@@ -6773,7 +6778,7 @@ export function appendHeaderStats(statLine, project) {
   appendIndexedStats(statLine, stats);
   var one = project.isRevnet ? ' owner' : ' holder', many = one + 's';
   statLine.appendChild(headSep());
-  var oStrong = el('strong'); oStrong.textContent = '…'; statLine.appendChild(oStrong);
+  var oStrong = el('strong'); oStrong.appendChild(valueShimmer('2em')); statLine.appendChild(oStrong);
   var oLabel = document.createTextNode(many); statLine.appendChild(oLabel);
   fetchOwnersCount(project).then(function (result) {
     oStrong.textContent = ownerCountText(result);
@@ -9443,7 +9448,7 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
   leftCol.appendChild(renderPayRuleChangeNotice(project));
   var payCard = renderPayCard(project, nftCart);
   leftCol.appendChild(payCard);
-  // On phones, Activity becomes the first detail subtab (added below, and default) instead of a tall
+  // On phones, Activity becomes the first detail subtab (added below; Overview stays the default) instead of a tall
   // always-on card wedged between Pay and the tabs; on wider screens it stays in the left column.
   var activityAsTab = !!(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
   activityCardEl = renderActivityCard(project, { asTab: activityAsTab });
@@ -9458,6 +9463,7 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
       var wrap = el('div');
       if (project.isRevnet && project.stages && project.stages.length) wrap.appendChild(renderPriceChart(project, project.stages));
       else if (!project.isRevnet) wrap.appendChild(renderFundingChart(function () { return fetchFundingHistory(project); }));
+      wrap.appendChild(renderOverviewHolders(project));
       wrap.appendChild(renderAboutSection(project, payCard.shopPreview));
       return wrap;
     },
@@ -9526,8 +9532,8 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
     var oldAbout = overview && overview.querySelector('.detail-about-card');
     if (oldAbout && oldAbout.parentNode) oldAbout.parentNode.replaceChild(renderAboutCard(project), oldAbout);
   };
-  // Resolve the initial tab (from a deep link) case-insensitively; fall back to the first tab.
-  var startTab = tabs[0];
+  // Resolve the initial tab (from a deep link) case-insensitively; fall back to Overview, else the first tab.
+  var startTab = tabs.indexOf('Overview') >= 0 ? 'Overview' : tabs[0];
   // Preserve project links created before the activity feed was renamed "Latest".
   if (tabSlug(initialTab) === 'activity') initialTab = 'Latest';
   // Preserve links created while the revnet holder tab briefly used "Tokens".
@@ -22882,7 +22888,8 @@ export var BENDYSTRAW_PROJECT_QUERY = 'query($where: projectFilter, $limit: Int!
   + 'metadataUri metadata handle name description projectTagline logoUri coverImageUri infoUri payDisclosure '
   + 'tags twitter farcaster discord telegram domain tokens } } }';
 var BENDYSTRAW_RAISED_BY_CHAIN_QUERY = 'query($suckerGroupId: String!, $version: Int!, $limit: Int!) { '
-  + 'projects(where: { suckerGroupId: $suckerGroupId, version: $version }, limit: $limit) { items { chainId volumeUsd } } }';
+  + 'projects(where: { suckerGroupId: $suckerGroupId, version: $version }, limit: $limit) { items { chainId volumeUsd '
+  + 'projectTokenBalances { items { tokenSymbol decimals volume } } } } }';
 // Cross-chain aggregate stats for a sucker group (the honest omnichain totals).
 var BENDYSTRAW_SUCKER_GROUP_STATS_QUERY = 'query($ids: [String], $limit: Int!) { '
   + 'suckerGroups(where: { id_in: $ids }, limit: $limit) { items { id volumeUsd paymentsCount contributorsCount } } }';
@@ -24321,6 +24328,21 @@ async function fetchOwnersDistribution(project) {
     totalBalance: totalBalance,
     truncated: result.totalCount > result.items.length,
   };
+}
+
+// The holder donut on its own, under the Overview chart. The Owners tab pairs it with the table.
+function renderOverviewHolders(project) {
+  var card = el('div', 'detail-card');
+  var title = el('div', 'detail-card-title'); title.textContent = project.isRevnet ? 'Owners' : 'Holders'; card.appendChild(title);
+  var body = el('div', 'owners-load');
+  var ghost = skel('170px', '170px', 'skel-circle'); ghost.style.margin = '0 auto'; body.appendChild(ghost);
+  card.appendChild(body);
+  fetchOwnersDistribution(project).then(function (data) {
+    if (!card.isConnected) return;
+    if (!data.participants.length || data.totalBalance === 0n) { card.remove(); return; }
+    body.replaceChildren(renderOwnersPieChart(data.participants, data.totalBalance, data.totalSupply, project.tokenSymbol || 'token'));
+  }).catch(function () { card.remove(); });
+  return card;
 }
 
 function renderOwnersAll(project) {
