@@ -67,10 +67,10 @@ describe('burn form', () => {
     const root = renderBurnComponent();
     document.body.appendChild(root);
     await flush();
-    expect(root.querySelector('.pay-preview .preview-value').textContent).toBe('Loading…');
+    expect(root.querySelector('.pay-preview .preview-value [aria-label="Loading"]')).not.toBeNull();
     balance.resolve(parseEther('5'));
     await flush();
-    expect(root.querySelector('.pay-preview .preview-value').textContent).not.toBe('Loading…');
+    expect(root.querySelector('.pay-preview .preview-value [aria-label="Loading"]')).toBeNull();
   });
 
   it('opens the review at the click, reads balance and controller together, and sends only after both', async () => {

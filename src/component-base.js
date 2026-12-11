@@ -141,6 +141,15 @@ export function el(tag, className) {
   return e;
 }
 
+// An inline shimmer standing in for a value that is still loading.
+export function valueShimmer(width) {
+  var ghost = el('span', 'skel skel-inline');
+  ghost.style.width = width || '4em';
+  ghost.setAttribute('role', 'status');
+  ghost.setAttribute('aria-label', 'Loading');
+  return ghost;
+}
+
 // A document event handler that runs `fn` only while `node` is on the page. It stays subscribed while the node
 // is off the page, since a cached tab panel can be shown again.
 export function onDocumentWhileConnected(node, type, fn) {
