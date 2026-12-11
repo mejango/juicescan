@@ -88,3 +88,5 @@
 - Keep selected NFTs next to the verified token return, before any remaining-credit Add choices. Show “and” only for an available, positive token quote and a ready selection. Measure desktop activity against the active tab’s contents so a tall tab can both grow and shrink the history.
 
 - Show reserved-recipient editing only when the displayed ruleset reserves tokens. A positive rate with no recipients still needs a way to add its first recipient. Test both the Rulesets view and its Owner shortcut.
+
+- A chain name drawn beside a treasury action must be the chain used for that action's project ID, accounting token, rules, recipients and authority. Verify a sibling with a different project ID and owner.

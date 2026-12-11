@@ -925,3 +925,16 @@ Review: All 120 mounted payment tests passed. Chromium checked the desktop activ
 - **Resource budget:** Reuse the open Juicescan PR and release. No additional package or onchain action.
 
 - [x] Verified zero and positive-rate action visibility in both rendered views, including empty groups. Ruleset scope and hook order passed. Split edit footers have 12 px of separation. All 60 focused regressions passed and the production startup budget passed at 740,793 bytes.
+
+## Plan refinement
+
+- **Objective:** List each deployment under Payouts, then Surplus allowance, with each action bound to its displayed chain and accounting token.
+- **System fit:** Extend the Funds tab’s existing chain snapshots. Render splits for each local project and selected token, then open the existing checked, simulated action with its chain selected.
+- **Reuse and simplicity:** Reuse the existing balances, remaining limits, split routing, owner verification and transaction modals. Retain horizontal space for amounts on mobile and the existing token tabs.
+- **Evidence and unknowns:** The balance table already spans chains but both access sections use the home project. Current actions choose the first chain. Show missing contexts and failed reads explicitly.
+- **Verification:** Test a single chain, distinct sibling project IDs, limits, recipients and remaining allowances, row-scoped actions, and isolated failures. Verify the rendered deployment and production build with read-only checks.
+- **Resource budget:** Start reads concurrently, reuse a single snapshot per supported chain, and avoid a second release when the neighboring PR can be included without delay.
+
+- [ ] Implement, verify and release inline treasury sections.
+
+Review: Two mounted regressions verified Ethereum and Base with distinct project IDs, rates, recipients and owners, the Base action modals, a failed sibling, and a compact single-chain view. All 41 focused tests passed; startup size is 739,651 bytes compressed.
