@@ -903,6 +903,31 @@ Review: The built SOS Owner tab displayed jango.eth using live chain and indexer
 
 ## Plan refinement
 
+- **Objective:** Keep selected NFTs immediately below the quoted return, with “and” only for a verified token-and-item return. Place remaining optional purchases and Add buttons afterward. Let desktop project activity use space beside a tall active tab.
+- **System fit:** Juicescan already computes all cart offers, net credits and exact payment data. Only their presentation and the existing desktop feed height calculation need changing.
+- **Reuse and simplicity:** Reuse nftBlock, appendReceipt, renderNftSuggestion and sizeActivity. Keep the short-history intrinsic height, scrollable feed, footer and existing mobile Latest tab.
+- **Evidence and unknowns:** The suggestion placeholder is inserted before the token amount today; the desktop activity cap is independent of actual tab height.
+- **Verification:** Test the selected item and optional Add together, loading or missing token return, stable receipts, and resizing a long and short history. Verify the public release with no wallet actions, matching dual pins and Center routes.
+- **Resource budget:** Reuse existing fixtures and CSS. Avoid new dependencies, network reads and duplicate cart logic.
+
+- [x] Adjust and test preview order and desktop activity sizing.
+- [ ] Verify and release the merged build through the official link.
+
+Review: All 120 mounted payment tests passed. Chromium checked the desktop activity feed growing beyond its ordinary scroll cap, shrinking when details collapse, and keeping a one-event history compact. The bundle passed its compressed startup budget.
+
+## Plan refinement
+
+- **Objective:** Hide reserved-recipient editing when the displayed ruleset reserves nothing. Keep editing for positive rates, including a first recipient, and separate the payout edit button from its recipients. Group the cash-out scope with the hook switches, ending with the hook identity.
+- **System fit:** Use the current selected chain and ruleset in the Rulesets view and the project ruleset in its Owner shortcut. The transaction editor retains its current onchain verification.
+- **Reuse and simplicity:** Reuse the decoded `reservedPercent` and existing split footer styling without new reads.
+- **Evidence and unknowns:** The reserved editor currently appears independent of rate at both entry points. Payout editors use a six-pixel inline margin.
+- **Verification:** Cover zero and positive rates in the actual views with empty recipients, run related regressions, and check the production bundle.
+- **Resource budget:** Reuse the open Juicescan PR and release. No additional package or onchain action.
+
+- [x] Verified zero and positive-rate action visibility in both rendered views, including empty groups. Ruleset scope and hook order passed. Split edit footers have 12 px of separation. All 60 focused regressions passed and the production startup budget passed at 740,793 bytes.
+
+## Plan refinement
+
 - **Objective:** List each deployment under Payouts, then Surplus allowance, with each action bound to its displayed chain and accounting token.
 - **System fit:** Extend the Funds tab’s existing chain snapshots. Render splits for each local project and selected token, then open the existing checked, simulated action with its chain selected.
 - **Reuse and simplicity:** Reuse the existing balances, remaining limits, split routing, owner verification and transaction modals. Retain horizontal space for amounts on mobile and the existing token tabs.

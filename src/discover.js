@@ -191,9 +191,6 @@ var PRICE_HISTORY_MAX_POINTS = 3000;
 var ACTIVITY_PAGE_SIZE = 10;
 // Project feed rows loaded per indexer query before the "more" control asks for the next page.
 var ACTIVITY_FETCH_PAGE = 250;
-// Default .activity-feed scroll height (mirrors style.css). sizeActivity() grows the feed to 2x this (or the body
-// height) so loaded activity isn't hidden behind a short scrollbox.
-var ACTIVITY_FEED_BASE_PX = 390;
 // Inline chain logos (brand marks), keyed by chain family. Testnets reuse their parent chain's mark.
 var CHAIN_LOGO_SVG = {
   eth: '<svg viewBox="0 0 24 24" width="15" height="15"><circle cx="12" cy="12" r="12" fill="#627EEA"/><path d="M12 4v5.9l5 2.25z" fill="#fff" fill-opacity=".6"/><path d="M12 4L7 12.15l5-2.25z" fill="#fff"/><path d="M12 16v3.99l5-6.92z" fill="#fff" fill-opacity=".6"/><path d="M12 19.99V16l-5-3.07z" fill="#fff"/><path d="M12 15.07l5-2.92-5-2.24z" fill="#fff" fill-opacity=".2"/><path d="M7 12.15l5 2.92v-5.16z" fill="#fff" fill-opacity=".6"/></svg>',
@@ -6863,8 +6860,8 @@ function percentFromRuleset(value) {
 // The reserved rate (% of issuance) a project's ruleset metadata encodes, or null when unknown.
 // reservedPercent is out of 10,000, so /100 is the percent. A rate of 0 is a real answer — never a
 // reason to fall back to 100.
-function reservedRatePctFor(project) {
-  var rp = project && project.metadata && project.metadata.reservedPercent;
+function reservedRatePctFor(metadata) {
+  var rp = metadata && metadata.reservedPercent;
   return rp == null ? null : Number(rp) / 100;
 }
 
@@ -9449,23 +9446,9 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
   // On phones, Activity becomes the first detail subtab (added below, and default) instead of a tall
   // always-on card wedged between Pay and the tabs; on wider screens it stays in the left column.
   var activityAsTab = !!(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
-  // Give long histories a roomy scroll viewport, but let shorter histories keep their natural height so the
-  // prompt footer follows the final activity row instead of being pushed to the bottom of an empty panel.
-  function sizeActivity() {
-    if (activityAsTab || !activityCardEl || !activityCardEl.isConnected) return;
-    var feed = activityCardEl.querySelector('.activity-feed');
-    if (!feed) return;
-    if (!feed.querySelector('.activity-row')) { feed.style.minHeight = ''; feed.style.maxHeight = ''; return; }
-    // A tall ceiling: twice the default 390px feed, and at least most of the viewport. Content shorter than
-    // this shows at its natural height; longer histories scroll within the panel.
-    var target = Math.max(2 * ACTIVITY_FEED_BASE_PX, Math.round(0.82 * (window.innerHeight || 900)));
-    feed.style.minHeight = '';
-    feed.style.maxHeight = target + 'px';
-  }
-  activityCardEl = renderActivityCard(project, { asTab: activityAsTab, onContent: function () { requestAnimationFrame(sizeActivity); } });
+  activityCardEl = renderActivityCard(project, { asTab: activityAsTab });
   if (!activityAsTab) leftCol.appendChild(activityCardEl);
   columns.appendChild(leftCol);
-  window.addEventListener('resize', function () { requestAnimationFrame(sizeActivity); });
 
   var rightCol = el('div', 'project-detail-right');
   // Sections build lazily on first view so the cross-chain "Ops" fan-out only fires when opened.
@@ -9667,6 +9650,7 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
   showTab(startTab);
   rightCol.appendChild(contentArea);
   columns.appendChild(rightCol);
+  if (!activityAsTab) fitProjectActivity(activityCardEl, contentArea);
 
   wrap.appendChild(columns);
   return wrap;
@@ -10665,18 +10649,18 @@ export function renderPayCard(project, cart) {
     });
   }
 
-  // The selected NFTs, listed under "You get" with a small preview thumbnail (juicy-vision "+ Original").
+  // Purchased items use the cart's media, quantity and price.
   function nftBlock() {
     var sel = nftSelectionList();
     var previous = selectedThumbnails;
     selectedThumbnails = new Map();
     if (!sel.length) return null;
     var box = el('div', 'paybox-nft-list');
+    box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Selected NFTs');
     // Tier ids repeat across collections: only the cart's own collection, once read, prices its rows.
     var priced = state.shop && cart.matches(state.shop) ? state.shop : null;
     sel.forEach(function (s) {
       var row = el('div', 'paybox-nft-row');
-      var plus = el('span', 'paybox-nft-plus'); plus.textContent = '+'; row.appendChild(plus);
       // Preserve the decoded image (or its gateway fallback) when a cart or quote update redraws this same item.
       var url = cart.image(s.id);
       var image = previous.get(s.id);
@@ -10700,9 +10684,16 @@ export function renderPayCard(project, cart) {
 
   // The hook normalizes context.amount, charges the full discounted basket, then stores any excess for the
   // beneficiary. A positive net increase covers even credit-restricted items with fresh funds.
-  function appendReceipt(labelled, offer) {
-    var items = nftBlock(); if (items) feedback.appendChild(items);
+  function appendReceipt(labelled) {
     var p = state.preview, shop = state.shop, token = state.token, chainId = state.chainId;
+    var items = nftBlock();
+    if (items) {
+      if (labelled && payPreviewCanSubmit(state.phase, p) && !p.quoteFailed && !nftCheckoutBlock() && toBigInt(p.minReturnedTokens) > 0n) {
+        var and = el('div', 'paybox-yg-label'); and.textContent = 'and'; items.prepend(and);
+      }
+      feedback.appendChild(items);
+    }
+    var offer = renderNftSuggestion();
     var surface = state.terminalSurfaceChain === chainId ? state.terminalSurface : null;
     if (state.mode !== 'pay' || !payPreviewCanSubmit(state.phase, p) || p.quoteFailed || Date.now() - state.previewAt > 30000
       || !state.contextsReady || !token || token.viaRouter || p.viaRouter || !sameAddr(p.terminal, getAddress('JBMultiTerminal', chainId))
@@ -10987,7 +10978,6 @@ export function renderPayCard(project, cart) {
       return;
     }
 
-    var offer = renderNftSuggestion();
     var checkoutSummary = nftCheckoutSummary();
     if (checkoutSummary) feedback.appendChild(checkoutSummary);
     var plainPay = nftUnavailableNote();
@@ -11006,7 +10996,7 @@ export function renderPayCard(project, cart) {
         whyRow.appendChild(retryQuote);
       }
       feedback.appendChild(whyRow);
-      var nbW = nftBlock(); if (nbW) feedback.appendChild(nbW);
+      appendReceipt(false);
       return;
     }
 
@@ -11026,7 +11016,7 @@ export function renderPayCard(project, cart) {
     // A verified payment can intentionally mint no project tokens (for example, a balance-funding project with
     // weight 0). Keep selected NFT receipts visible.
     if (!payTokenOutputVisible(project.ruleset && project.ruleset.weight, state.phase, p)) {
-      appendReceipt(false, offer);
+      appendReceipt(false);
       return;
     }
 
@@ -11037,7 +11027,7 @@ export function renderPayCard(project, cart) {
     var hasEnteredPay = enteredPay != null && enteredPay > 0n;
     var receivedNonZero = p && payHasBeneficiaryTokens(p);
     if (!hasEnteredPay || (state.phase !== 'previewing' && !receivedNonZero && !(p && p.unavailable))) {
-      appendReceipt(false, offer);
+      appendReceipt(false);
       return;
     }
 
@@ -11052,7 +11042,7 @@ export function renderPayCard(project, cart) {
       val.textContent = 'preview unavailable';
       valRow.appendChild(val);
       feedback.appendChild(valRow);
-      var nbU = nftBlock(); if (nbU) feedback.appendChild(nbU);
+      appendReceipt(false);
       return;
     }
     if (state.phase === 'previewing') val.textContent = '…';
@@ -11060,7 +11050,7 @@ export function renderPayCard(project, cart) {
     valRow.appendChild(val);
     feedback.appendChild(valRow);
 
-    appendReceipt(true, offer);
+    appendReceipt(true);
   }
 
   // The payment a preview or a loosened tolerance belongs to.
@@ -15318,6 +15308,23 @@ export function renderProjectPendingPayments(project) {
   return panel;
 }
 
+// A long feed can use the space beside the current tab. Measure the tab content itself: the stretched
+// right column also reflects the feed's height, so using it would prevent the feed shrinking again.
+export function fitProjectActivity(card, tabContent) {
+  if (typeof ResizeObserver === 'undefined') return;
+  var feed = card.querySelector('.activity-feed');
+  var observer = new ResizeObserver(function () {
+    if (!card.isConnected) { observer.disconnect(); return; }
+    var feedRect = feed.getBoundingClientRect();
+    var footer = card.getBoundingClientRect().bottom - feedRect.bottom;
+    var space = Math.max(0, Math.floor(tabContent.getBoundingClientRect().bottom - feedRect.top - footer));
+    feed.style.setProperty('--activity-tab-space', space + 'px');
+  });
+  observer.observe(tabContent);
+  // Payment, filter and pagination changes can shift the available space without resizing the right tab.
+  Array.from(card.parentElement.children).forEach(function (block) { observer.observe(block); });
+}
+
 export function renderActivityCard(project, opts) {
   var card = el('div', 'detail-card');
   var pendingPayments = renderProjectPendingPayments(project);
@@ -16191,8 +16198,6 @@ export function rulesetRows(r, m, project) {
     ['TOKEN', 'Reserved rate', percentFromRuleset(m.reservedPercent)],
     ['TOKEN', 'Issuance cut percent', formatCutPercent(r.weightCutPercent)],
     ['TOKEN', 'Cash out tax', cashOutTaxLabel(m.cashOutTaxRate)],
-    // On-chain bit is scopeCashOutsToLocalBalances: true = local-only, so total surplus is DISABLED.
-    ['TOKEN', 'Cash outs use total surplus', m.scopeCashOutsToLocalBalances ? 'Disabled' : 'Enabled'],
     ['TOKEN', 'Base currency', baseUnit],
     ['TOKEN', 'Project owner token minting', m.allowOwnerMinting ? 'Enabled' : 'Disabled'],
     ['TOKEN', 'Internal credit transfers', m.pauseCreditTransfers ? 'Paused' : 'Allowed'],
@@ -16206,9 +16211,11 @@ export function rulesetRows(r, m, project) {
     ['OTHER RULES', 'Set custom token', m.allowSetCustomToken ? 'Enabled' : 'Disabled'],
     ['OTHER RULES', 'Add accounting context', m.allowAddAccountingContext ? 'Enabled' : 'Disabled'],
     ['OTHER RULES', 'Add price feed', m.allowAddPriceFeed ? 'Enabled' : 'Disabled'],
+    // On-chain bit is scopeCashOutsToLocalBalances: true = local-only, so total surplus is DISABLED.
+    ['EXTENSION', 'Cash outs use total surplus', m.scopeCashOutsToLocalBalances ? 'Disabled' : 'Enabled'],
+    ['EXTENSION', 'Use data hook for payments', m.useDataHookForPay ? 'Enabled' : 'Disabled'],
+    ['EXTENSION', 'Use data hook for cash outs', m.useDataHookForCashOut ? 'Enabled' : 'Disabled'],
     ['EXTENSION', 'Data hook', (m.dataHook && m.dataHook !== ZERO_ADDRESS) ? truncAddr(m.dataHook) : 'None'],
-    ['EXTENSION', 'Use for payments', m.useDataHookForPay ? 'Enabled' : 'Disabled'],
-    ['EXTENSION', 'Use for cash outs', m.useDataHookForCashOut ? 'Enabled' : 'Disabled'],
   ];
 }
 
@@ -16438,7 +16445,7 @@ export function createRulesetSplitsLoader(project, deps) {
 }
 
 // "Rulesets & Funds" tab for owned (non-revnet) projects.
-function renderRulesetsFundsSection(project) {
+export function renderRulesetsFundsSection(project) {
   var section = el('div', 'detail-section');
   if (!project.ruleset || !project.metadata) {
     section.appendChild(emptyCard('Rulesets', 'No active ruleset found onchain.'));
@@ -16573,7 +16580,7 @@ function renderRulesetsFundsSection(project) {
     }
     // Subtle "Edit" CTA under a splits section (operator-gated inside the modal).
     function splitEditLink(col, onClick) {
-      var foot = el('div', 'detail-about-foot'); foot.style.marginTop = '6px';
+      var foot = el('div', 'detail-about-foot rf-split-edit');
       var a = el('button', 'operator-cta'); a.textContent = 'Edit';
       a.addEventListener('click', function (e) { e.preventDefault(); onClick(); });
       foot.appendChild(a); col.appendChild(foot);
@@ -16591,7 +16598,8 @@ function renderRulesetsFundsSection(project) {
     renderGroup(rightCol, 'TOKEN');
     var rs = splitsSection(rightCol, 'RESERVED TOKEN SPLITS'); var rsBox = rs.box;
     var rsReserved = null;
-    if (offset === 0) {
+    var reservedRatePct = reservedRatePctFor(v.m) ?? 0;
+    if (offset === 0 && reservedRatePct > 0) {
       splitEditLink(rightCol, function () {
         openEditSplitsModal(project, { chainId: viewChain, groupId: RESERVED_TOKEN_SPLIT_GROUP, title: 'Edit reserved recipients', prefill: rsReserved || undefined, gateText: 'to edit reserved recipients.', note: 'Editing reserved token recipients for this ruleset cycle.', displayedRuleset: { id: String(v.r.id), cycleNumber: Number(v.r.cycleNumber || 0) } });
       });
@@ -16602,7 +16610,6 @@ function renderRulesetsFundsSection(project) {
 
     // Reserved-token splits (single, token-agnostic). The reserved rate turns each split's group share
     // into a share of issuance, so the card can show both without inventing a recipient.
-    var reservedRatePct = Number(v.m && v.m.reservedPercent != null ? v.m.reservedPercent : 0) / 100;
     splitsLoader.reserved(viewChain, v.r.id)
       .then(function (splits) { rsReserved = splits; renderSplitsInto(rsBox, splits, { project: project, chainId: viewChain, kind: 'reserved', limitPct: reservedRatePct }); })
       .catch(function () { rsBox.innerHTML = ''; rsBox.textContent = 'Could not verify reserved-token splits.'; });
@@ -16617,7 +16624,7 @@ function renderRulesetsFundsSection(project) {
         var faAllow = kvRow('Surplus allowance', '…', PROTOCOL_CONCEPTS.surplusAllowance); faContainer.appendChild(faAllow);
         var psSh = el('div', 'rf-section'); psSh.textContent = kind.symbol + ' PAYOUT SPLITS'; faContainer.appendChild(psSh);
         var psBox = el('div'); psBox.appendChild(kvRow('Recipients', '…')); faContainer.appendChild(psBox);
-        var foot = el('div', 'detail-about-foot'); foot.style.marginTop = '6px';
+        var foot = el('div', 'detail-about-foot rf-split-edit');
         var editA = el('button', 'operator-cta'); editA.textContent = 'Edit'; foot.appendChild(editA);
         if (offset === 0) faContainer.appendChild(foot);
         splitsLoader.fundsAccess(viewChain, v.r.id, kind).then(function (fa) {
@@ -18943,14 +18950,16 @@ var OWNER_POWERS = [
 // Everyday owner/operator edits that live on other tabs (About card, Rulesets splits, Tokens card) —
 // mirrored here because this tab is where people look for them. Each row opens the exact same modal as
 // its home surface; the permission gate lives inside the modal per the house pattern.
-function renderEditsCard(project) {
+export function renderEditsCard(project) {
   var card = el('div', 'detail-card');
   var title = el('div', 'detail-card-title'); title.textContent = 'Edits'; card.appendChild(title);
   var rows = [
     { label: 'Set project metadata', desc: 'Update the project’s name, logo, description, links, and tags.', cta: 'Edit project', open: function (p) { openEditProjectModal(p); } },
     { label: 'Set token metadata', desc: 'Set the project token’s name and symbol (deploys the ERC-20 if the project still uses credits).', cta: 'Edit token', open: function (p) { openEditTokenModal(p); } },
-    { label: 'Set splits', desc: 'Edit the reserved token recipients. Payout splits are edited per token from the Rulesets tab.', cta: 'Edit reserved splits', open: function (p) { openEditSplitsModal(p); } },
   ];
+  if (reservedRatePctFor(project.metadata) > 0) {
+    rows.push({ label: 'Set splits', desc: 'Edit the reserved token recipients. Payout splits are edited per token from the Rulesets tab.', cta: 'Edit reserved splits', open: function (p) { openEditSplitsModal(p); } });
+  }
   rows.forEach(function (r) {
     var row = el('div', 'powers-row');
     var head = el('div', 'powers-head');
@@ -26950,7 +26959,7 @@ function openEditSplitsModal(project, opts) {
 
   var isReservedGroup = String(groupId) === String(RESERVED_TOKEN_SPLIT_GROUP);
   var reservedRatePct = isReservedGroup
-    ? (opts.reservedRatePct != null ? Number(opts.reservedRatePct) : reservedRatePctFor(project))
+    ? (opts.reservedRatePct != null ? Number(opts.reservedRatePct) : reservedRatePctFor(project.metadata))
     : null;
   var verifiedDuration = opts.verifiedRuleset && opts.verifiedRuleset.duration != null
     ? Number(opts.verifiedRuleset.duration)
