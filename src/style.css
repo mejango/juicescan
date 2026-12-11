@@ -3529,6 +3529,7 @@ dialog[data-covered], dialog[data-covered]::backdrop { visibility: hidden; }
 .rf-col .rf-section:first-child { margin-top: 4px; }
 /* FUNDS ACCESS lives in a sub-container; its first section header should keep the normal section gap. */
 .rf-col .rf-fa .rf-section:first-child { margin-top: 14px; }
+.rf-split-edit { margin-top: 12px; }
 .rf-diff { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .rf-diff-old { color: var(--c-pink); background: rgba(196,53,80,0.10); padding: 1px 6px; border-radius: 2px; }
 .rf-diff-new { color: var(--c-green); background: rgba(61,122,90,0.12); padding: 1px 6px; border-radius: 2px; }

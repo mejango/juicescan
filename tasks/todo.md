@@ -914,3 +914,14 @@ Review: The built SOS Owner tab displayed jango.eth using live chain and indexer
 - [ ] Verify and release the merged build through the official link.
 
 Review: All 120 mounted payment tests passed. Chromium checked the desktop activity feed growing beyond its ordinary scroll cap, shrinking when details collapse, and keeping a one-event history compact. The bundle passed its compressed startup budget.
+
+## Plan refinement
+
+- **Objective:** Hide reserved-recipient editing when the displayed ruleset reserves nothing. Keep editing for positive rates, including a first recipient, and separate the payout edit button from its recipients. Group the cash-out scope with the hook switches, ending with the hook identity.
+- **System fit:** Use the current selected chain and ruleset in the Rulesets view and the project ruleset in its Owner shortcut. The transaction editor retains its current onchain verification.
+- **Reuse and simplicity:** Reuse the decoded `reservedPercent` and existing split footer styling without new reads.
+- **Evidence and unknowns:** The reserved editor currently appears independent of rate at both entry points. Payout editors use a six-pixel inline margin.
+- **Verification:** Cover zero and positive rates in the actual views with empty recipients, run related regressions, and check the production bundle.
+- **Resource budget:** Reuse the open Juicescan PR and release. No additional package or onchain action.
+
+- [x] Verified zero and positive-rate action visibility in both rendered views, including empty groups. Ruleset scope and hook order passed. Split edit footers have 12 px of separation. All 60 focused regressions passed and the production startup budget passed at 740,793 bytes.
