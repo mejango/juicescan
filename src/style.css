@@ -4142,6 +4142,23 @@ dialog[data-covered], dialog[data-covered]::backdrop { visibility: hidden; }
   padding-right: 12px;
 }
 
+@media (max-width: 600px) {
+  .activity-feed.dwell-scroll {
+    max-height: 70vh;
+    overflow-y: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    border-radius: 8px;
+    transition: box-shadow 150ms;
+  }
+  .activity-feed.dwell-scroll[data-armed] {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-shadow: 0 0 0 1px var(--c-teal-light);
+  }
+}
+
 @media (min-width: 601px) {
   .project-detail-left .activity-feed:has(.activity-row) {
     max-height: max(780px, 82vh, var(--activity-tab-space, 0px));

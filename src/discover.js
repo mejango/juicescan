@@ -15339,6 +15339,43 @@ export function fitProjectActivity(card, tabContent) {
   Array.from(card.parentElement.children).forEach(function (block) { observer.observe(block); });
 }
 
+// Phones show the feed as a box in the Latest tab. A swipe scrolls the page until a short hold arms
+// the box. iOS picks a touch's scroller when the touch starts, so arming takes hold on the next swipe:
+// the box stays armed across swipes (outlined) and disarms on a touch outside it or after a few idle
+// seconds. The same as juicebox.money and revnet.money.
+var DWELL_MS = 200, DWELL_SLOP_PX = 8, ARMED_IDLE_MS = 4000;
+export function dwellToScroll(box) {
+  var dwell, idle, start = null;
+  box.classList.add('dwell-scroll');
+  function cancel() { clearTimeout(dwell); start = null; }
+  function outside(event) { if (!box.contains(event.target)) disarm(); }
+  function disarm() {
+    clearTimeout(idle);
+    document.removeEventListener('touchstart', outside);
+    delete box.dataset.armed;
+  }
+  box.addEventListener('touchstart', function (event) {
+    cancel();
+    clearTimeout(idle);
+    if ('armed' in box.dataset) return;
+    start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+    dwell = setTimeout(function () {
+      box.dataset.armed = '';
+      document.addEventListener('touchstart', outside, { passive: true });
+      if (navigator.vibrate) navigator.vibrate(8);
+    }, DWELL_MS);
+  }, { passive: true });
+  box.addEventListener('touchmove', function (event) {
+    var touch = event.touches[0];
+    if (start && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > DWELL_SLOP_PX) cancel();
+  }, { passive: true });
+  box.addEventListener('touchend', function () {
+    cancel();
+    if ('armed' in box.dataset) idle = setTimeout(disarm, ARMED_IDLE_MS);
+  });
+  box.addEventListener('touchcancel', cancel);
+}
+
 export function renderActivityCard(project, opts) {
   var card = el('div', 'detail-card');
   var pendingPayments = renderProjectPendingPayments(project);
@@ -15366,6 +15403,7 @@ export function renderActivityCard(project, opts) {
   var body = el('div', 'activity-feed');
   body.appendChild(skelActivityRows(5));
   card.appendChild(body);
+  if (opts && opts.asTab) dwellToScroll(body);
 
   var allRows = [];
   var cap = ACTIVITY_FETCH_PAGE, hasMore = false;
