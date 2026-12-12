@@ -383,7 +383,7 @@ function initTabs() {
           rows.forEach(function (row) {
             var line = document.createElement('div');
             line.className = 'wallet-menu-balance-row';
-            var label = document.createElement('span'); label.textContent = row.label;
+            var label = document.createElement('span'); label.textContent = row.label; label.title = row.label;
             var value = document.createElement('strong'); value.textContent = row.value;
             line.appendChild(label); line.appendChild(value); panel.appendChild(line);
           });

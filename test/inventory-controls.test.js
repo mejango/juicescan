@@ -45,7 +45,7 @@ it('native checkout shares Shop and preview selection with exact mixed-price tot
   const p = project(403), cart = makeNftCart(), payCard = renderPayCard(p, cart);
   document.body.append(payCard, payCard.shopPreview, renderShopSection(p, undefined, cart));
   await vi.waitFor(() => expect(document.querySelector('input[aria-label="Selected NFT amount"]')).not.toBeNull());
-  expect([...document.querySelectorAll('.paybox-mode option')].map(x => x.value)).toEqual(['pay', 'addbalance']);
+  expect([...document.querySelectorAll('.paybox-mode option')].map(x => x.value)).toEqual(['pay', 'addbalance', 'signal']);
   expect(document.querySelector('.paybox > .paybox-amount-row').hidden).toBe(true);
   expect(document.querySelectorAll('.shop-grid .shop-tier')).toHaveLength(2);
   const orange = document.querySelector('.shop-tier[data-tier-id="7"]');

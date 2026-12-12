@@ -47,6 +47,7 @@ import { proposeSafeTx, getSafeNextNonce, listPendingSafeTxs, confirmSafeTx, exe
 import { buildStep, loadTray, saveTray, upsertStep, registerPowerKinds, multiSendBatchCalls, simulateBatchCalls } from './safe-batch.js';
 import { proposeSafeTransactions, txHashForSafeTx } from './safe-app.js';
 import { pinJson, pinFile, encodeIpfsUriToBytes32, base58Decode } from './ipfs-pin.js';
+import { memoMedia, memoWithMedia } from './memo-media.js';
 import { toggleRow, deploySalt, DEPLOY_721_COMPONENTS, PAY_DATA_HOOK_RULESET_COMPONENTS, fillSplits, SPLIT_SALES_TOKEN_CREDIT_TITLE, CALLER_RECIPIENT_LABEL as DISTRIBUTION_CALLER_LABEL, callerRecipientHint } from './create-shared.js';
 import { isEnsName } from './ens.js';
 import { CHUNK_FAILED_TEXT, chunkFailure, chunkReloadButton } from './chunk-failure.js';
@@ -4896,6 +4897,40 @@ export function renderPayReviewItems(items) {
   });
   return list;
 }
+// A row's note, quoted, then the picture its memo links at its end: the feed shows the picture, not the link.
+function appendActivityNote(parent, memo, className) {
+  var parts = memoMedia(memo);
+  if (parts.text) {
+    var quote = el('div', className);
+    quote.textContent = '“' + parts.text + '”';
+    parent.appendChild(quote);
+  }
+  var src = parts.mediaUri && ipfsToHttp(parts.mediaUri);
+  if (src) {
+    var img = el('img', 'activity-note-img'); img.src = src; img.alt = ''; img.loading = 'lazy';
+    parent.appendChild(img);
+  }
+}
+
+// Arbitrum first, then the other L2s; testnets mirror the order. A signal goes where gas is cheapest.
+var SIGNAL_CHAIN_ORDER = [42161, 8453, 10, 421614, 84532, 11155420];
+
+// A review's Note row: the note as written, with its picture, never the link the memo carries. `preview` is the
+// picked file's local view; without it the pinned picture is read from IPFS.
+export function noteReviewRow(memo, preview) {
+  var parts = memoMedia(String(memo || '').trim());
+  if (!parts.text && !parts.mediaUri) return null;
+  if (!parts.mediaUri) return ['Note', parts.text];
+  var src = preview || ipfsToHttp(parts.mediaUri);
+  return ['Note', parts.text, function () {
+    var value = el('span', 'pay-review-note');
+    if (parts.text) value.append(parts.text);
+    var img = el('img', 'pay-review-note-img'); img.src = src; img.alt = '';
+    value.appendChild(img);
+    return value;
+  }];
+}
+
 export function payReviewRows(r) {
   var rows = [['Send', r.amount], ['On', r.chain]];
   // Bought items come with the tokens: drawn with their artwork, they sit under what the payer gets. With no
@@ -4908,7 +4943,8 @@ export function payReviewRows(r) {
   }] : [receiptLabel, r.minimum]);
   if (r.lands) rows.push(['Lands', r.lands]);
   if (!r.addBalance) rows.push(['Beneficiary', r.beneficiary]);
-  if (r.memo && String(r.memo).trim()) rows.push(['Note', String(r.memo).trim()]);
+  var note = noteReviewRow(r.memo, r.memoImage);
+  if (note) rows.push(note);
   if (!r.addBalance && r.quoteFailed) rows.push(['Quote', PAY_QUOTE_FAILED_MESSAGE]);
   return rows;
 }
@@ -9853,7 +9889,8 @@ export function renderPayCard(project, cart) {
     homeShopStatus: 'loading', // 'loading' | 'ready' | 'failed'
     shopStatus: 'ready', // the checkout chain's shop: 'ready' | 'loading' | 'failed' | 'absent'
     inventoryKnown: false,
-    mode: 'pay',      // 'pay' (mint tokens) | 'addbalance' (top up balance, mint nothing)
+    mode: 'pay',      // 'pay' (mint tokens) | 'addbalance' (top up balance, mint nothing) | 'signal' (pay nothing, with the note)
+    media: null,      // the note's one picture: { preview, uri, error }
     conversion: null, // { sym, units } router-swap landed amount for add-to-balance
     terminalSurface: null,
     terminalSurfaceChain: null,
@@ -10316,7 +10353,7 @@ export function renderPayCard(project, cart) {
   var payOn = el('div', 'paybox-payon');
   // Action picker as the sentence's first word.
   var modeSel = el('select', 'paybox-select paybox-mode');
-  [['pay', 'Pay'], ['addbalance', 'Add to balance']].forEach(function (m) {
+  [['pay', 'Pay'], ['addbalance', 'Add to balance'], ['signal', 'Signal']].forEach(function (m) {
     var o = document.createElement('option'); o.value = m[0]; o.textContent = m[1]; modeSel.appendChild(o);
   });
   modeSel.value = state.mode;
@@ -10472,7 +10509,7 @@ export function renderPayCard(project, cart) {
   amountRow.appendChild(field);
   var payBtn = el('button', 'paybox-btn');
   payBtn.textContent = 'Pay';
-  payBtn.addEventListener('click', doPay);
+  payBtn.addEventListener('click', function () { if (state.mode === 'signal') doSignal(); else doPay(); });
   amountRow.appendChild(payBtn);
   card.appendChild(amountRow);
 
@@ -10484,7 +10521,7 @@ export function renderPayCard(project, cart) {
     if (!amountHint) return; // a read can land before the card is built
     var gen = ++amountHintGen;
     var token = state.token, chainId = state.chainId, account = getAccount();
-    var shown = amountRow.hidden || !token ? '' : [chainId, token.address, !!token.viaRouter, account, state.amount].join('|');
+    var shown = amountRow.hidden || !token || state.mode === 'signal' ? '' : [chainId, token.address, !!token.viaRouter, account, state.amount].join('|');
     // Balance lines for the same wallet, token and amount stay until the balance is read again (a cart edit changes
     // none of them). A conversion line belongs to one quote and always goes.
     var kept = shown && shown === amountHintFor ? Array.from(amountHint.querySelectorAll('.short, .balance')) : [];
@@ -10507,6 +10544,14 @@ export function renderPayCard(project, cart) {
         line.textContent = hint[part];
         amountHint.appendChild(line);
       });
+      // Under 0.1 of the payment token: offer the free way to show support.
+      if (state.mode === 'pay' && balance != null && balance < 10n ** BigInt(decimals) / 10n) {
+        var offer = el('span', 'paybox-amount-hint-line paybox-signal-offer');
+        var support = el('button', 'paybox-signal-link'); support.type = 'button'; support.textContent = 'support';
+        support.addEventListener('click', supportWithoutPaying);
+        offer.append('or, ', support, ' without paying');
+        amountHint.prepend(offer);
+      }
     });
   }
   function showConversionHint(amount, preview) {
@@ -10533,11 +10578,12 @@ export function renderPayCard(project, cart) {
     if (chainStatic) chainStatic.hidden = !!nativePay;
     if (nativeCheckout && nativeCheckout.setActive) nativeCheckout.setActive(!!nativePay);
     amountRow.hidden = !!nativePay; memo.hidden = !!nativePay; feedback.hidden = !!nativePay;
+    field.hidden = state.mode === 'signal'; // a signal sends nothing: no amount, no token
     renderAmountHint();
     if (terminalNotice) renderTerminalNotice();
-    if (!nativePay && state.mode === 'pay' && startsAt > Math.floor(Date.now() / 1000)) { payBtn.textContent = 'Not started'; renderFeedback(); return; }
-    if (state.mode === 'addbalance') { payBtn.disabled = false; payBtn.classList.remove('paybox-btn-idle'); }
-    payBtn.textContent = state.mode === 'addbalance' ? 'Add' : 'Pay';
+    if (!nativePay && state.mode !== 'addbalance' && startsAt > Math.floor(Date.now() / 1000)) { payBtn.textContent = 'Not started'; renderFeedback(); return; }
+    if (state.mode !== 'pay') { payBtn.disabled = false; payBtn.classList.remove('paybox-btn-idle'); }
+    payBtn.textContent = state.mode === 'addbalance' ? 'Add' : state.mode === 'signal' ? 'Signal' : 'Pay';
     renderFeedback();
   }
 
@@ -10547,7 +10593,68 @@ export function renderPayCard(project, cart) {
   memo.placeholder = 'Add a note (optional)';
   // A memo leaves the quote as it is, but ends a tolerance loosened for the payment before the edit.
   memo.addEventListener('input', function () { state.memo = memo.value; dropLoosenedSlippage(); });
-  card.appendChild(memo);
+  // One picture per note, pinned when picked: its link rides at the end of the memo.
+  var memoWrap = el('div', 'paybox-memo-wrap');
+  var mediaInput = el('input'); mediaInput.type = 'file'; mediaInput.accept = 'image/*'; mediaInput.hidden = true;
+  var mediaBtn = el('button', 'paybox-media-btn'); mediaBtn.type = 'button';
+  mediaBtn.setAttribute('aria-label', 'Add a picture'); mediaBtn.title = 'Add a picture';
+  mediaBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 9"/></svg>';
+  mediaBtn.addEventListener('click', function () { mediaInput.click(); });
+  var mediaView = el('div', 'paybox-media'); mediaView.hidden = true;
+  function renderMedia() {
+    var media = state.media;
+    mediaBtn.disabled = !!media;
+    mediaView.hidden = !media;
+    mediaView.replaceChildren();
+    if (!media) return;
+    var img = el('img', 'paybox-media-img' + (media.uri ? '' : ' pending')); img.src = media.preview; img.alt = 'Picture for your note';
+    var remove = el('button', 'paybox-media-remove'); remove.type = 'button'; remove.textContent = '×';
+    remove.setAttribute('aria-label', 'Remove the picture');
+    remove.addEventListener('click', removeMedia);
+    mediaView.append(img, remove);
+    if (media.error || !media.uri) {
+      var line = el('div', media.error ? 'paybox-media-line error' : 'paybox-media-line');
+      line.textContent = media.error || 'Uploading…';
+      if (media.error) line.setAttribute('role', 'alert'); else line.setAttribute('role', 'status');
+      mediaView.appendChild(line);
+    }
+  }
+  function removeMedia() {
+    if (state.media) URL.revokeObjectURL(state.media.preview);
+    state.media = null; mediaInput.value = '';
+    renderMedia();
+  }
+  mediaInput.addEventListener('change', function () {
+    var file = mediaInput.files && mediaInput.files[0];
+    if (!file || !/^image\//.test(file.type)) return;
+    var preview = URL.createObjectURL(file);
+    state.media = { preview: preview, uri: null };
+    renderMedia();
+    pinFile(file).then(function (uri) {
+      if (state.media && state.media.preview === preview) { state.media = { preview: preview, uri: uri }; renderMedia(); }
+    }, function () {
+      if (state.media && state.media.preview === preview) { state.media = { preview: preview, uri: null, error: 'The picture could not be uploaded. Try again.' }; renderMedia(); }
+    });
+  });
+  memoWrap.append(memo, mediaBtn, mediaInput);
+  card.appendChild(memoWrap);
+  card.appendChild(mediaView);
+  function sentMemo() { return memoWithMedia(state.memo || '', state.media && state.media.uri); }
+  function mediaPending() { return !!state.media && !state.media.uri; }
+
+  // A signal costs only gas, so it goes where gas is cheapest: Arbitrum, else another L2 the project is on.
+  function supportWithoutPaying() {
+    modeSel.value = 'signal';
+    modeSel.dispatchEvent(new Event('change'));
+    if (!chainSel) return;
+    var on = chains.map(function (c) { return Number(c.id); });
+    var l2 = SIGNAL_CHAIN_ORDER.find(function (id) { return on.indexOf(id) >= 0; });
+    var current = Number(state.chainId);
+    if (l2 && l2 !== current && (l2 === 42161 || l2 === 421614 || SIGNAL_CHAIN_ORDER.indexOf(current) < 0)) {
+      chainSel.value = String(l2);
+      chainSel.dispatchEvent(new Event('change'));
+    }
+  }
 
   // Feedback block — "You get" / routing tag / AMM subtext / "Splits get".
   var feedback = el('div', 'paybox-feedback'); feedback.hidden = true;
@@ -10930,6 +11037,12 @@ export function renderPayCard(project, cart) {
 
   function renderFeedback() {
     feedback.innerHTML = '';
+    if (state.mode === 'signal') {
+      var signalHint = el('div', 'paybox-splits');
+      signalHint.textContent = 'Show your support without paying in.';
+      feedback.appendChild(signalHint);
+      return;
+    }
     if (payBtn && (state.droppedToken || state.carry || nftCheckoutBlock())) payBtn.disabled = true;
     var p = state.preview;
 
@@ -11073,6 +11186,7 @@ export function renderPayCard(project, cart) {
     // A quote held as pending through a cart edit ends here unless a new one starts below.
     var held = state.phase === 'previewing';
     if (held) state.phase = 'idle';
+    if (state.mode === 'signal') { state.phase = 'ready'; renderFeedback(); return; } // nothing to quote
     if (!state.amount || !state.token) { if (held) renderFeedback(); return; }
     // Direct top-ups do not run the pay hook and do not mint project tokens.
     if (state.mode === 'addbalance' && !state.token.viaRouter) { state.phase = 'ready'; renderFeedback(); return; }
@@ -11179,8 +11293,56 @@ export function renderPayCard(project, cart) {
     });
   }
 
+  // A signal: a payment of nothing with the note, straight to the terminal, so supporters can show up without paying.
+  async function doSignal() {
+    status.className = 'paybox-status';
+    status.textContent = '';
+    if (startsAt > Math.floor(Date.now() / 1000)) return;
+    if (mediaPending()) { status.textContent = state.media.error ? 'Remove the picture or pick it again.' : 'The picture is still uploading…'; return; }
+    if (!state.contextsReady) { status.textContent = state.contextsError ? 'Could not verify the project’s accepted tokens.' : 'Accepted tokens are still loading…'; return; }
+    var token = state.tokens.find(function (t) { return !t.viaRouter && sameAddr(t.address, NATIVE_TOKEN); })
+      || state.tokens.find(function (t) { return !t.viaRouter; });
+    if (!token) { status.textContent = 'This project accepts no token directly.'; return; }
+    if (getViewAs()) { status.className = 'paybox-status error'; status.textContent = VIEW_AS_TX_ERROR; return; }
+    var beneficiary = getAccount();
+    if (!beneficiary) { connect().catch(function () {}); return; }
+    var chainId = state.chainId;
+    var surface = state.terminalSurfaceChain === chainId ? state.terminalSurface : null;
+    if (surface && surface.pausePay) { status.textContent = 'Payments are paused, so signals are too.'; return; }
+    var terminal = getAddress('JBMultiTerminal', chainId);
+    var projectId = pidOn(project, chainId);
+    var memoText = sentMemo();
+    var args = [projectId, token.address, 0n, beneficiary, 0n, memoText, '0x'];
+    var txParams = { chainId: chainId, address: terminal, abi: payAbi, functionName: 'pay', args: args, value: 0n,
+      tokenAddr: null, spenderAddr: null, approvalAmount: null };
+    txParams.holdScope = payHoldScope(projectId);
+    txParams.holdLegacyTargets = [terminal];
+    txParams.assertWriteState = function () {
+      if (state.chainId !== chainId || state.mode !== 'signal' || sentMemo() !== memoText || !getAccount() || getAccount().toLowerCase() !== beneficiary.toLowerCase())
+        throw new Error('The signal’s network, note, or wallet changed. Review and try again.');
+    };
+    var chainName = (chains.find(function (c) { return c.id === chainId; }) || {}).name || ('Chain ' + chainId);
+    var rows = [['Send', 'Nothing'], ['On', chainName], ['Effect', 'Shows your support without paying in. You pay only the network fee.']];
+    var note = noteReviewRow(memoText, state.media && state.media.preview);
+    if (note) rows.push(note);
+    openPayConfirm({
+      chain: chainName, chainId: chainId, contract: 'JBMultiTerminal', address: terminal, 'function': 'pay',
+      abi: abiSignature(payAbi, 'pay'), calldata: encodeFunctionData({ abi: payAbi, functionName: 'pay', args: args }),
+      value: '0', erc20Approval: null,
+      args: { projectId: projectId.toString(), token: token.address, amount: '0 (nothing)', beneficiary: beneficiary, minReturnedTokens: '0', memo: memoText, metadata: '0x' },
+      summary: { action: 'Signal', rows: rows, notes: [] },
+    }, function send(confirmCtx) {
+      if (!getAccount() || getAccount().toLowerCase() !== beneficiary.toLowerCase()) {
+        var accountError = 'Connected account changed. Review the signal again.';
+        status.className = 'paybox-status error'; status.textContent = accountError; confirmCtx.fail(accountError); return;
+      }
+      sendPay(txParams, { confirmCtx: confirmCtx, signal: true });
+    });
+  }
+
   async function doPay() {
     pendingSuggestion = null;
+    if (mediaPending()) { status.className = 'paybox-status'; status.textContent = state.media.error ? 'Remove the picture or pick it again.' : 'The picture is still uploading…'; return; }
     status.className = 'paybox-status';
     status.textContent = '';
     if (state.droppedToken) { status.textContent = 'Choose a payment token.'; return; }
@@ -11288,7 +11450,7 @@ export function renderPayCard(project, cart) {
     var reviewedChainId = state.chainId;
     var reviewedToken = state.token;
     var reviewedMode = state.mode;
-    var reviewedMemo = state.memo || '';
+    var reviewedMemo = sentMemo();
     var reviewedPreview = state.preview;
     var reviewedSlippage = paySlippageBps(amt, beneficiary);
     var reviewedInputsKey = payInputsKey(amt, beneficiary);
@@ -11314,7 +11476,7 @@ export function renderPayCard(project, cart) {
     function payInputsUnchanged() {
       var current;
       try { current = parseAmount(state.amount, reviewedToken.decimals == null ? 18 : reviewedToken.decimals); } catch (_) { current = -1n; }
-      return state.chainId === reviewedChainId && state.mode === reviewedMode && (state.memo || '') === reviewedMemo
+      return state.chainId === reviewedChainId && state.mode === reviewedMode && sentMemo() === reviewedMemo
         && state.token && state.token.address.toLowerCase() === reviewedToken.address.toLowerCase()
         && !!state.token.viaRouter === !!reviewedToken.viaRouter && current === amt
         && selectedTierIds().join(',') === reviewedTierKey && paySlippageBps(current, beneficiary) === reviewedSlippage
@@ -11494,7 +11656,7 @@ export function renderPayCard(project, cart) {
         items: tierIds.length ? confirmArgs.items : null,
         itemsView: tierIds.length ? function () { return renderPayReviewItems(reviewedItemArt); } : null,
         lands: confirmArgs.landsOnChain || null,
-        beneficiary: beneficiary, memo: reviewedMemo, quoteFailed: !!(reviewedPreview && reviewedPreview.quoteFailed),
+        beneficiary: beneficiary, memo: reviewedMemo, memoImage: state.media && state.media.preview, quoteFailed: !!(reviewedPreview && reviewedPreview.quoteFailed),
       }), notes: [renderPayReviewNotice(noticeView.notice)].concat(addBalance ? [] : [renderPayNoticeNote(noticeView, function () {
         return loadNotices().then(function () {
           var again = payNoticeView(reviewedChainId, payNotices || {});
@@ -11576,9 +11738,9 @@ export function renderPayCard(project, cart) {
   function sendPay(txParams, opts) {
     opts = opts || {};
     var confirmCtx = opts.confirmCtx || null;
-    var add = !!opts.addBalance;
-    var processing = add ? 'Adding to balance' : 'Payment processing';
-    var confirmed = add ? 'Added to balance' : 'Payment complete';
+    var add = !!opts.addBalance || !!opts.signal; // neither has a receipt of tokens or a quote to retry
+    var processing = opts.signal ? 'Sending the signal' : add ? 'Adding to balance' : 'Payment processing';
+    var confirmed = opts.signal ? 'Signal sent' : add ? 'Added to balance' : 'Payment complete';
     executeTransaction(Object.assign({}, txParams, {
       skipConfirm: true, // already confirmed via openPayConfirm
       onStatus: function (m, kind, meta) {
@@ -11595,6 +11757,7 @@ export function renderPayCard(project, cart) {
       onSuccess: function (m, meta) {
         dropLoosenedSlippage();
         setPayStatus('paybox-status success', confirmed, meta);
+        if (state.media) removeMedia();
         // A confirmed Pay shows its receipt in place of the review. Add to balance keeps its plain status line.
         if (confirmCtx) confirmCtx.complete(confirmed, meta, add ? null : payReceiptView(opts.receipt, txParams, meta));
         if (opts.clearCartOnSuccess) {
@@ -15836,11 +15999,7 @@ export function renderActivityRow(row, project) {
     line.appendChild(document.createTextNode(row.action + (row.tokenAmount ? (' ' + row.tokenAmount + ' ' + unit) : '')));
     main.appendChild(line);
   } else {
-    if (row.memo) {
-      var groupedMemo = el('div', 'activity-grouped-memo');
-      groupedMemo.textContent = '“' + row.memo + '”';
-      main.appendChild(groupedMemo);
-    }
+    if (row.memo) appendActivityNote(main, row.memo, 'activity-grouped-memo');
     var phrases = (row.actionParts && row.actionParts.length)
       ? row.actionParts
       : row.nft
@@ -15870,11 +16029,7 @@ export function renderActivityRow(row, project) {
     main.appendChild(bullets);
   }
 
-  if (row.memo && row.system) {
-    var memo = el('div', 'activity-memo');
-    memo.textContent = '“' + row.memo + '”';
-    main.appendChild(memo);
-  }
+  if (row.memo && row.system) appendActivityNote(main, row.memo, 'activity-memo');
 
   item.appendChild(main);
   return item;
@@ -15899,6 +16054,15 @@ export function activityRowFromEvent(event, project, swapOrdinal) {
     // Acquisitions read "bought <amount> <token> <source>", matching the
     // buyback fragment's shape. Until the ERC-20 deploys the tokens are credits.
     var payUnit = sym + (project.tokenAddress ? '' : ' credits');
+    // A payment of nothing is a signal: support shown with a note, never money in.
+    if (String(pay.amount) === '0') {
+      return {
+        type: 'signal', tag: 'signal', chainId: chainId,
+        txHash: pay.txHash || event.txHash, timestamp: Number(pay.timestamp || event.timestamp),
+        account: pay.beneficiary || event.from || pay.from, from: pay.from || event.from,
+        tokenAmount: '', action: 'signaled support', memo: pay.memo || '',
+      };
+    }
     return {
       type: 'pay',
       direction: 'in',
