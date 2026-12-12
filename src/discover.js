@@ -16026,7 +16026,8 @@ export function renderActivityRow(row, project) {
       if (phrase.nft && project) decorateItemMintBullet(bullet, project, phrase.nft);
       bullets.appendChild(bullet);
     });
-    main.appendChild(bullets);
+    // A signal's chip and line already say what happened: no bullet repeats it.
+    if (row.type !== 'signal') main.appendChild(bullets);
   }
 
   if (row.memo && row.system) appendActivityNote(main, row.memo, 'activity-memo');
