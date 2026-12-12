@@ -5635,7 +5635,7 @@ th[data-tip]:hover::after {
 .paybox-media-line { font-size: 11px; color: var(--muted-2); margin-top: 3px; }
 .paybox-media-line.error { color: var(--c-pink); }
 .pay-review-note-img { display: block; max-height: 160px; max-width: 100%; margin-top: 6px; }
-.activity-note-img { display: block; max-height: 320px; max-width: 100%; margin-top: 6px; }
+.activity-note-img { display: block; max-height: 160px; max-width: 100%; margin-top: 6px; }
 .paybox-amount-hint-line.short { color: var(--c-pink); }
 .paybox-amount-hint-line.balance { margin-left: auto; }
 .paybox-status { font-size: 11px; margin-top: 6px; color: var(--muted-2); word-break: break-word; }
