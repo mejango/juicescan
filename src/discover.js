@@ -15339,8 +15339,27 @@ export function fitProjectActivity(card, tabContent) {
   Array.from(card.parentElement.children).forEach(function (block) { observer.observe(block); });
 }
 
+// Infinite scroll: calls `load` when `node` comes within 400px of the screen. The returned `rearm`
+// checks again (after a page that still leaves the end in view). A hidden node (inactive tab) never fires.
+export function loadOnReach(node, load) {
+  if (typeof IntersectionObserver === 'undefined') return function () {};
+  var observer;
+  function rearm() {
+    if (observer) observer.disconnect();
+    observer = new IntersectionObserver(function (entries) {
+      if (entries.some(function (entry) { return entry.isIntersecting; })) load();
+    }, { rootMargin: '0px 0px 400px 0px' });
+    observer.observe(node);
+  }
+  rearm();
+  return rearm;
+}
+
 export function renderActivityCard(project, opts) {
   var card = el('div', 'detail-card');
+  // Phones show the feed as the whole Latest tab: part of the page, loading more at its end.
+  var asTab = !!(opts && opts.asTab);
+  if (asTab) card.classList.add('activity-as-tab');
   var pendingPayments = renderProjectPendingPayments(project);
   card.appendChild(pendingPayments);
   // Header row: title on the left, filter controls right-aligned.
@@ -15374,15 +15393,23 @@ export function renderActivityCard(project, opts) {
   var moreErr = el('div', 'activity-more-error');
   moreWrap.appendChild(moreBtn); moreWrap.appendChild(moreErr);
   card.appendChild(moreWrap);
-  moreBtn.addEventListener('click', function () {
+  function loadMore() {
     var previous = cap;
     cap += ACTIVITY_FETCH_PAGE;
     moreBtn.disabled = true; moreBtn.textContent = 'Loading…'; moreErr.textContent = '';
-    load(true).then(function (rows) {
-      if (!rows) { cap = previous; moreErr.textContent = 'Could not load more activity. Try again.'; }
+    // On phones the button shows only as the retry after a failure.
+    moreWrap.classList.remove('failed');
+    return load(true).then(function (rows) {
+      if (!rows) { cap = previous; moreErr.textContent = 'Could not load more activity. Try again.'; moreWrap.classList.add('failed'); }
       moreBtn.disabled = false; moreBtn.textContent = 'more';
+      return !!rows;
     });
-  });
+  }
+  moreBtn.addEventListener('click', function () { loadMore().then(function (ok) { if (ok && rearm) rearm(); }); });
+  var rearm = asTab ? loadOnReach(moreWrap, function () {
+    if (!hasMore || moreBtn.disabled || moreWrap.classList.contains('failed')) return;
+    loadMore().then(function (ok) { if (ok) rearm(); });
+  }) : null;
 
   function rebuildFilterOptions() {
     var types = [];
