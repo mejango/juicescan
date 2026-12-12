@@ -2049,57 +2049,16 @@ function renderShopTab(project, shopState, cart, initialSubTab) {
   return section;
 }
 
-// Customers subtab: what's been bought and by whom. "You" = the connected wallet's purchases; "All" =
-// every customer, ranked by items owned, plus a recent-purchases feed. Backed by indexed mint events.
+// Customers subtab: what's been bought and by whom. "You" = the connected wallet's items, as art; "All" =
+// customer and sales totals, then each item with its buyers, best sellers first. Backed by indexed mint
+// events; the purchases themselves show in the Latest feed.
 // A shared item-name map (tierId → display name) resolves independent of the Inventory subtab.
 function renderShopCustomers(project, shopState) {
   var mediaP = resolveShopItemMedia(project);
   var w = el('div', 'owners-subgroup');
   w.appendChild(ownersCard('You', renderCustomerYou(project, mediaP)));
   w.appendChild(ownersCard('All', renderCustomerAll(project, mediaP)));
-  w.appendChild(renderRecentPurchases(project, mediaP));
   return w;
-}
-
-// A holders table for one item: which addresses hold it, by count. Backed by the shop's purchase records.
-function openTierHoldersModal(project, media, tierId, name, mints) {
-  var byCust = {};
-  mints.forEach(function (m) { var k = String(m.beneficiary || '').toLowerCase(); if (!k) return; byCust[k] = (byCust[k] || 0) + 1; });
-  var keys = Object.keys(byCust).sort(function (a, b) { return byCust[b] - byCust[a]; });
-  var content = el('div', 'modal-body');
-  var head = el('div', 'shop-holders-head');
-  head.appendChild(shopItemThumb(media, tierId));
-  var ht = el('span', 'shop-holders-title'); ht.textContent = name + ': ' + keys.length + ' owner' + (keys.length === 1 ? '' : 's'); head.appendChild(ht);
-  content.appendChild(head);
-  var table = el('div', 'detail-ops-table shop-holders-table');
-  keys.forEach(function (k) {
-    var row = el('div', 'detail-ops-row');
-    var who = el('span', 'detail-ops-cell'); who.appendChild(addressNode(k, project.chainId)); row.appendChild(who);
-    var n = el('span', 'detail-ops-cell'); n.textContent = '×' + byCust[k]; row.appendChild(n);
-    table.appendChild(row);
-  });
-  content.appendChild(table);
-  openModal(name + ' owners', content);
-}
-
-// Everything one address bought from this shop: item thumbnails + counts.
-function openAddressItemsModal(project, meta, address, mints) {
-  var content = el('div', 'modal-body');
-  var head = el('div', 'shop-holders-head');
-  head.appendChild(addressNode(address, project.chainId));
-  content.appendChild(head);
-  var box = el('div', 'detail-card-body');
-  tallyItems(mints, meta.names).forEach(function (t) {
-    var row = el('div', 'shop-cust-item-row');
-    var thumb = shopItemThumb(meta.media, t.tierId); thumb.style.cursor = 'pointer';
-    thumb.addEventListener('click', function () { openTierHoldersModal(project, meta.media, t.tierId, t.label, mints.filter(function (m) { return Number(m.tierId) === t.tierId; })); });
-    row.appendChild(thumb);
-    var name = el('span', 'shop-cust-item-name'); name.textContent = t.label; row.appendChild(name);
-    var val = el('span', 'rf-perchain-val'); val.textContent = '×' + t.count; row.appendChild(val);
-    box.appendChild(row);
-  });
-  content.appendChild(box);
-  openModal('Items owned', content);
 }
 
 // Resolve every store item's display name + media (tierId → name, tierId → media), via the same resolver
@@ -2134,6 +2093,61 @@ function tallyItems(rows, names) {
     .sort(function (a, b) { return b.count - a.count; });
 }
 
+// A thumbnail with a ×N badge when more than one.
+function shopItemThumbCounted(media, tierId, count) {
+  var cell = el('span', 'shop-cust-thumb-cell');
+  cell.appendChild(shopItemThumb(media, tierId));
+  if (count > 1) { var b = el('span', 'shop-cust-thumb-badge'); b.textContent = '×' + count; cell.appendChild(b); }
+  return cell;
+}
+
+// Sales grouped by item, best sellers first, each with its buyers (most bought first).
+export function soldItems(rows, names) {
+  var byTier = {};
+  rows.forEach(function (m) {
+    var key = String(m.beneficiary || '').toLowerCase(); if (!key) return;
+    var buyers = byTier[Number(m.tierId)] = byTier[Number(m.tierId)] || {};
+    if (buyers[key]) buyers[key].count += 1;
+    else buyers[key] = { address: m.beneficiary, chainId: m._chainId, count: 1 };
+  });
+  return Object.keys(byTier).map(function (k) {
+    var buyers = Object.keys(byTier[k]).map(function (b) { return byTier[k][b]; }).sort(function (a, b) { return b.count - a.count; });
+    return { tierId: Number(k), label: itemLabelFrom(names, k), sold: buyers.reduce(function (sum, b) { return sum + b.count; }, 0), buyers: buyers };
+  }).sort(function (a, b) { return b.sold - a.sold || a.tierId - b.tierId; });
+}
+
+var SHOP_BUYERS_SHOWN = 12;
+
+// One item in the All card: its art, "N sold | M customers", then its buyers with ×N for repeat buyers.
+function renderSoldItem(project, media, item) {
+  var row = el('div', 'shop-sold-item');
+  row.appendChild(shopItemThumb(media, item.tierId));
+  var body = el('div', 'shop-sold-body');
+  var name = el('div', 'shop-sold-name'); name.textContent = item.label; body.appendChild(name);
+  var meta = el('div', 'shop-sold-meta');
+  meta.appendChild(document.createTextNode(item.sold.toLocaleString('en-US') + ' sold'));
+  meta.appendChild(headSep());
+  meta.appendChild(document.createTextNode(item.buyers.length.toLocaleString('en-US') + (item.buyers.length === 1 ? ' customer' : ' customers')));
+  body.appendChild(meta);
+  var list = el('div', 'shop-sold-buyers');
+  function buyer(b) {
+    var who = el('span', 'shop-sold-buyer');
+    who.appendChild(addressNode(b.address, b.chainId || project.chainId));
+    if (b.count > 1) { var n = el('span', 'shop-sold-count'); n.textContent = '×' + b.count; who.appendChild(n); }
+    return who;
+  }
+  item.buyers.slice(0, SHOP_BUYERS_SHOWN).forEach(function (b) { list.appendChild(buyer(b)); });
+  if (item.buyers.length > SHOP_BUYERS_SHOWN) {
+    var more = el('button', 'shop-sold-more'); more.type = 'button';
+    more.textContent = '+' + (item.buyers.length - SHOP_BUYERS_SHOWN) + ' more';
+    more.addEventListener('click', function () { more.remove(); item.buyers.slice(SHOP_BUYERS_SHOWN).forEach(function (b) { list.appendChild(buyer(b)); }); });
+    list.appendChild(more);
+  }
+  body.appendChild(list);
+  row.appendChild(body);
+  return row;
+}
+
 function renderCustomerYou(project, mediaP) {
   var box = el('div', 'detail-card-body');
   function load() {
@@ -2151,14 +2165,18 @@ function renderCustomerYou(project, mediaP) {
       if (!box.isConnected) return;
       box.innerHTML = '';
       if (!owned.length) { box.className = 'detail-card-body owners-empty'; box.textContent = 'You don’t own any items from this shop yet.'; return; }
-      var totalLine = el('div', 'shop-cust-total'); totalLine.textContent = owned.length + ' item' + (owned.length === 1 ? '' : 's') + ' owned'; box.appendChild(totalLine);
-      tallyItems(owned, meta.names).forEach(function (t) {
-        var row = el('div', 'shop-cust-item-row');
-        row.appendChild(shopItemThumb(meta.media, t.tierId));
-        var name = el('span', 'shop-cust-item-name'); name.textContent = t.label; row.appendChild(name);
-        var val = el('span', 'rf-perchain-val'); val.textContent = '×' + t.count; row.appendChild(val);
-        box.appendChild(row);
+      var kinds = tallyItems(owned, meta.names);
+      var totalLine = el('div', 'shop-cust-total');
+      totalLine.textContent = owned.length + ' item' + (owned.length === 1 ? '' : 's') + (kinds.length > 1 ? ', ' + kinds.length + ' kinds' : '');
+      box.appendChild(totalLine);
+      var grid = el('div', 'shop-owned-grid');
+      kinds.forEach(function (t) {
+        var cell = el('div', 'shop-owned-cell');
+        cell.appendChild(shopItemThumbCounted(meta.media, t.tierId, t.count));
+        var name = el('div', 'shop-owned-name'); name.textContent = t.label; cell.appendChild(name);
+        grid.appendChild(cell);
       });
+      box.appendChild(grid);
       // Redeem: burn items for a share of surplus. Shown only when the project's cash out actually forwards to
       // the 721 hook (shop.itemsCashOut). Revnets are token-based → false; a custom shop with item cash out off
       // → false, even though its ruleset useDataHookForCashOut is true (that just consults the deployer).
@@ -2188,82 +2206,21 @@ function renderCustomerAll(project, mediaP) {
     if (!box.isConnected) return;
     box.innerHTML = '';
     if (!res.rows.length) { box.className = 'detail-card-body owners-empty'; box.textContent = 'No items have been bought yet.'; return; }
-    // Summary: distinct customers + total items sold.
-    var byCust = {};
-    res.rows.forEach(function (m) { var k = String(m.beneficiary || '').toLowerCase(); if (!k) return; (byCust[k] = byCust[k] || []).push(m); });
-    var custKeys = Object.keys(byCust).sort(function (a, b) { return byCust[b].length - byCust[a].length; });
-    // A tier's every purchase row (across customers), for the "owners of this item" modal.
-    var byTier = {};
-    res.rows.forEach(function (m) { (byTier[Number(m.tierId)] = byTier[Number(m.tierId)] || []).push(m); });
-    var summary = el('div', 'shop-cust-total');
-    var parts = [custKeys.length + ' customer' + (custKeys.length === 1 ? '' : 's'), res.total + ' item' + (res.total === 1 ? '' : 's') + ' sold'];
-    if (res.capped) parts.push('showing latest ' + res.rows.length);
-    parts.forEach(function (p, i) { if (i) { var sep = el('span', 'shop-sep'); sep.textContent = '|'; summary.appendChild(sep); } summary.appendChild(document.createTextNode(p)); });
-    box.appendChild(summary);
-
-    // Ranked customers — address (→ everything they own) + a strip of item thumbnails (→ that item's owners).
-    var shown = 0;
-    function appendCustomers() {
-      var next = Math.min(shown + 100, custKeys.length);
-      custKeys.slice(shown, next).forEach(function (k) {
-        var mints = byCust[k];
-        var row = el('div', 'shop-cust-row');
-        var who = el('span', 'shop-cust-who shop-cust-link'); who.appendChild(addressNode(mints[0].beneficiary, mints[0]._chainId || project.chainId));
-        who.addEventListener('click', function (e) { if (e.target.closest('a')) return; openAddressItemsModal(project, meta, mints[0].beneficiary, mints); });
-        row.appendChild(who);
-        var strip = el('span', 'shop-cust-thumbs');
-        tallyItems(mints, names).forEach(function (t) {
-          var cell = el('span', 'shop-cust-thumb-cell shop-cust-link'); cell.title = (t.count > 1 ? t.count + '× ' : '') + t.label + ', see owners';
-          cell.appendChild(shopItemThumb(media, t.tierId));
-          if (t.count > 1) { var b = el('span', 'shop-cust-thumb-badge'); b.textContent = '×' + t.count; cell.appendChild(b); }
-          cell.addEventListener('click', function () { openTierHoldersModal(project, media, t.tierId, t.label, byTier[t.tierId] || []); });
-          strip.appendChild(cell);
-        });
-        row.appendChild(strip);
-        box.appendChild(row);
-      });
-      shown = next;
-      if (shown < custKeys.length) {
-        var more = el('button', 'operator-cta');
-        more.type = 'button';
-        more.textContent = 'Load more customers (' + (custKeys.length - shown) + ' remaining)';
-        more.addEventListener('click', function () { more.remove(); appendCustomers(); });
-        box.appendChild(more);
-      }
-    }
-    appendCustomers();
+    var customers = {};
+    res.rows.forEach(function (m) { var k = String(m.beneficiary || '').toLowerCase(); if (k) customers[k] = true; });
+    var customerCount = Object.keys(customers).length;
+    // The header's stat line: bold number, label, the site's "|" separator.
+    var stats = el('div', 'detail-head-stats shop-cust-stats');
+    [[customerCount, customerCount === 1 ? ' customer' : ' customers'], [res.total, res.total === 1 ? ' item sold' : ' items sold']].forEach(function (p, i) {
+      if (i) stats.appendChild(headSep());
+      var n = el('strong'); n.textContent = Number(p[0]).toLocaleString('en-US'); stats.appendChild(n);
+      stats.appendChild(document.createTextNode(p[1]));
+    });
+    box.appendChild(stats);
+    if (res.capped) { var cap = el('div', 'shop-cust-total'); cap.textContent = 'Counted from the latest ' + res.rows.length + ' sales.'; box.appendChild(cap); }
+    soldItems(res.rows, names).forEach(function (item) { box.appendChild(renderSoldItem(project, media, item)); });
   }).catch(function () { if (box.isConnected) { box.innerHTML = ''; box.textContent = 'Could not load customers.'; } });
   return box;
-}
-
-// Recent purchases: its own bottom section — a standard bordered table (Item | Owner | When), no card wrapper.
-function renderRecentPurchases(project, mediaP) {
-  var wrap = el('div', 'shop-recent-wrap');
-  var title = el('div', 'detail-card-title'); title.textContent = 'Recent purchases'; wrap.appendChild(title);
-  var box = el('div', 'detail-card-body'); box.textContent = 'Loading purchases…'; wrap.appendChild(box);
-  Promise.all([fetchNftMints(project), mediaP]).then(function (out) {
-    var res = out[0], meta = out[1] || { names: {}, media: {} };
-    if (!box.isConnected) return;
-    box.innerHTML = '';
-    if (!res.rows.length) { box.className = 'detail-card-body owners-empty'; box.textContent = 'No purchases yet.'; return; }
-    box.className = '';
-    var table = el('div', 'detail-ops-table shop-recent-table');
-    var head = el('div', 'detail-ops-row detail-ops-head detail-ops-3 shop-recent-row');
-    ['Item', 'Holder', ''].forEach(function (h) { var c = el('span', 'detail-ops-cell'); c.textContent = h; head.appendChild(c); });
-    table.appendChild(head);
-    res.rows.slice(0, 25).forEach(function (m) {
-      var row = el('div', 'detail-ops-row detail-ops-3 shop-recent-row');
-      var item = el('span', 'detail-ops-cell shop-recent-item');
-      item.appendChild(shopItemThumb(meta.media, m.tierId));
-      var nm = el('span', 'shop-cust-item-name'); nm.textContent = itemLabelFrom(meta.names, m.tierId); item.appendChild(nm);
-      row.appendChild(item);
-      var who = el('span', 'detail-ops-cell'); who.appendChild(addressNode(m.beneficiary, m._chainId || project.chainId)); row.appendChild(who);
-      var when = el('span', 'detail-ops-cell'); when.appendChild(renderExplorerTxLink(m._chainId || project.chainId, m.txHash, timeAgo(Number(m.timestamp)))); row.appendChild(when);
-      table.appendChild(row);
-    });
-    box.appendChild(table);
-  }).catch(function () { if (box.isConnected) { box.innerHTML = ''; box.textContent = 'Could not load purchases.'; } });
-  return wrap;
 }
 
 // Resolve a project (by its id on `chainId`) to a display name + its projectId on each chain in its
