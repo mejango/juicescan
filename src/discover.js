@@ -15732,8 +15732,17 @@ function decorateItemMintBullet(bullet, project, nft) {
       shareBullet.appendChild(document.createTextNode(' (' + (tier.splitPercent / 1e7) + '%) sent to item recipients'));
       bullet.parentNode.insertBefore(shareBullet, bullet.nextSibling);
     }
+    // The bought item shows as its art, at the size of a note's picture, with its name under it.
+    var figure = el('figure', 'activity-item-art');
+    var thumb = el('div', 'activity-item-thumb'); var ph = el('span'); ph.textContent = '#' + tier.id; thumb.appendChild(ph);
+    var caption = el('figcaption', ''); caption.textContent = 'Item ' + tier.id;
+    figure.appendChild(thumb); figure.appendChild(caption);
+    bullet.className = 'activity-item-art-row'; bullet.textContent = ''; bullet.appendChild(figure);
     resolveTierMedia(shop, tier, project.chainId).then(function (m) {
-      if (m && m.name && bullet.isConnected) bullet.appendChild(document.createTextNode(' (' + m.name + ')'));
+      if (!m || !bullet.isConnected) return;
+      var nm = m.name || ('Item ' + tier.id);
+      caption.textContent = nm;
+      if (m.image || m.animationUrl) renderTierMediaInto(thumb, m, nm, 'preview');
     }).catch(function () {});
   }).catch(function () {});
 }
