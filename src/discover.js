@@ -15339,45 +15339,27 @@ export function fitProjectActivity(card, tabContent) {
   Array.from(card.parentElement.children).forEach(function (block) { observer.observe(block); });
 }
 
-// Phones show the feed as a box in the Latest tab. A swipe scrolls the page until a short hold arms
-// the box. iOS picks a touch's scroller when the touch starts, so arming takes hold on the next swipe:
-// the box stays armed across swipes (outlined) and disarms on a touch outside it or after a few idle
-// seconds. The same as juicebox.money and revnet.money.
-var DWELL_MS = 200, DWELL_SLOP_PX = 8, ARMED_IDLE_MS = 4000;
-export function dwellToScroll(box) {
-  var dwell, idle, start = null;
-  box.classList.add('dwell-scroll');
-  function cancel() { clearTimeout(dwell); start = null; }
-  function outside(event) { if (!box.contains(event.target)) disarm(); }
-  function disarm() {
-    clearTimeout(idle);
-    document.removeEventListener('touchstart', outside);
-    delete box.dataset.armed;
+// Infinite scroll: calls `load` when `node` comes within 400px of the screen. The returned `rearm`
+// checks again (after a page that still leaves the end in view). A hidden node (inactive tab) never fires.
+export function loadOnReach(node, load) {
+  if (typeof IntersectionObserver === 'undefined') return function () {};
+  var observer;
+  function rearm() {
+    if (observer) observer.disconnect();
+    observer = new IntersectionObserver(function (entries) {
+      if (entries.some(function (entry) { return entry.isIntersecting; })) load();
+    }, { rootMargin: '0px 0px 400px 0px' });
+    observer.observe(node);
   }
-  box.addEventListener('touchstart', function (event) {
-    cancel();
-    clearTimeout(idle);
-    if ('armed' in box.dataset) return;
-    start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
-    dwell = setTimeout(function () {
-      box.dataset.armed = '';
-      document.addEventListener('touchstart', outside, { passive: true });
-      if (navigator.vibrate) navigator.vibrate(8);
-    }, DWELL_MS);
-  }, { passive: true });
-  box.addEventListener('touchmove', function (event) {
-    var touch = event.touches[0];
-    if (start && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > DWELL_SLOP_PX) cancel();
-  }, { passive: true });
-  box.addEventListener('touchend', function () {
-    cancel();
-    if ('armed' in box.dataset) idle = setTimeout(disarm, ARMED_IDLE_MS);
-  });
-  box.addEventListener('touchcancel', cancel);
+  rearm();
+  return rearm;
 }
 
 export function renderActivityCard(project, opts) {
   var card = el('div', 'detail-card');
+  // Phones show the feed as the whole Latest tab: part of the page, loading more at its end.
+  var asTab = !!(opts && opts.asTab);
+  if (asTab) card.classList.add('activity-as-tab');
   var pendingPayments = renderProjectPendingPayments(project);
   card.appendChild(pendingPayments);
   // Header row: title on the left, filter controls right-aligned.
@@ -15403,7 +15385,6 @@ export function renderActivityCard(project, opts) {
   var body = el('div', 'activity-feed');
   body.appendChild(skelActivityRows(5));
   card.appendChild(body);
-  if (opts && opts.asTab) dwellToScroll(body);
 
   var allRows = [];
   var cap = ACTIVITY_FETCH_PAGE, hasMore = false;
@@ -15412,15 +15393,23 @@ export function renderActivityCard(project, opts) {
   var moreErr = el('div', 'activity-more-error');
   moreWrap.appendChild(moreBtn); moreWrap.appendChild(moreErr);
   card.appendChild(moreWrap);
-  moreBtn.addEventListener('click', function () {
+  function loadMore() {
     var previous = cap;
     cap += ACTIVITY_FETCH_PAGE;
     moreBtn.disabled = true; moreBtn.textContent = 'Loading…'; moreErr.textContent = '';
-    load(true).then(function (rows) {
-      if (!rows) { cap = previous; moreErr.textContent = 'Could not load more activity. Try again.'; }
+    // On phones the button shows only as the retry after a failure.
+    moreWrap.classList.remove('failed');
+    return load(true).then(function (rows) {
+      if (!rows) { cap = previous; moreErr.textContent = 'Could not load more activity. Try again.'; moreWrap.classList.add('failed'); }
       moreBtn.disabled = false; moreBtn.textContent = 'more';
+      return !!rows;
     });
-  });
+  }
+  moreBtn.addEventListener('click', function () { loadMore().then(function (ok) { if (ok && rearm) rearm(); }); });
+  var rearm = asTab ? loadOnReach(moreWrap, function () {
+    if (!hasMore || moreBtn.disabled || moreWrap.classList.contains('failed')) return;
+    loadMore().then(function (ok) { if (ok) rearm(); });
+  }) : null;
 
   function rebuildFilterOptions() {
     var types = [];
