@@ -10,7 +10,7 @@ const signalEvent = {
 describe('signals', () => {
   it('reads a payment of nothing as a signal with its note, never an amount paid', () => {
     const row = activityRowFromEvent(signalEvent, { chainId: 42161, tokenSymbol: 'REV' });
-    expect(row).toMatchObject({ type: 'signal', tag: 'signal', action: 'signaled support', account: fan });
+    expect(row).toMatchObject({ type: 'signal', tag: 'signal in', action: 'signaled support', account: fan });
     expect(row.baseAmount).toBeUndefined();
     expect(row.direction).toBeUndefined();
     expect(isProjectFeedActivityRow(row)).toBe(true);

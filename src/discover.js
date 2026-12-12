@@ -15934,7 +15934,7 @@ export function renderActivityRow(row, project) {
   var metaLeft = el('span', 'activity-meta-left');
   // No amount and no flow tag = nothing for the title slot; the actor takes
   // its place (bare, no "to/from/by") instead of leaving a blank line.
-  var hasTitle = !!row.baseAmount || row.direction === 'in' || row.direction === 'out';
+  var hasTitle = !!row.baseAmount || row.direction === 'in' || row.direction === 'out' || row.type === 'signal';
   if (row.baseAmount) {
     var amountValue = el('span', 'activity-amount-value');
     amountValue.textContent = row.baseAmount;
@@ -15942,7 +15942,7 @@ export function renderActivityRow(row, project) {
   }
   var tagLabel = (row.direction === 'in' || row.direction === 'out') ? row.direction : row.tag;
   if (tagLabel) {
-    var tag = el('span', 'activity-tag activity-tag--' + tagLabel);
+    var tag = el('span', 'activity-tag activity-tag--' + tagLabel.replace(/\s+/g, '-'));
     tag.textContent = tagLabel;
     metaLeft.appendChild(tag);
   }
@@ -15985,7 +15985,7 @@ export function renderActivityRow(row, project) {
   } else if (!row.system && hasTitle) {
     var actorLine = el('div', 'activity-actor');
     var actorPrefix = el('span', '');
-    actorPrefix.textContent = (row.direction === 'out' ? 'to ' : row.direction === 'in' ? 'from ' : 'by ');
+    actorPrefix.textContent = row.type === 'signal' ? 'Support signaled by ' : (row.direction === 'out' ? 'to ' : row.direction === 'in' ? 'from ' : 'by ');
     actorLine.appendChild(actorPrefix);
     actorLine.appendChild(addressNode(row.account || row.from));
     main.appendChild(actorLine);
@@ -16057,7 +16057,7 @@ export function activityRowFromEvent(event, project, swapOrdinal) {
     // A payment of nothing is a signal: support shown with a note, never money in.
     if (String(pay.amount) === '0') {
       return {
-        type: 'signal', tag: 'signal', chainId: chainId,
+        type: 'signal', tag: 'signal in', chainId: chainId,
         txHash: pay.txHash || event.txHash, timestamp: Number(pay.timestamp || event.timestamp),
         account: pay.beneficiary || event.from || pay.from, from: pay.from || event.from,
         tokenAmount: '', action: 'signaled support', memo: pay.memo || '',
