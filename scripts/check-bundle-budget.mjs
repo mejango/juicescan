@@ -16,7 +16,8 @@ import { gzipSync } from 'node:zlib';
 // Polling less (the shared 30 s poll, the activity and pool-history probes, kept bridge leaves) loads with the project page: startup measures 741,180 B gzip.
 // Hook, add-to-balance and Fund market split rows and the hook code check load with the project page: startup measures 742,418 B gzip.
 // gzip 743_000 -> 744_000: Signal mode and the note's picture field (743_044 measured).
-const startupBudget = { raw: 3_930_000, gzip: 744_000 };
+// gzip 744_000 -> 746_500: the link-icon Share, each feed row's share sheet and its ?activity= link (745_724 measured).
+const startupBudget = { raw: 3_930_000, gzip: 746_500 };
 
 const budgets = {
   // Open-first states (pending review rows, busy buttons, stale-while-refreshing marks) measure 248,424 B raw, 50,173 B gzip.

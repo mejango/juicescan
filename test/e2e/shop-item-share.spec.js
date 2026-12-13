@@ -30,7 +30,9 @@ test('a linked item uses its own collection, artwork and copyable public address
   await expect(page.getByRole('link', { name: 'Work Station' })).toHaveAttribute('href', url);
   await expect(page.locator('.shop-tier')).toHaveCount(1);
   await expect(page.locator('.shop-tier-qty')).toHaveText('0');
-  await page.getByRole('button', { name: 'Share item' }).click();
+  const shareItem = page.locator('.shop-linked-share').getByRole('button', { name: 'Share item' });
+  await expect(shareItem.locator('svg')).toBeVisible();
+  await shareItem.click();
   const dialog = page.getByRole('dialog', { name: 'Share item' });
   await expect(dialog.getByRole('img', { name: 'Work Station' })).toBeVisible();
   await expect(dialog.locator('.share-caption')).toContainText('Banny Network');

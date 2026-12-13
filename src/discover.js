@@ -1,6 +1,6 @@
 import { getProjectAuditPrompt } from './prompts.js';
-import { openShareSheet, paymentShareButton, receiptItemsView } from './share-sheet.js';
-import { projectShareUrl, shopItemKey } from './juicescan-share.js';
+import { linkIcon, openShareSheet, paymentShareButton, receiptItemsView, shareIconButton } from './share-sheet.js';
+import { activityQuery, parseActivityLink, projectShareUrl, shopItemKey } from './juicescan-share.js';
 import { markdownTools, renderMarkdownInto } from './markdown-edit.js';
 import { boundedMetadataJson, boundedResponseBytes } from './bounded-response.js';
 import { assertScheduleFresh, assertOrderedRulesetReceipt } from './ruleset-schedule.js';
@@ -2001,7 +2001,9 @@ export function renderLinkedShopItem(project, shop, cart, initialKey) {
       var item = renderTierCard(project, inventory, tier, null, cart, refreshers);
       refresh = refreshers[tier.id];
       item.classList.add('shop-linked-item');
-      body.replaceChildren(item, shareItemButton(project, inventory, tier, item.querySelector('.shop-tier-name').href));
+      var share = el('div', 'shop-linked-share');
+      share.appendChild(shareItemButton(project, inventory, tier, item.querySelector('.shop-tier-name').href));
+      body.replaceChildren(item, share);
     } catch (error) {
       if (request === seq) body.textContent = errMessage(error, 'Could not load this item.') + ' Reload to try again.';
     }
@@ -3302,8 +3304,8 @@ function renderTierCard(project, shop, tier, onCat, cart, refreshers) {
     if (!isNativeInventory(shop)) { openTierDetail(project, shop, tier, cart, refreshers, itemUrl); return; }
     var detail = el('div', 'modal-body');
     [['Name', tier.name], ['Price per NFT', formatShopPrice(shop, tierEffectivePrice(tier.price, tier.discountPercent), project.chainId)], ['Current NFTs', String(tier.currentSupply)], ['Remaining', String(tier.remainingSupply)]].forEach(function (fact) { var line = el('p'); line.textContent = fact[0] + ': ' + fact[1]; detail.appendChild(line); });
-    if (itemUrl) detail.appendChild(shareItemButton(project, shop, tier, itemUrl));
-    openModal(tier.name, detail);
+    var modal = openModal(tier.name, detail);
+    if (itemUrl) modal.title.after(shareItemButton(project, shop, tier, itemUrl));
   }
   imgWrap.style.cursor = 'pointer'; imgWrap.addEventListener('click', openDetail);
   nameEl.style.cursor = 'pointer'; nameEl.addEventListener('click', function (event) {
@@ -3397,8 +3399,7 @@ export function tierTransferStatus(shop, tier, isRevnet) {
   return (shop.transfersPaused ? 'Paused by the current ruleset' : 'Allowed by the current ' + gate) + pauseOn;
 }
 function shareItemButton(project, shop, tier, url) {
-  var button = el('button', 'create-btn ghost'); button.type = 'button'; button.textContent = 'Share item';
-  button.addEventListener('click', function () {
+  return shareIconButton('Share item', function () {
     var art = el('div', 'share-item-art');
     var placeholder = el('span', 'shop-tier-ph'); placeholder.textContent = '#' + tier.id; art.appendChild(placeholder);
     var sheet = openShareSheet({ heading: 'Share item', url: url, art: art,
@@ -3408,8 +3409,7 @@ function shareItemButton(project, shop, tier, url) {
       if (media.name) sheet.setName(media.name);
       if (media.image || media.animationUrl) renderTierMediaInto(art, media, media.name || tier.name || ('Item ' + tier.id), 'preview');
     }).catch(function () {});
-  });
-  return button;
+  }, 20);
 }
 
 // tiersOf reports effective votes. The creation event records whether this tier explicitly chose its own count.
@@ -3447,7 +3447,6 @@ function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
     var badge = el('span', 'tier-detail-discount'); badge.textContent = disc; priceRow.appendChild(badge);
   }
   content.appendChild(priceRow);
-  if (itemUrl) content.appendChild(shareItemButton(project, shop, tier, itemUrl));
 
   // Buy controls — add this item to the shared cart right from the popup (stays in sync with the shop card +
   // Overview strip via the cart subscription; sold-out tiers are inert; unlimited tiers have no per-tx cap).
@@ -3592,7 +3591,8 @@ function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
     content.appendChild(opBox);
   }
 
-  openModal('Shop item #' + tier.id, content);
+  var modal = openModal('Shop item #' + tier.id, content);
+  if (itemUrl) modal.title.after(shareItemButton(project, shop, tier, itemUrl));
 }
 
 function shopMediaTerms(tier) {
@@ -10598,7 +10598,7 @@ export function renderPayCard(project, cart) {
   var mediaInput = el('input'); mediaInput.type = 'file'; mediaInput.accept = 'image/*'; mediaInput.hidden = true;
   var mediaBtn = el('button', 'paybox-media-btn'); mediaBtn.type = 'button';
   mediaBtn.setAttribute('aria-label', 'Add a picture'); mediaBtn.title = 'Add a picture';
-  mediaBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-8 9"/></svg>';
+  mediaBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.25 15.75L7.40901 10.591C8.28769 9.71231 9.71231 9.71231 10.591 10.591L15.75 15.75M14.25 14.25L15.659 12.841C16.5377 11.9623 17.9623 11.9623 18.841 12.841L21.75 15.75M3.75 19.5H20.25C21.0784 19.5 21.75 18.8284 21.75 18V6C21.75 5.17157 21.0784 4.5 20.25 4.5H3.75C2.92157 4.5 2.25 5.17157 2.25 6V18C2.25 18.8284 2.92157 19.5 3.75 19.5ZM14.25 8.25H14.2575V8.2575H14.25V8.25ZM14.625 8.25C14.625 8.45711 14.4571 8.625 14.25 8.625C14.0429 8.625 13.875 8.45711 13.875 8.25C13.875 8.04289 14.0429 7.875 14.25 7.875C14.4571 7.875 14.625 8.04289 14.625 8.25Z"/></svg>';
   mediaBtn.addEventListener('click', function () { mediaInput.click(); });
   var mediaView = el('div', 'paybox-media'); mediaView.hidden = true;
   function renderMedia() {
@@ -11833,23 +11833,29 @@ export function renderPayCard(project, cart) {
   return card;
 }
 
-function projectCopyAction(title, getText) {
-  var button = el('button', 'detail-project-action');
+// Copies on click and reads "Copied" for two seconds. With `icon`, the link icon stands for `title` until then.
+function projectCopyAction(title, getText, className, icon) {
+  var button = el('button', className);
   button.type = 'button';
   var label = el('span');
-  label.textContent = title;
   label.setAttribute('aria-live', 'polite');
   button.appendChild(label);
+  function rest() {
+    if (icon) { label.replaceChildren(linkIcon()); button.setAttribute('aria-label', title); button.title = title; }
+    else label.textContent = title;
+  }
+  function say(text) { button.removeAttribute('aria-label'); label.textContent = text; }
+  rest();
   var resetLabel;
   button.addEventListener('click', async function () {
     clearTimeout(resetLabel);
     try {
       await copyPlainText(getText());
-      label.textContent = 'Copied';
+      say('Copied');
     } catch (_) {
-      label.textContent = 'Couldn’t copy';
+      say('Couldn’t copy');
     }
-    resetLabel = setTimeout(function () { label.textContent = title; }, 2000);
+    resetLabel = setTimeout(rest, 2000);
   });
   return button;
 }
@@ -11893,18 +11899,10 @@ function renderDetailHeader(project) {
   appendHeaderStats(statLine, project);
   titleCol.appendChild(statLine);
   topRow.appendChild(titleCol);
-  var actions = el('div', 'detail-project-actions');
-  actions.appendChild(projectCopyAction('Copy audit prompt', function () {
-    var url = new URL(location.href);
-    url.username = ''; url.password = ''; url.search = '';
-    url.hash = numericProjectHash(project);
-    return getProjectAuditPrompt(url.href);
-  }));
-  actions.appendChild(projectCopyAction('Copy project link', function () {
+  topRow.appendChild(projectCopyAction('Share', function () {
     var route = projectRouteIdentity(project);
     return projectShareUrl(route.chainId, route.projectId);
-  }));
-  topRow.appendChild(actions);
+  }, 'detail-project-action', true));
   header.appendChild(topRow);
 
   // Meta line: type | chains | owner/operator | site.
@@ -11966,9 +11964,17 @@ function renderAboutSection(project, shopPreview) {
 }
 
 // Unified project profile — everything the "Edit project" modal writes, stacked, with a single Edit CTA.
-function renderAboutCard(project) {
+export function renderAboutCard(project) {
   var card = el('div', 'detail-card detail-about-card' + (project._bendystrawRevalidating ? ' revalidating' : ''));
-  var t = el('div', 'detail-card-title'); t.textContent = 'About'; card.appendChild(t);
+  var t = el('div', 'detail-card-title detail-card-title-row');
+  var heading = el('span'); heading.textContent = 'About'; t.appendChild(heading);
+  t.appendChild(projectCopyAction('Copy audit prompt', function () {
+    var url = new URL(location.href);
+    url.username = ''; url.password = ''; url.search = '';
+    url.hash = numericProjectHash(project);
+    return getProjectAuditPrompt(url.href);
+  }, 'paybox-shop-all'));
+  card.appendChild(t);
   var body = el('div', 'detail-card-body');
 
   if (project.logoUri) {
@@ -11988,7 +11994,7 @@ function renderAboutCard(project) {
       var p = el('p', 'detail-about-para'); p.textContent = para.trim(); d.appendChild(p);
     });
   } else {
-    var empty = el('p', 'detail-about-para detail-about-empty'); empty.textContent = 'No description yet.'; d.appendChild(empty);
+    var empty = el('p', 'detail-about-para detail-about-empty'); empty.textContent = 'Nothing written yet'; d.appendChild(empty);
   }
   body.appendChild(d);
 
@@ -15475,7 +15481,42 @@ export function loadOnReach(node, load) {
   return rearm;
 }
 
+// The project's feed rows in one transaction on one chain, as the feed merges them.
+export async function fetchActivityByTx(project, link) {
+  var projectId;
+  try { projectId = pidOn(project, link.chainId); } catch (_) { return []; }
+  var suckers = Promise.resolve().then(function () { return fetchProjectSuckerMap(project); }).catch(function () { return project._suckerMap; });
+  var loaded = await Promise.all([suckers, projectFlowToken(project)]);
+  project._suckerMap = loaded[0];
+  var data = await bendystrawQuery(BENDYSTRAW_ACTIVITY_BY_TX_QUERY, {
+    projectId: Number(projectId), chainId: link.chainId, version: BENDYSTRAW_VERSION, txHash: link.txHash,
+  });
+  var events = (data && data.activityEvents && data.activityEvents.items) || [];
+  return groupActivityRows(mergeSameTxActivityRows(projectFeedRowsFromEvents(events, project), project));
+}
+var _sharedActivityShown = '';
+// A shared row's link (`?activity=`) opens that row over the project page, whether or not the feed has loaded it.
+// Closing drops the link from the address, so a reload shows the plain page.
+function openSharedActivity(project) {
+  var link = parseActivityLink(new URLSearchParams(location.search));
+  var key = link && link.chainId + ':' + link.txHash;
+  if (!link || _sharedActivityShown === key) return;
+  _sharedActivityShown = key;
+  var body = el('div', 'shared-activity'); body.textContent = 'Loading…';
+  openModal('Activity', body, { noPrompt: true, onClose: function () {
+    var url = new URL(location.href);
+    url.searchParams.delete('activity');
+    history.replaceState(history.state, '', url);
+  } });
+  fetchActivityByTx(project, link).then(function (rows) {
+    if (!body.isConnected) return;
+    if (rows.length) body.replaceChildren(renderActivityRow(rows[0], project, { share: true }));
+    else body.textContent = 'This activity isn’t part of this project.';
+  }).catch(function () { if (body.isConnected) body.textContent = 'Could not load this activity. Try again later.'; });
+}
+
 export function renderActivityCard(project, opts) {
+  openSharedActivity(project);
   var card = el('div', 'detail-card');
   // Phones show the feed as the whole Latest tab: part of the page, loading more at its end.
   var asTab = !!(opts && opts.asTab);
@@ -15558,7 +15599,7 @@ export function renderActivityCard(project, opts) {
       return;
     }
     body.className = 'activity-feed';
-    rows.forEach(function (row) { body.appendChild(renderActivityRow(row, project)); });
+    rows.forEach(function (row) { body.appendChild(renderActivityRow(row, project, { share: true })); });
     if (opts && opts.onContent) opts.onContent();
   }
 
@@ -15928,7 +15969,65 @@ function payRoleLine(role) {
   return line;
 }
 
-export function renderActivityRow(row, project) {
+// One feed row as its share sheet tells it, as juicebox.money's activity card: a purchase leads with what was bought
+// ("Bought Hat", "By x for 0.01 ETH"); anything else with the title slot ("0.01 ETH in", "By x").
+export function activityShareText(row, actor, itemName) {
+  var mints = ((row.actionParts && row.actionParts.length) ? row.actionParts : [row])
+    .filter(function (part) { return part && part.nft; }).map(function (part) { return part.nft; });
+  var tag = (row.direction === 'in' || row.direction === 'out') ? row.direction : row.tag;
+  var slot = [row.baseAmount, tag].filter(Boolean).join(' ') || row.action || 'Activity';
+  var title = mints.length
+    ? 'Bought ' + (itemName || 'Item ' + mints[0].tierId) + (mints.length > 1 ? ' and ' + (mints.length - 1) + ' more' : '')
+    : slot[0].toUpperCase() + slot.slice(1);
+  var by = actor ? 'By ' + actor + (mints.length && row.baseAmount ? ' for ' + row.baseAmount : '') : '';
+  return { title: title, by: by, mints: mints };
+}
+
+// The sheet shows the note's picture, else the bought item's art, else none: the project's logo would read as an
+// item nobody bought.
+function openActivityShare(row, project, url) {
+  var actor = (row.pay && row.pay.payer) || row.account || row.from || '';
+  var note = memoMedia(row.memo || '');
+  var projectName = project.name || ('Project #' + projectRouteIdentity(project).projectId);
+  var actorName = actor ? truncAddr(actor) : '', itemName = null;
+  var text = activityShareText(row, actorName, itemName);
+  var picture = note.mediaUri && ipfsToHttp(note.mediaUri);
+  var art = null;
+  if (picture || text.mints.length) {
+    art = el('div', 'share-item-art');
+    if (picture) { var img = el('img'); img.src = picture; img.alt = ''; art.appendChild(img); }
+    else { var ph = el('span', 'shop-tier-ph'); ph.textContent = '#' + text.mints[0].tierId; art.appendChild(ph); }
+  }
+  function detail() { return [text.by, note.text ? '“' + note.text + '”' : ''].filter(Boolean).join(' '); }
+  var sheet = openShareSheet({ heading: 'Share activity', url: url, art: art, project: projectName, name: text.title, detail: detail(),
+    postText: function (title) { return title + ' on ' + projectName; } });
+  function update() { text = activityShareText(row, actorName, itemName); sheet.setName(text.title); sheet.setDetail(detail()); }
+  if (actor) ensNameOf(actor).then(function (name) { if (name) { actorName = name; update(); } }).catch(function () {});
+  if (!text.mints.length) return;
+  Promise.resolve().then(function () { return fetchProjectTiers(project); }).then(function (shop) {
+    var tier = shop && (shop.tiers || []).filter(function (t) { return t.id === text.mints[0].tierId; })[0];
+    if (!tier) return;
+    return resolveTierMedia(shop, tier, project.chainId).then(function (media) {
+      itemName = media.name || tier.name || null; update();
+      if (!picture && (media.image || media.animationUrl)) renderTierMediaInto(art, media, itemName || ('Item ' + tier.id), 'preview');
+    });
+  }).catch(function () {});
+}
+
+function activityShareButton(row, project) {
+  var url;
+  try {
+    var route = projectRouteIdentity(project);
+    url = projectShareUrl(route.chainId, route.projectId) + '?' + activityQuery(row.chainId, row.txHash);
+  } catch (_) { return null; }
+  if (!/^0x[\da-f]{64}$/i.test(row.txHash || '')) return null;
+  var button = shareIconButton('Share ' + activityShareText(row).title, function () { openActivityShare(row, project, url); }, 14);
+  button.classList.add('activity-share');
+  return button;
+}
+
+// `opts.share`: the row sits on its project's page and offers its own share link.
+export function renderActivityRow(row, project, opts) {
   var item = el('div', 'activity-row');
   var chains = (row.chains && row.chains.length) ? row.chains : [{ chainId: row.chainId, txHash: row.txHash }];
   // Identity key for refresh diffing — all tx hashes in this (possibly merged) row.
@@ -15956,6 +16055,8 @@ export function renderActivityRow(row, project) {
     metaLeft.appendChild(tag);
   }
   if (!hasTitle && !row.system) metaLeft.appendChild(addressNode(row.account || row.from));
+  var share = opts && opts.share && !row.system ? activityShareButton(row, project) : null;
+  if (share) metaLeft.appendChild(share);
   meta.appendChild(metaLeft);
   // The right side reads "time on <chains>" — one chain bubble per chain this
   // event fired on, each still linking to its own tx. Single chain: the time
@@ -15994,7 +16095,7 @@ export function renderActivityRow(row, project) {
   } else if (!row.system && hasTitle) {
     var actorLine = el('div', 'activity-actor');
     var actorPrefix = el('span', '');
-    actorPrefix.textContent = row.type === 'signal' ? 'Support signaled by ' : (row.direction === 'out' ? 'to ' : row.direction === 'in' ? 'from ' : 'by ');
+    actorPrefix.textContent = row.type === 'signal' ? 'By ' : (row.direction === 'out' ? 'to ' : row.direction === 'in' ? 'from ' : 'by ');
     actorLine.appendChild(actorPrefix);
     actorLine.appendChild(addressNode(row.account || row.from));
     main.appendChild(actorLine);
@@ -16067,7 +16168,7 @@ export function activityRowFromEvent(event, project, swapOrdinal) {
     // A payment of nothing is a signal: support shown with a note, never money in.
     if (String(pay.amount) === '0') {
       return {
-        type: 'signal', tag: 'signal in', chainId: chainId,
+        type: 'signal', tag: 'signaled support', chainId: chainId,
         txHash: pay.txHash || event.txHash, timestamp: Number(pay.timestamp || event.timestamp),
         account: pay.beneficiary || event.from || pay.from, from: pay.from || event.from,
         tokenAmount: '', action: 'signaled support', memo: pay.memo || '',
@@ -23173,6 +23274,10 @@ var BENDYSTRAW_ACTIVITY_EVENTS_BY_PROJECT_QUERY = 'query($projectId: Int!, $chai
   + 'activityEvents(where: { projectId: $projectId, version: $version, chainId: $chainId, ' + BENDYSTRAW_ACTIVITY_OR + ' }, '
   + 'orderBy: "timestamp", orderDirection: "desc", limit: $limit, offset: $offset) { '
   + BENDYSTRAW_ACTIVITY_ITEM_FIELDS + ' } }';
+// One shared row's events: the project's events in one transaction on one chain.
+var BENDYSTRAW_ACTIVITY_BY_TX_QUERY = 'query($projectId: Int!, $chainId: Int!, $version: Int!, $txHash: String!) { '
+  + 'activityEvents(where: { projectId: $projectId, version: $version, chainId: $chainId, txHash: $txHash, ' + BENDYSTRAW_ACTIVITY_OR + ' }, '
+  + 'orderBy: "timestamp", orderDirection: "desc", limit: 50) { ' + BENDYSTRAW_ACTIVITY_ITEM_FIELDS + ' } }';
 // History lists (Bendystraw): payout distributions, reserved-token distributions, and loans.
 var BENDYSTRAW_RESERVED_DIST_QUERY = 'query($projectId: Int!, $chainId: Int!, $version: Int!, $limit: Int!, $offset: Int!) { '
   + 'sendReservedTokensToSplitsEvents(where: { projectId: $projectId, version: $version, chainId: $chainId }, '

@@ -1,3 +1,23 @@
+# Port jbm #309-#312: link-icon Share, activity share links, About audit prompt (2026-12-13)
+
+Resources: `/Users/jango/Documents/jb/v6/evm/AGENTS.md`, `/Users/jango/Documents/jb/v6/evm/workflow/ponytail/SKILL.md`, `/Users/jango/Documents/jb/v6/evm/docs/PLAN_REFINEMENT.md`; local `tasks/lessons.md`. Worktree `.worktrees/share-activity-port` on `feat/share-activity-port` from origin/main bcbfb83.
+
+## Plan refinement
+
+- **Objective:** Juicescan matches juicebox.money's approved Share look and activity sharing: the header keeps only a link-icon Share; Copy audit prompt sits at the About title's right like "See all", and About always shows ("Nothing written yet" when empty); each project feed row has a link icon opening a "Share activity" sheet; `?activity=<chainId>:<txHash>` opens that row over the project page; the signal chip reads "signaled support" with "By <actor>"; feed item art is rounded; the note picture button uses Heroicons' outline photo; the shop item Share is the link icon.
+- **System fit:** Link formats live in `src/juicescan-share.js` (beside `?item=`); the sheet is the existing `openShareSheet`; rows reuse `projectFeedRowsFromEvents`, `mergeSameTxActivityRows`, `renderActivityRow`. Crawler cards and the Center `/inspect` redirect live in jbcenter: it must forward `activity` before shared links open the row (reported, not in this repo).
+- **Reuse and simplicity:** One `linkIcon()` in `share-sheet.js`; `projectCopyAction` gains a class and icon option instead of a second copy button. No SDK.
+- **Verification:** unit tests for the link parse/format and the share text; updated e2e specs for header, About and shop share; `npm run check`.
+- **Resource budget:** One branch, one PR; raise the bundle budget only with measured numbers.
+
+- [x] Link icon, header Share, About audit prompt + empty About
+- [x] Shop item Share icon
+- [x] Signal chip wording, rounded item art, photo icon
+- [x] Activity share sheet and `?activity=` landing
+- [x] Tests and `npm run check`
+
+Review: Node 26.13.1 with deploy-all deployments at 8ff50c2: source, deployment, generated and transaction checks, vitest 289 files / 3180 tests, coverage, bundle budget, Playwright 173 passed. `schema:check` timed out locally (both Bendystraw hosts drop the introspection request from this machine); the by-tx query's `txHash` filter was checked live. Startup budget 744,000 -> 746,500 B gzip (745,724 measured). Center's `/inspect/:chain/:project` must forward `activity` (redirect to `?activity=...#slug:id` and pass it to the jbm card) before shared row links open the row; until then they land on the project page.
+
 # One dropdown caret (2026-11-16)
 
 Resources: `/Users/jango/Documents/jb/v6/evm/AGENTS.md`, `/Users/jango/Documents/jb/v6/evm/workflow/ponytail/SKILL.md`, `/Users/jango/Documents/jb/v6/evm/docs/PLAN_REFINEMENT.md`; local `tasks/lessons.md`. Worktree `.worktrees/rv-juicescan-adopt` on `fix/select-caret`.
