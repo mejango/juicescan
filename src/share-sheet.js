@@ -21,7 +21,7 @@ export function shareIconButton(label, open, size = 16) {
   return button;
 }
 
-export function openShareSheet({ heading, url, copyPost, project, name, detail, art, postText }) {
+export function openShareSheet({ heading, url, copyPost, project, lead, name, detail, art, postText }) {
   const modal = openDialog(heading);
   modal.dialog.classList.add('share-sheet');
   const preview = el('div', 'share-preview');
@@ -32,7 +32,9 @@ export function openShareSheet({ heading, url, copyPost, project, name, detail, 
   title.textContent = name;
   const description = el('div', 'pay-receipt-sub');
   description.textContent = detail;
-  caption.append(projectLine, title, description);
+  caption.appendChild(projectLine);
+  if (lead) { const leadLine = el('div', 'pay-receipt-label share-lead'); leadLine.textContent = lead; caption.appendChild(leadLine); }
+  caption.append(title, description);
   preview.appendChild(caption);
   if (copyPost) preview.classList.add('payment-preview');
   if (art) {

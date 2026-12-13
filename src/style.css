@@ -6672,6 +6672,7 @@ button[aria-busy="true"] { cursor: progress; }
 .share-item-art { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; height: clamp(120px, 26vh, 225px); background: var(--bg); overflow: hidden; }
 .share-item-art > img, .share-item-art > video { width: 100%; height: 100%; object-fit: contain; }
 .share-caption { padding: 14px 18px 18px; overflow-wrap: anywhere; }
+.share-lead { margin-top: 4px; font-size: 12px; }
 .payment-preview { border: 0; border-radius: 0; background: none; }
 .payment-preview .share-caption { padding: 0; }
 .share-actions:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin: 14px 0 8px; }

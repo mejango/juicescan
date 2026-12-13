@@ -20,11 +20,13 @@ test('a feed row shares its own link from the icon beside its chip', async ({ pa
     const project = { name: 'Banny Network', id: 4, chainId: 8453, tokenSymbol: 'BAN' };
     const row = { type: 'pay', direction: 'in', baseAmount: '0.01 ETH', chainId: 8453, txHash: TX, timestamp: Math.floor(Date.now() / 1000),
       account: '0x' + '16'.repeat(20), action: 'paid into BAN', memo: 'gm', pay: {} };
-    document.querySelector('main').append(renderActivityRow(row, project, { share: true }));
+    const purchase = { ...row, txHash: '0x' + 'ab'.repeat(32), memo: '',
+      actionParts: ['paid into BAN', { text: 'minted item #2', nft: { tierId: 2, amountPaid: '0' } }] };
+    document.querySelector('main').append(renderActivityRow(row, project, { share: true }), renderActivityRow(purchase, project, { share: true }));
   }, { TX });
 
   const share = page.getByRole('button', { name: 'Share 0.01 ETH in' });
-  const chip = await page.locator('.activity-tag').boundingBox();
+  const chip = await page.locator('.activity-tag').first().boundingBox();
   const icon = await share.boundingBox();
   expect(icon.x).toBeGreaterThan(chip.x + chip.width);
   expect(Math.abs(icon.y + icon.height / 2 - chip.y - chip.height / 2)).toBeLessThanOrEqual(2);
@@ -41,4 +43,21 @@ test('a feed row shares its own link from the icon beside its chip', async ({ pa
   expect(post.searchParams.get('url')).toBe(url);
   await dialog.getByRole('button', { name: 'Copy link' }).click();
   expect(await page.evaluate(() => window.copied)).toBe(url);
+
+  await dialog.getByRole('button', { name: 'Close' }).click();
+
+  // A purchase: "Bought" is its own small muted line above the item's name; the post still reads as one line.
+  await page.getByRole('button', { name: 'Share Bought Item 2' }).click();
+  const bought = page.getByRole('dialog', { name: 'Share activity' });
+  const lead = bought.locator('.share-lead');
+  const name = bought.locator('.pay-receipt-title');
+  await expect(lead).toHaveText('Bought');
+  await expect(name).toHaveText('Item 2');
+  await expect(bought.locator('.pay-receipt-sub').first()).toHaveText('By 0x1616...1616 for 0.01 ETH');
+  const leadBox = await lead.boundingBox(), nameBox = await name.boundingBox();
+  expect(leadBox.y + leadBox.height).toBeLessThanOrEqual(nameBox.y + 1);
+  await expect(lead).toHaveCSS('font-size', '12px');
+  await expect(lead).toHaveCSS('color', await bought.locator('.share-caption .pay-receipt-label').first().evaluate(node => getComputedStyle(node).color));
+  const boughtPost = new URL(await bought.getByRole('link', { name: 'Post on X' }).getAttribute('href'));
+  expect(boughtPost.searchParams.get('text')).toBe('Bought Item 2 on Banny Network');
 });
