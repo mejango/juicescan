@@ -20,12 +20,12 @@ describe('activity share text', () => {
   it('leads a purchase with the bought item and what was paid', () => {
     const row = { type: 'pay', direction: 'in', baseAmount: '0.01 ETH', action: 'paid into BAN',
       actionParts: ['paid into BAN', { text: 'minted item #2', nft: { tierId: 2 } }, { text: 'minted item #3', nft: { tierId: 3 } }] };
-    expect(activityShareText(row, 'payer.eth', 'Hat')).toMatchObject({ title: 'Bought Hat and 1 more', by: 'By payer.eth for 0.01 ETH' });
+    expect(activityShareText(row, 'payer.eth', 'Hat')).toMatchObject({ lead: 'Bought', name: 'Hat and 1 more', title: 'Bought Hat and 1 more', by: 'By payer.eth for 0.01 ETH' });
     expect(activityShareText(row, 'payer.eth').title).toBe('Bought Item 2 and 1 more');
   });
 
   it('titles anything else as its title slot reads', () => {
-    expect(activityShareText({ type: 'pay', direction: 'in', baseAmount: '0.01 ETH' }, 'payer.eth')).toMatchObject({ title: '0.01 ETH in', by: 'By payer.eth' });
+    expect(activityShareText({ type: 'pay', direction: 'in', baseAmount: '0.01 ETH' }, 'payer.eth')).toMatchObject({ lead: '', name: '0.01 ETH in', title: '0.01 ETH in', by: 'By payer.eth' });
     expect(activityShareText({ type: 'signal', tag: 'signaled support' }, 'fan.eth')).toMatchObject({ title: 'Signaled support', by: 'By fan.eth' });
     expect(activityShareText({ type: 'deploy_erc20', action: 'deployed the BAN token' }).title).toBe('Deployed the BAN token');
   });

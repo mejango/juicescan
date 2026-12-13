@@ -15970,17 +15970,19 @@ function payRoleLine(role) {
 }
 
 // One feed row as its share sheet tells it, as juicebox.money's activity card: a purchase leads with what was bought
-// ("Bought Hat", "By x for 0.01 ETH"); anything else with the title slot ("0.01 ETH in", "By x").
+// ("Bought" over "Hat", "By x for 0.01 ETH"); anything else with the title slot ("0.01 ETH in", "By x").
+// `title` is the whole line, for labels and posts.
 export function activityShareText(row, actor, itemName) {
   var mints = ((row.actionParts && row.actionParts.length) ? row.actionParts : [row])
     .filter(function (part) { return part && part.nft; }).map(function (part) { return part.nft; });
   var tag = (row.direction === 'in' || row.direction === 'out') ? row.direction : row.tag;
   var slot = [row.baseAmount, tag].filter(Boolean).join(' ') || row.action || 'Activity';
-  var title = mints.length
-    ? 'Bought ' + (itemName || 'Item ' + mints[0].tierId) + (mints.length > 1 ? ' and ' + (mints.length - 1) + ' more' : '')
+  var lead = mints.length ? 'Bought' : '';
+  var name = mints.length
+    ? (itemName || 'Item ' + mints[0].tierId) + (mints.length > 1 ? ' and ' + (mints.length - 1) + ' more' : '')
     : slot[0].toUpperCase() + slot.slice(1);
   var by = actor ? 'By ' + actor + (mints.length && row.baseAmount ? ' for ' + row.baseAmount : '') : '';
-  return { title: title, by: by, mints: mints };
+  return { lead: lead, name: name, title: lead ? lead + ' ' + name : name, by: by, mints: mints };
 }
 
 // The sheet shows the note's picture, else the bought item's art, else none: the project's logo would read as an
@@ -15999,9 +16001,9 @@ function openActivityShare(row, project, url) {
     else { var ph = el('span', 'shop-tier-ph'); ph.textContent = '#' + text.mints[0].tierId; art.appendChild(ph); }
   }
   function detail() { return [text.by, note.text ? '“' + note.text + '”' : ''].filter(Boolean).join(' '); }
-  var sheet = openShareSheet({ heading: 'Share activity', url: url, art: art, project: projectName, name: text.title, detail: detail(),
-    postText: function (title) { return title + ' on ' + projectName; } });
-  function update() { text = activityShareText(row, actorName, itemName); sheet.setName(text.title); sheet.setDetail(detail()); }
+  var sheet = openShareSheet({ heading: 'Share activity', url: url, art: art, project: projectName, lead: text.lead, name: text.name, detail: detail(),
+    postText: function (name) { return (text.lead ? text.lead + ' ' : '') + name + ' on ' + projectName; } });
+  function update() { text = activityShareText(row, actorName, itemName); sheet.setName(text.name); sheet.setDetail(detail()); }
   if (actor) ensNameOf(actor).then(function (name) { if (name) { actorName = name; update(); } }).catch(function () {});
   if (!text.mints.length) return;
   Promise.resolve().then(function () { return fetchProjectTiers(project); }).then(function (shop) {
