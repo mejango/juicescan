@@ -26,6 +26,7 @@ Legend: **U** = unit/encoding test (round-trips through the contract ABI + arg a
 | Pending payment routing | `JBRouterTerminalGateway.processPendingCall` / `finalizePendingCall` | `preparePendingPayment` | **U** (canonical tuple, live commitment, cooldown, qualified gas, preserved beneficiary, zero value, and lifecycle receipt proof) |
 | Distribute auto issuance | `REVOwner.autoIssueFor` | `buildAutoIssueArgs` | **U** |
 | Add / remove shop items | `JB721TiersHook.adjustTiers` | `buildAdjustTiersArgs` | **U** (all tier fields + remove ids) |
+| Community items | `CTPublisher.mintFrom`, `CTPublisher.configurePostingCriteriaFor`, `JBPermissions.setPermissionsFor` | `buildPostItemRequest`, `buildCommunityCriteriaRequest`, `buildPublisherGrantRequest` | **U** (`test/community-items.test.js`: ABI round trip, authority matrix, contribution ranking, duplicate checks) |
 | Mint shop item without payment | `JB721TiersHook.mintFor` | `buildOwnerMintTierIds` | **U** (repeated uint16 quantity, bounds, exact ABI round trip) |
 | Set permissions | `JBPermissions.setPermissionsFor` | `buildSetPermissionsArgs` | **U** (ids vs JBPermissionIds.sol) |
 | Borrow | `REVLoans.borrowFrom` | `buildBorrowArgs` | **U** (+ slippage floor wired) |

@@ -1,4 +1,14 @@
 import { getProjectAuditPrompt } from './prompts.js';
+import {
+  COMMUNITY_CATEGORY,
+  CT_PUBLISHER,
+  cleanCroptopMemo,
+  communityItemContribution,
+  communityItemPaidCopies,
+  communitySplitReviewRow,
+  nextShopCategoryId,
+  splitCommunityTiers,
+} from './community-items.js';
 import { linkIcon, openShareSheet, paymentShareButton, receiptItemsView, shareIconButton } from './share-sheet.js';
 import { activityQuery, parseActivityLink, projectShareUrl, shopItemKey } from './juicescan-share.js';
 import { markdownTools, renderMarkdownInto } from './markdown-edit.js';
@@ -1830,6 +1840,8 @@ export function renderShopSection(project, shop, cart) {
     if (!s || !s.hook) return;
     headAdd.style.display = ''; // operator add control, top-right
     headAdd.onclick = function (e) { e.preventDefault(); openAddTierModal(project, s); };
+    var oldFoot = card.querySelector('.shop-foot');
+    if (oldFoot) oldFoot.remove();
     var foot = el('div', 'detail-about-foot shop-foot');
     var addr = el('div', 'shop-collection-addr');
     addr.appendChild(document.createTextNode('Address: '));
@@ -1840,6 +1852,8 @@ export function renderShopSection(project, shop, cart) {
 
   function appendShopConfig(s) {
     if (!s || !s.hook) return;
+    var oldCfg = card.querySelector('.shop-config');
+    if (oldCfg) oldCfg.remove();
     var details = document.createElement('details'); details.className = 'shop-config';
     var summary = document.createElement('summary'); summary.textContent = 'Shop config'; details.appendChild(summary);
     var flags = s.configFlags;
@@ -1881,102 +1895,146 @@ export function renderShopSection(project, shop, cart) {
   readProjectNftIdentity(clientFor(project.chainId), { chainId: Number(project.chainId), projectId: pidOn(project, project.chainId), isRevnet: !!project.isRevnet }).then(function (identity) {
     if (wrap.isConnected && typeof mgr !== 'undefined' && mgr) mgr.hidden = isNativeInventory(identity);
   }).catch(function () {});
-  var ready = (shop ? Promise.resolve(shop) : fetchProjectTiers(project)).then(afterDefifaActions);
-  body.textContent = 'Loading items…';
-  ready.then(function (s) {
-    if (!wrap.isConnected) return;
-    resolvedShop = s;
-    rememberProjectInventory(project, s);
-    body.innerHTML = '';
-    if (typeof mgr !== 'undefined' && mgr) mgr.hidden = isNativeInventory(s);
-    if (isNativeInventory(s)) {
-      title.textContent = 'Defifa NFT tiers';
-      headAdd.remove(); if (typeof mgr !== 'undefined' && mgr) mgr.remove();
-      var refreshers = {};
-      body.appendChild(renderNativeInventory(s, project.chainId, pidOn(project, project.chainId), function (price) { return formatShopPrice(s, price, project.chainId); }, ipfsToHttp(s.contractUri), function () {
-        var grid = el('div', 'shop-grid');
-        s.tiers.forEach(function (tier) { grid.appendChild(renderTierCard(project, s, tier, null, cart, refreshers)); });
-        return grid;
-      }));
-      cart.subscribe(function () { Object.keys(refreshers).forEach(function (id) { if (body.isConnected) refreshers[id](); }); });
-      body.appendChild(renderDefifaActionsForProject(project, s, { mode: 'holdings', cart: cart, cartTotal: nftCartSubtotal }));
-      return;
-    }
-    if (!s || !s.tiers.length) {
-      body.className = 'detail-card-body owners-empty';
-      body.textContent = s ? 'No items being sold yet' : 'No NFT store available.';
+  var shopLoadSeq = 0;
+  function loadShop(initialShop) {
+    var seq = ++shopLoadSeq;
+    var ready = (initialShop ? Promise.resolve(initialShop) : fetchProjectTiers(project)).then(afterDefifaActions);
+    body.textContent = 'Loading items…';
+    ready.then(function (s) {
+      if (!wrap.isConnected || seq !== shopLoadSeq) return;
+      resolvedShop = s;
+      rememberProjectInventory(project, s);
+      body.innerHTML = '';
+      if (typeof mgr !== 'undefined' && mgr) mgr.hidden = isNativeInventory(s);
+      if (isNativeInventory(s)) {
+        title.textContent = 'Defifa NFT tiers';
+        headAdd.remove(); if (typeof mgr !== 'undefined' && mgr) mgr.remove();
+        var refreshers = {};
+        body.appendChild(renderNativeInventory(s, project.chainId, pidOn(project, project.chainId), function (price) { return formatShopPrice(s, price, project.chainId); }, ipfsToHttp(s.contractUri), function () {
+          var grid = el('div', 'shop-grid');
+          s.tiers.forEach(function (tier) { grid.appendChild(renderTierCard(project, s, tier, null, cart, refreshers)); });
+          return grid;
+        }));
+        cart.subscribe(function () { Object.keys(refreshers).forEach(function (id) { if (body.isConnected) refreshers[id](); }); });
+        body.appendChild(renderDefifaActionsForProject(project, s, { mode: 'holdings', cart: cart, cartTotal: nftCartSubtotal }));
+        return;
+      }
+      if (!s || !s.tiers.length) {
+        if (!s) {
+          body.className = 'detail-card-body owners-empty';
+          body.textContent = 'No NFT store available.';
+          return;
+        }
+        body.className = 'shop-body';
+        var emptyMsg = el('div', 'detail-card-body owners-empty');
+        emptyMsg.textContent = 'No items being sold yet';
+        body.appendChild(emptyMsg);
+        appendAddTierFoot(s);
+        appendShopConfig(s);
+        import('./community-items-ui.js').then(function (mod) {
+          if (!body.isConnected || seq !== shopLoadSeq) return;
+          mod.mountCommunityShopSection({
+            container: body,
+            project: project,
+            projectId: pidOn(project, project.chainId),
+            shop: s,
+            communityTiers: [],
+            renderTier: function (tier, index) { return renderTierCard(project, s, tier, null, cart, {}, index + 1); },
+            formatShopPrice: formatShopPrice,
+            onRefresh: function () { bustTiersCache(project); loadShop(); },
+          });
+        }).catch(function () {});
+        return;
+      }
+      showCredits(s);
       appendAddTierFoot(s);
       appendShopConfig(s);
-      return;
-    }
-    showCredits(s);
-    appendAddTierFoot(s);
-    appendShopConfig(s);
-    body.className = 'shop-body';
-    // A configured collection the chain's current ruleset does not pay through: shown, not for sale.
-    if (!s.purchasable) {
-      var notSold = el('div', 'shop-config-unavailable shop-unavailable');
-      notSold.textContent = nftPurchasesUnavailableText(project.chainId);
-      body.appendChild(notSold);
-    }
-    // Group tiers under category headings (juicy-vision layout), sorted by category number.
-    var cats = [], seen = {};
-    s.tiers.forEach(function (t) { if (!seen[t.category]) { seen[t.category] = true; cats.push(t.category); } });
-    cats.sort(function (a, b) { return a - b; });
-    var catNames = {}, headingEls = {}, refreshers = {}, chipEls = {};
-    function catLabel(c) { return catNames[c] || (project.storeCategories && project.storeCategories[c]) || (c === 0 ? 'General' : 'Category ' + c); }
+      body.className = 'shop-body';
+      // A configured collection the chain's current ruleset does not pay through: shown, not for sale.
+      if (!s.purchasable) {
+        var notSold = el('div', 'shop-config-unavailable shop-unavailable');
+        notSold.textContent = nftPurchasesUnavailableText(project.chainId);
+        body.appendChild(notSold);
+      }
+      // Split the shop's own items from Community added (category 100, ranked by campaign contribution).
+      var splitTiers = splitCommunityTiers(s.tiers);
+      var ownTiers = splitTiers.own;
+      var communityTiers = splitTiers.community;
+      // Group own tiers under category headings (juicy-vision layout), sorted by category number.
+      var cats = [], seen = {};
+      ownTiers.forEach(function (t) { if (!seen[t.category]) { seen[t.category] = true; cats.push(t.category); } });
+      cats.sort(function (a, b) { return a - b; });
+      var catNames = {}, headingEls = {}, refreshers = {}, chipEls = {};
+      function catLabel(c) { return catNames[c] || (project.storeCategories && project.storeCategories[c]) || (c === 0 ? 'General' : 'Category ' + c); }
 
-    // Lead with category filter chips: click to show only the selected categories (multi-select);
-    // "All" (the default) shows everything.
-    var selectedCats = null; // null = All
-    function applyFilter() {
-      cats.forEach(function (c) { var g = headingEls[c] && headingEls[c].parentElement; if (g) g.style.display = (!selectedCats || selectedCats.has(c)) ? '' : 'none'; });
-      if (chipEls.all) chipEls.all.classList.toggle('active', !selectedCats);
-      cats.forEach(function (c) { if (chipEls[c]) chipEls[c].classList.toggle('active', !!selectedCats && selectedCats.has(c)); });
-    }
-    if (cats.length > 1) {
-      var chipRow = el('div', 'shop-cat-chips');
-      var mkChip = function (label, onClick) { var b = el('button', 'shop-cat-chip'); b.textContent = label; b.addEventListener('click', onClick); return b; };
-      chipEls.all = mkChip('All', function () { selectedCats = null; applyFilter(); });
-      chipRow.appendChild(chipEls.all);
-      cats.forEach(function (c) {
-        chipEls[c] = mkChip(catLabel(c), function () {
-          if (!selectedCats) selectedCats = new Set();
-          if (selectedCats.has(c)) selectedCats.delete(c); else selectedCats.add(c);
-          if (!selectedCats.size) selectedCats = null; // deselecting the last one returns to All
-          applyFilter();
+      // Lead with category filter chips: click to show only the selected categories (multi-select);
+      // "All" (the default) shows everything.
+      var selectedCats = null; // null = All
+      function applyFilter() {
+        cats.forEach(function (c) { var g = headingEls[c] && headingEls[c].parentElement; if (g) g.style.display = (!selectedCats || selectedCats.has(c)) ? '' : 'none'; });
+        if (chipEls.all) chipEls.all.classList.toggle('active', !selectedCats);
+        cats.forEach(function (c) { if (chipEls[c]) chipEls[c].classList.toggle('active', !!selectedCats && selectedCats.has(c)); });
+      }
+      if (cats.length > 1) {
+        var chipRow = el('div', 'shop-cat-chips');
+        var mkChip = function (label, onClick) { var b = el('button', 'shop-cat-chip'); b.textContent = label; b.addEventListener('click', onClick); return b; };
+        chipEls.all = mkChip('All', function () { selectedCats = null; applyFilter(); });
+        chipRow.appendChild(chipEls.all);
+        cats.forEach(function (c) {
+          chipEls[c] = mkChip(catLabel(c), function () {
+            if (!selectedCats) selectedCats = new Set();
+            if (selectedCats.has(c)) selectedCats.delete(c); else selectedCats.add(c);
+            if (!selectedCats.size) selectedCats = null; // deselecting the last one returns to All
+            applyFilter();
+          });
+          chipRow.appendChild(chipEls[c]);
         });
-        chipRow.appendChild(chipEls[c]);
-      });
-      body.appendChild(chipRow);
-    }
+        body.appendChild(chipRow);
+      }
 
-    cats.forEach(function (c) {
-      var group = el('div', 'shop-cat-group');
-      var heading = el('div', 'shop-cat-heading'); heading.textContent = catLabel(c); group.appendChild(heading);
-      headingEls[c] = heading;
-      var grid = el('div', 'shop-grid'); group.appendChild(grid);
-      s.tiers.filter(function (t) { return t.category === c; }).forEach(function (t) {
-        grid.appendChild(renderTierCard(project, s, t, function (cat, name) {
-          if (cat != null && name && !catNames[cat]) { catNames[cat] = name; if (headingEls[cat]) headingEls[cat].textContent = name; if (chipEls[cat]) chipEls[cat].textContent = name; }
-        }, cart, refreshers));
+      cats.forEach(function (c) {
+        var group = el('div', 'shop-cat-group');
+        var heading = el('div', 'shop-cat-heading'); heading.textContent = catLabel(c); group.appendChild(heading);
+        headingEls[c] = heading;
+        var grid = el('div', 'shop-grid'); group.appendChild(grid);
+        ownTiers.filter(function (t) { return t.category === c; }).forEach(function (t) {
+          grid.appendChild(renderTierCard(project, s, t, function (cat, name) {
+            if (cat != null && name && !catNames[cat]) { catNames[cat] = name; if (headingEls[cat]) headingEls[cat].textContent = name; if (chipEls[cat]) chipEls[cat].textContent = name; }
+          }, cart, refreshers));
+        });
+        body.appendChild(group);
       });
-      body.appendChild(group);
-    });
-    applyFilter();
-    // A selection in another collection closes every item here, so each change redraws them all.
-    if (cart) cart.subscribe(function () { Object.keys(refreshers).forEach(function (key) { refreshers[key](); }); });
+      applyFilter();
+      import('./community-items-ui.js').then(function (mod) {
+        if (!body.isConnected || seq !== shopLoadSeq) return;
+        mod.mountCommunityShopSection({
+          container: body,
+          project: project,
+          projectId: pidOn(project, project.chainId),
+          shop: s,
+          communityTiers: communityTiers,
+          renderTier: function (tier, index) {
+            return renderTierCard(project, s, tier, null, cart, refreshers, index + 1);
+          },
+          formatShopPrice: formatShopPrice,
+          onRefresh: function () { bustTiersCache(project); loadShop(); },
+        });
+      }).catch(function () {});
+      // A selection in another collection closes every item here, so each change redraws them all.
+      if (cart) cart.subscribe(function () { Object.keys(refreshers).forEach(function (key) { if (body.isConnected) refreshers[key](); }); });
 
-    // Focus hook: clicking a tier in the Overview strip scrolls to (and briefly highlights) its card here.
-    function focusTier(id) {
-      var cardEl = body.querySelector('[data-tier-id="' + id + '"]');
-      if (!cardEl) return;
-      cardEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      cardEl.classList.add('shop-tier-focus');
-      setTimeout(function () { cardEl.classList.remove('shop-tier-focus'); }, 1500);
-    }
-    if (_activeDetail) _activeDetail.shopFocus = focusTier;
-  }).catch(function (error) { if (wrap.isConnected) { body.className = 'detail-card-body owners-empty'; if (error && error.chunkFailed) { body.textContent = CHUNK_FAILED_TEXT + ' '; body.appendChild(chunkReloadButton()); } else body.textContent = errMessage(error, 'Could not verify NFT inventory.') + ' Reload to try again.'; } });
+      // Focus hook: clicking a tier in the Overview strip scrolls to (and briefly highlights) its card here.
+      function focusTier(id) {
+        var cardEl = body.querySelector('[data-tier-id="' + id + '"]');
+        if (!cardEl) return;
+        cardEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        cardEl.classList.add('shop-tier-focus');
+        setTimeout(function () { cardEl.classList.remove('shop-tier-focus'); }, 1500);
+      }
+      if (_activeDetail) _activeDetail.shopFocus = focusTier;
+    }).catch(function (error) { if (wrap.isConnected && seq === shopLoadSeq) { body.className = 'detail-card-body owners-empty'; if (error && error.chunkFailed) { body.textContent = CHUNK_FAILED_TEXT + ' '; body.appendChild(chunkReloadButton()); } else body.textContent = errMessage(error, 'Could not verify NFT inventory.') + ' Reload to try again.'; } });
+  }
+  loadShop(shop);
 
   onEffectiveAccountChange(function () { if (wrap.isConnected) showCredits(resolvedShop); });
   return wrap;
@@ -1998,12 +2056,30 @@ export function renderLinkedShopItem(project, shop, cart, initialKey) {
       var tier = inventory?.tiers.find(function (t) { return shopItemKey(inventory.hook, t.id) === key; });
       if (!tier) { body.textContent = 'This item is no longer in this shop.'; return; }
       var refreshers = {};
-      var item = renderTierCard(project, inventory, tier, null, cart, refreshers);
+      var linkedCommunityRank = Number(tier.category) === COMMUNITY_CATEGORY
+        ? (splitCommunityTiers(inventory.tiers).community.findIndex(function (t) { return t.id === tier.id; }) + 1 || null)
+        : null;
+      var item = renderTierCard(project, inventory, tier, null, cart, refreshers, linkedCommunityRank);
       refresh = refreshers[tier.id];
       item.classList.add('shop-linked-item');
+      var linkedNodes = [];
+      if (Number(tier.category) === COMMUNITY_CATEGORY) {
+        var linkedRaised = communityItemContribution(tier);
+        var linkedSold = communityItemPaidCopies(tier);
+        if (linkedRaised > 0n) {
+          var valueBox = el('div', 'tier-detail-contribution shop-linked-contribution');
+          var valueK = el('div', 'tier-detail-contribution-label');
+          valueK.textContent = (linkedCommunityRank ? '#' + linkedCommunityRank + ' in Community added, ' : '') + (project.isRevnet ? 'Contributed to revnet' : 'Contributed to campaign');
+          var valueV = el('div', 'tier-detail-contribution-val');
+          valueV.textContent = formatShopPrice(inventory, linkedRaised, project.chainId) + (linkedSold > 0 ? ' from ' + linkedSold.toLocaleString('en-US') + (linkedSold === 1 ? ' sale' : ' sales') : '');
+          valueBox.append(valueK, valueV);
+          linkedNodes.push(valueBox);
+        }
+      }
       var share = el('div', 'shop-linked-share');
       share.appendChild(shareItemButton(project, inventory, tier, item.querySelector('.shop-tier-name').href));
-      body.replaceChildren(item, share);
+      linkedNodes.push(item, share);
+      body.replaceChildren.apply(body, linkedNodes);
     } catch (error) {
       if (request === seq) body.textContent = errMessage(error, 'Could not load this item.') + ' Reload to try again.';
     }
@@ -2562,7 +2638,12 @@ function openAddTierModal(project, shop) {
   var catBaseId = Object.keys(project.storeCategories || {}).map(Number).reduce(function (m, n) { return n > m ? n : m; }, 0);
   function renumberCatRows() {
     var tags = catNameRows.querySelectorAll('.cat-id');
-    for (var i = 0; i < tags.length; i++) tags[i].textContent = (catBaseId + i + 1) + ' is';
+    var used = [catBaseId];
+    for (var i = 0; i < tags.length; i++) {
+      var next = nextShopCategoryId(used);
+      used.push(next);
+      tags[i].textContent = next + ' is';
+    }
   }
   function addCatNameRow() {
     var row = el('div', 'operator-cat-namerow');
@@ -3235,7 +3316,7 @@ function whenTierVisible(shop, node, load) {
   observer.observe(node);
 }
 
-function renderTierCard(project, shop, tier, onCat, cart, refreshers) {
+function renderTierCard(project, shop, tier, onCat, cart, refreshers, communityRank) {
   var soldOut = shopTierSoldOut(shop, tier);
   var c = el('div', 'shop-tier');
   c.setAttribute('data-tier-id', String(tier.id));
@@ -3245,6 +3326,17 @@ function renderTierCard(project, shop, tier, onCat, cart, refreshers) {
   if (discLabel) { var badge = el('span', 'shop-tier-discount'); badge.textContent = discLabel; imgWrap.appendChild(badge); }
 
   var info = el('div', 'shop-tier-info');
+  if (communityRank != null) {
+    var rankRow = el('div', 'shop-tier-rank');
+    var rankNum = el('span'); rankNum.textContent = '#' + communityRank; rankRow.appendChild(rankNum);
+    var raised = communityItemContribution(tier);
+    if (raised > 0n) {
+      var raisedEl = el('span', 'shop-tier-raised');
+      raisedEl.textContent = formatShopPrice(shop, raised, project.chainId) + ' raised';
+      rankRow.appendChild(raisedEl);
+    }
+    info.appendChild(rankRow);
+  }
   var itemKey = shopItemKey(shop.hook, tier.id);
   var itemUrl = itemKey && projectShareUrl(Number(project.chainId), pidOn(project, project.chainId)) + '?item=' + itemKey;
   var nameEl = el(itemUrl ? 'a' : 'div', 'shop-tier-name');
@@ -3429,9 +3521,35 @@ async function tierFollowsPrice(project, shop, tier) {
 }
 
 function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
+  var isCommunity = Number(tier.category) === COMMUNITY_CATEGORY;
+  var communityRank = isCommunity
+    ? (splitCommunityTiers(shop.tiers || []).community.findIndex(function (t) { return t.id === tier.id; }) + 1 || null)
+    : null;
+  var communityRaised = isCommunity ? communityItemContribution(tier) : 0n;
+  var communitySold = isCommunity ? communityItemPaidCopies(tier) : 0;
+
   var content = el('div', 'tier-detail');
   var art = el('div', 'tier-detail-art'); var ph = el('span', 'shop-tier-ph'); ph.textContent = '#' + tier.id; art.appendChild(ph); content.appendChild(art);
+  if (isCommunity) {
+    var rankEyebrow = el('div', 'tier-detail-community-rank');
+    rankEyebrow.textContent = communityRank != null ? '#' + communityRank + ' in Community added' : 'Community added';
+    content.appendChild(rankEyebrow);
+  }
   var nameEl = el('div', 'tier-detail-name'); nameEl.textContent = 'Item ' + tier.id; content.appendChild(nameEl);
+  if (isCommunity && communityRaised > 0n) {
+    var contribBox = el('div', 'tier-detail-contribution');
+    var contribLabel = el('div', 'tier-detail-contribution-label');
+    contribLabel.textContent = project.isRevnet ? 'Contributed to revnet' : 'Contributed to campaign';
+    var contribVal = el('div', 'tier-detail-contribution-val');
+    contribVal.textContent = formatShopPrice(shop, communityRaised, project.chainId);
+    if (communitySold > 0) {
+      var soldSpan = el('span', 'tier-detail-contribution-sales');
+      soldSpan.textContent = ' from ' + communitySold.toLocaleString('en-US') + (communitySold === 1 ? ' sale' : ' sales');
+      contribVal.appendChild(soldSpan);
+    }
+    contribBox.append(contribLabel, contribVal);
+    content.appendChild(contribBox);
+  }
   var descEl = el('div', 'tier-detail-description'); descEl.style.display = 'none'; content.appendChild(descEl);
   resolveTierMedia(shop, tier, project.chainId).then(function (m) {
     if (m.name) nameEl.textContent = m.name;
@@ -3467,19 +3585,33 @@ function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
     refreshBuy();
   }
 
-  var sup = el('div', 'tier-detail-supply'); sup.textContent = 'Loading supply across chains…'; content.appendChild(sup);
-  readTierSupplyAcrossChains(project, tier.id).then(function (rows) {
-    if (!sup.isConnected) return;
-    sup.innerHTML = '';
-    var head = el('div', 'tier-detail-section-h'); head.textContent = 'Supply by chain'; sup.appendChild(head);
-    rows.forEach(function (r) {
-      var row = el('div', 'tier-detail-supply-row');
-      var nm = el('span', 'tier-detail-supply-chain'); nm.appendChild(chainLogo(r.chainId, null)); var tn = el('span'); tn.textContent = ' ' + r.name; nm.appendChild(tn); row.appendChild(nm);
-      var v = el('span', 'tier-detail-supply-val');
-      v.textContent = r.none ? 'not on this chain' : r.err ? '—' : (r.initial >= TIER_UNLIMITED_SUPPLY ? 'unlimited' : (r.remaining + ' / ' + r.initial + ' left'));
-      row.appendChild(v); sup.appendChild(row);
-    });
-  }).catch(function () { if (sup.isConnected) sup.textContent = 'Could not read supply.'; });
+  var sup = el('div', 'tier-detail-supply');
+  content.appendChild(sup);
+  if (isCommunity) {
+    var supHead = el('div', 'tier-detail-section-h'); supHead.textContent = 'Supply'; sup.appendChild(supHead);
+    var supRow = el('div', 'tier-detail-supply-row');
+    var supChain = el('span', 'tier-detail-supply-chain'); supChain.appendChild(chainLogo(project.chainId, null));
+    var supChainName = el('span'); supChainName.textContent = ' ' + chainNameOf(project.chainId); supChain.appendChild(supChainName);
+    supRow.appendChild(supChain);
+    var supVal = el('span', 'tier-detail-supply-val');
+    supVal.textContent = tier.initial >= TIER_UNLIMITED_SUPPLY ? 'unlimited' : (tier.remaining + ' / ' + tier.initial + ' left');
+    supRow.appendChild(supVal);
+    sup.appendChild(supRow);
+  } else {
+    sup.textContent = 'Loading supply across chains…';
+    readTierSupplyAcrossChains(project, tier.id).then(function (rows) {
+      if (!sup.isConnected) return;
+      sup.innerHTML = '';
+      var head = el('div', 'tier-detail-section-h'); head.textContent = 'Supply by chain'; sup.appendChild(head);
+      rows.forEach(function (r) {
+        var row = el('div', 'tier-detail-supply-row');
+        var nm = el('span', 'tier-detail-supply-chain'); nm.appendChild(chainLogo(r.chainId, null)); var tn = el('span'); tn.textContent = ' ' + r.name; nm.appendChild(tn); row.appendChild(nm);
+        var v = el('span', 'tier-detail-supply-val');
+        v.textContent = r.none ? 'not on this chain' : r.err ? '—' : (r.initial >= TIER_UNLIMITED_SUPPLY ? 'unlimited' : (r.remaining + ' / ' + r.initial + ' left'));
+        row.appendChild(v); sup.appendChild(row);
+      });
+    }).catch(function () { if (sup.isConnected) sup.textContent = 'Could not read supply.'; });
+  }
 
   var cfg = el('div', 'tier-detail-cfg');
   var cfgH = el('div', 'tier-detail-section-h'); cfgH.textContent = 'Info'; cfg.appendChild(cfgH);
@@ -4126,10 +4258,20 @@ function renderPayShopStrip(project, cart, payCard, opts) {
       head.appendChild(all);
     }
     wrap.appendChild(head);
-    var strip = el('div', 'paybox-shop-strip'); wrap.appendChild(strip);
-    shop.tiers.slice(0, 12).forEach(function (tier) {
-      strip.appendChild(makePayShopItem(chainProject, shop, tier, cart, refreshers, home ? opts.focusInShop : null, payCard));
-    });
+    var shopRows = splitCommunityTiers(shop.tiers);
+    if (shopRows.own.length) {
+      var strip = el('div', 'paybox-shop-strip'); wrap.appendChild(strip);
+      shopRows.own.slice(0, 12).forEach(function (tier) {
+        strip.appendChild(makePayShopItem(chainProject, shop, tier, cart, refreshers, home ? opts.focusInShop : null, payCard));
+      });
+    }
+    if (shopRows.community.length) {
+      var commSub = el('div', 'paybox-shop-sub'); commSub.textContent = 'Community added'; wrap.appendChild(commSub);
+      var commStrip = el('div', 'paybox-shop-strip'); wrap.appendChild(commStrip);
+      shopRows.community.slice(0, 12).forEach(function (tier, index) {
+        commStrip.appendChild(makePayShopItem(chainProject, shop, tier, cart, refreshers, home ? opts.focusInShop : null, payCard, index + 1));
+      });
+    }
   };
   function load() {
     wrap.show(null);
@@ -4151,10 +4293,16 @@ function renderPayShopStrip(project, cart, payCard, opts) {
 // One selectable tier in the Overview strip: thumbnail + a footer that shows the price when unselected
 // and a − [qty] + stepper once selected, plus a green count badge. Backed by the shared cart; sold-out
 // tiers are inert. Registers its refresh in `refreshers` so cart changes from the Shop tab redraw it.
-function makePayShopItem(project, shop, tier, cart, refreshers, focusInShop, payCard) {
+function makePayShopItem(project, shop, tier, cart, refreshers, focusInShop, payCard, communityRank) {
   var soldOut = shopTierSoldOut(shop, tier);
   var it = el('div', 'paybox-shop-item' + (soldOut ? ' soldout' : ''));
+  it.setAttribute('data-tier-id', String(tier.id));
   if (isNativeInventory(shop)) { it.title = tier.name + ' | ' + formatShopPrice(shop, tier.price, project.chainId); cart.setName(tier.id, tier.name, shop); }
+  if (communityRank != null) {
+    var rankPill = el('span', 'paybox-shop-rank');
+    rankPill.textContent = '#' + communityRank;
+    it.appendChild(rankPill);
+  }
   var badge = el('span', 'paybox-shop-badge'); it.appendChild(badge);
   var imgWrap = el('div', 'paybox-shop-thumb'); var ph = el('span'); ph.textContent = '#' + tier.id; imgWrap.appendChild(ph); it.appendChild(imgWrap);
   var discLabel = tierDiscountLabel(tier);
@@ -4942,6 +5090,7 @@ export function payReviewRows(r) {
     var value = el('span'); value.append(r.minimum, r.itemsView()); return value;
   }] : [receiptLabel, r.minimum]);
   if (r.lands) rows.push(['Lands', r.lands]);
+  if (r.splitRow) rows.push(r.splitRow);
   if (!r.addBalance) rows.push(['Beneficiary', r.beneficiary]);
   var note = noteReviewRow(r.memo, r.memoImage);
   if (note) rows.push(note);
@@ -11656,6 +11805,12 @@ export function renderPayCard(project, cart) {
         items: tierIds.length ? confirmArgs.items : null,
         itemsView: tierIds.length ? function () { return renderPayReviewItems(reviewedItemArt); } : null,
         lands: confirmArgs.landsOnChain || null,
+        splitRow: (!addBalance && amt > 0n && tierIds.length)
+          ? communitySplitReviewRow(reviewedNfts.map(function (s) {
+              var t = state.shop && state.shop.tiers && state.shop.tiers.find(function (x) { return x.id === s.id; });
+              return { name: s.name, category: t ? t.category : 0, splitPercent: t ? t.splitPercent : 0 };
+            }), reviewedNftCheckout ? reviewedNftCheckout.applied : 0n)
+          : null,
         beneficiary: beneficiary, memo: reviewedMemo, memoImage: state.media && state.media.preview, quoteFailed: !!(reviewedPreview && reviewedPreview.quoteFailed),
       }), notes: [renderPayReviewNotice(noticeView.notice)].concat(addBalance ? [] : [renderPayNoticeNote(noticeView, function () {
         return loadNotices().then(function () {
@@ -12791,7 +12946,7 @@ function openEditProjectModal(project) {
   content.appendChild(catLbl);
   var catRowsBox = el('div', 'splits-edit-rows'); content.appendChild(catRowsBox);
   var catRows = [];
-  function nextCatId() { var mx = 0; catRows.forEach(function (r) { if (r.id > mx) mx = r.id; }); return mx + 1; }
+  function nextCatId() { return nextShopCategoryId(catRows.map(function (r) { return r.id; })); }
   function addCatRow(id, name) {
     var row = el('div', 'splits-edit-row');
     var idTag = el('span', 'cat-id'); idTag.textContent = id + ' is'; row.appendChild(idTag);
@@ -13764,13 +13919,17 @@ export function mergeProjectMetadataForm(meta, form, newLogoUri) {
 }
 
 export function appendProjectCategoriesAcrossChains(metadata, names) {
-  var nextId = 1;
+  var used = [];
   metadata.forEach(function (meta) {
     Object.keys(meta.storeCategories || {}).map(Number).forEach(function (id) {
-      if (Number.isSafeInteger(id) && id >= nextId) nextId = id + 1;
+      if (Number.isSafeInteger(id) && id > 0) used.push(id);
     });
   });
-  var ids = names.map(function () { return nextId++; });
+  var ids = names.map(function () {
+    var next = nextShopCategoryId(used);
+    used.push(next);
+    return next;
+  });
   return { ids: ids, metadata: metadata.map(function (meta) {
     var categories = Object.assign({}, meta.storeCategories || {});
     names.forEach(function (name, index) { categories[ids[index]] = name; });
@@ -15908,6 +16067,7 @@ function chainAddrBubble(chainId, address) {
 // terminal-only self-calls. The index records both source project IDs and caller; from is only
 // the transaction sender and can be a bundler. These roles need no additional network reads.
 function payContractLabel(address, chainId) {
+  if (sameAddr(address, CT_PUBLISHER)) return 'Croptop';
   var name = resolveContractName(address, chainId) || '';
   if (/^JBRouterTerminal(?:Registry|Gateway)?(?:_deprecated[0-9]*)?$/.test(name)) return 'Juicebox Router';
   if (/^JBMultiTerminal(?:_deprecated[0-9]*)?$/.test(name)) return 'Juicebox Terminal';
@@ -16167,13 +16327,14 @@ export function activityRowFromEvent(event, project, swapOrdinal) {
     // Acquisitions read "bought <amount> <token> <source>", matching the
     // buyback fragment's shape. Until the ERC-20 deploys the tokens are credits.
     var payUnit = sym + (project.tokenAddress ? '' : ' credits');
+    var cleanPayMemo = sameAddr(pay.caller, CT_PUBLISHER) ? cleanCroptopMemo(pay.memo) : (pay.memo || '');
     // A payment of nothing is a signal: support shown with a note, never money in.
     if (String(pay.amount) === '0') {
       return {
         type: 'signal', tag: 'signaled support', chainId: chainId,
         txHash: pay.txHash || event.txHash, timestamp: Number(pay.timestamp || event.timestamp),
         account: pay.beneficiary || event.from || pay.from, from: pay.from || event.from,
-        tokenAmount: '', action: 'signaled support', memo: pay.memo || '',
+        tokenAmount: '', action: 'signaled support', memo: cleanPayMemo,
       };
     }
     return {
@@ -16192,7 +16353,7 @@ export function activityRowFromEvent(event, project, swapOrdinal) {
       action: minted > 0n
         ? 'bought ' + formatCompactTokenAmount(minted) + ' ' + payUnit + ' from issuance'
         : 'paid into ' + sym,
-      memo: pay.memo || '',
+      memo: cleanPayMemo,
     };
   }
   if (event.cashOutTokensEvent) {
