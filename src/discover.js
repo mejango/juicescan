@@ -15985,6 +15985,15 @@ export function activityShareText(row, actor, itemName) {
   return { lead: lead, name: name, title: lead ? lead + ' ' + name : name, by: by, mints: mints };
 }
 
+export function activityRowProject(row, project) {
+  if (!row || !row.chainId || !project || Number(row.chainId) === Number(project.chainId)) return project;
+  try {
+    return Object.assign({}, project, { chainId: Number(row.chainId), id: Number(pidOn(project, row.chainId)) });
+  } catch (_) {
+    return null;
+  }
+}
+
 // The sheet shows the note's picture, else the bought item's art, else none: the project's logo would read as an
 // item nobody bought.
 function openActivityShare(row, project, url) {
@@ -16006,10 +16015,14 @@ function openActivityShare(row, project, url) {
   function update() { text = activityShareText(row, actorName, itemName); sheet.setName(text.name); sheet.setDetail(detail()); }
   if (actor) ensNameOf(actor).then(function (name) { if (name) { actorName = name; update(); } }).catch(function () {});
   if (!text.mints.length) return;
-  Promise.resolve().then(function () { return fetchProjectTiers(project); }).then(function (shop) {
-    var tier = shop && (shop.tiers || []).filter(function (t) { return t.id === text.mints[0].tierId; })[0];
+  var rowProject = activityRowProject(row, project);
+  if (!rowProject) return;
+  Promise.resolve().then(function () { return fetchProjectTiers(rowProject); }).then(function (shop) {
+    if (!shop) return;
+    if (text.mints[0].hook && shop.hook && shop.hook.toLowerCase() !== text.mints[0].hook.toLowerCase()) return;
+    var tier = (shop.tiers || []).filter(function (t) { return t.id === text.mints[0].tierId; })[0];
     if (!tier) return;
-    return resolveTierMedia(shop, tier, project.chainId).then(function (media) {
+    return resolveTierMedia(shop, tier, rowProject.chainId).then(function (media) {
       itemName = media.name || tier.name || null; update();
       if (!picture && (media.image || media.animationUrl)) renderTierMediaInto(art, media, itemName || ('Item ' + tier.id), 'preview');
     });
