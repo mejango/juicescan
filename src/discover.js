@@ -1919,6 +1919,21 @@ export function renderShopSection(project, shop, cart) {
         body.appendChild(renderDefifaActionsForProject(project, s, { mode: 'holdings', cart: cart, cartTotal: nftCartSubtotal }));
         return;
       }
+      function mountCommunityShop(s, tiers, renderTier) {
+        import('./community-items-ui.js').then(function (mod) {
+          if (!body.isConnected || seq !== shopLoadSeq) return;
+          mod.mountCommunityShopSection({
+            container: body, project: project, projectId: pidOn(project, project.chainId), shop: s,
+            communityTiers: tiers, renderTier: renderTier, formatShopPrice: formatShopPrice,
+            linkedChains: shopChainsOf(project).map(function (c) { return { id: c.id, name: c.name, projectId: pidOn(project, c.id) }; }),
+            loadChainShop: function (chainId) { return fetchProjectTiers(Object.assign({}, project, { chainId: chainId })); },
+            runMultichain: runRelayrAcrossChains, loadPendingRelayr: loadRelayrPendingSession,
+            hasPendingDirect: function (scope, acct) { return directBatchStatus(scope, acct) === 'pending'; },
+            splitTools: { addRow: addSplitRecipientRow, resolveProject: resolveSplitProject, shares: tierSplitShares, materialize: materializeChainValue, requireHook: requireSplitHook, isZeroish: isZeroishAddress },
+            onRefresh: function () { shopChainsOf(project).forEach(function (c) { bustTiersCache(Object.assign({}, project, { chainId: c.id })); }); loadShop(); },
+          });
+        }).catch(function () {});
+      }
       if (!s || !s.tiers.length) {
         if (!s) {
           body.className = 'detail-card-body owners-empty';
@@ -1931,27 +1946,7 @@ export function renderShopSection(project, shop, cart) {
         body.appendChild(emptyMsg);
         appendAddTierFoot(s);
         appendShopConfig(s);
-        import('./community-items-ui.js').then(function (mod) {
-          if (!body.isConnected || seq !== shopLoadSeq) return;
-          mod.mountCommunityShopSection({
-            container: body,
-            project: project,
-            projectId: pidOn(project, project.chainId),
-            shop: s,
-            communityTiers: [],
-            renderTier: function (tier, index) { return renderTierCard(project, s, tier, null, cart, {}, index + 1); },
-            formatShopPrice: formatShopPrice,
-            linkedChains: shopChainsOf(project).map(function (c) { return { id: c.id, name: c.name, projectId: pidOn(project, c.id) }; }),
-            loadChainShop: function (chainId) { return fetchProjectTiers(Object.assign({}, project, { chainId: chainId })); },
-            runMultichain: runRelayrAcrossChains,
-            loadPendingRelayr: loadRelayrPendingSession,
-            hasPendingDirect: function (scope, acct) { return directBatchStatus(scope, acct) === 'pending'; },
-            onRefresh: function () {
-              shopChainsOf(project).forEach(function (c) { bustTiersCache(Object.assign({}, project, { chainId: c.id })); });
-              loadShop();
-            },
-          });
-        }).catch(function () {});
+        mountCommunityShop(s, [], function (tier, index) { return renderTierCard(project, s, tier, null, cart, {}, index + 1); });
         return;
       }
       showCredits(s);
@@ -2013,29 +2008,9 @@ export function renderShopSection(project, shop, cart) {
         body.appendChild(group);
       });
       applyFilter();
-      import('./community-items-ui.js').then(function (mod) {
-        if (!body.isConnected || seq !== shopLoadSeq) return;
-        mod.mountCommunityShopSection({
-          container: body,
-          project: project,
-          projectId: pidOn(project, project.chainId),
-          shop: s,
-          communityTiers: communityTiers,
-          renderTier: function (tier, index) {
-            return renderTierCard(project, s, tier, null, cart, refreshers, index + 1);
-          },
-          formatShopPrice: formatShopPrice,
-          linkedChains: shopChainsOf(project).map(function (c) { return { id: c.id, name: c.name, projectId: pidOn(project, c.id) }; }),
-          loadChainShop: function (chainId) { return fetchProjectTiers(Object.assign({}, project, { chainId: chainId })); },
-          runMultichain: runRelayrAcrossChains,
-          loadPendingRelayr: loadRelayrPendingSession,
-          hasPendingDirect: function (scope, acct) { return directBatchStatus(scope, acct) === 'pending'; },
-          onRefresh: function () {
-            shopChainsOf(project).forEach(function (c) { bustTiersCache(Object.assign({}, project, { chainId: c.id })); });
-            loadShop();
-          },
-        });
-      }).catch(function () {});
+      mountCommunityShop(s, communityTiers, function (tier, index) {
+        return renderTierCard(project, s, tier, null, cart, refreshers, index + 1);
+      });
       // A selection in another collection closes every item here, so each change redraws them all.
       if (cart) cart.subscribe(function () { Object.keys(refreshers).forEach(function (key) { if (body.isConnected) refreshers[key](); }); });
 
@@ -19678,10 +19653,12 @@ function makePerChainAddressControl(chains, defaultValueOf, opts) {
   collapsed();
   return {
     node: wrap,
-    snapshot: function () {
+    isOpen: function () { return open; },
+    snapshot: function (ids) {
       if (!open) return defaultValueOf();
       var vals = {};
       chainList.forEach(function (c) {
+        if (ids && ids.indexOf(Number(c.id)) < 0) return;
         if (!rows[c.id]) throw new Error('Missing address field for ' + (c.name || chainNameOf(c.id)));
         vals[c.id] = rows[c.id].valueOf();
       });
@@ -25849,17 +25826,22 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
   // shown/hidden by type, so per-chain overrides and resolved ENS survive a type switch and back.
   var row = el('div', 'splits-edit-row');
   var lead = el('span', 'splits-edit-lead');
-  var pct = el('input', 'splits-edit-pct'); pct.type = 'number'; pct.placeholder = '10'; pct.step = 'any'; pct.min = '0';
+  var pct = el('input', 'splits-edit-pct'); pct.type = 'number'; pct.placeholder = '10'; pct.step = 'any'; pct.min = '0'; pct.setAttribute('aria-label', 'Share percent');
   var sign = el('span', 'splits-edit-pctsign'); sign.textContent = '%';
   var toEl = el('span', 'splits-edit-to'); toEl.textContent = 'to';
   var rm = el('button', 'splits-edit-rm'); rm.textContent = '✕'; rm.title = 'Remove';
 
   var col = el('div', 'create-split-picker');
   var head = el('div', 'create-split-pickerhead');
-  var typeSel = el('select', 'field create-input create-split-typesel');
+  var typeSel = el('select', 'field create-input create-split-typesel'); typeSel.setAttribute('aria-label', 'Recipient type');
   // "Distribution caller" is the split with no project, hook or beneficiary: JBMultiTerminal and JBController pay
   // whoever sends the distribution. It is a named choice here, never what a blank address means.
-  [['address', 'Address'], ['project', 'Project'], ['hook', 'Hook'], ['caller', DISTRIBUTION_CALLER_LABEL]].forEach(function (o) {
+  [
+    ['address', 'Address'],
+    ['project', 'Project'],
+    ['hook', 'Hook'],
+    opts.allowCaller === false ? null : ['caller', DISTRIBUTION_CALLER_LABEL],
+  ].filter(Boolean).forEach(function (o) {
     var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; typeSel.appendChild(op);
   });
   head.appendChild(typeSel);
@@ -25951,7 +25933,7 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
   col.appendChild(lpHint);
 
   // Route (project only): pay the project (mints its tokens) or just add to its balance.
-  var routeSel = el('select', 'field create-input');
+  var routeSel = el('select', 'field create-input'); routeSel.setAttribute('aria-label', 'Project routing');
   [['pay', 'Pay project | mint its tokens'], ['balance', 'Add to project balance | mint none']].forEach(function (o) {
     var op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; routeSel.appendChild(op);
   });
@@ -26098,17 +26080,18 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
     recipOpen: function () { return !rec.lpHook && rec.type === 'address' && !(recip.value || '').trim(); },
     syncLpChip: function () { syncLpChip(); },
     lockedUntilValue: function () { return rec._lockTs || 0; },
-    hookAddr: function () {
+    hookAddr: function (activeChainIds) {
       if (rec.lpHook) return chainValue(function (cid) { return requireSplitHook(opts.lpHookAddrForChain ? opts.lpHookAddrForChain(cid) : opts.lpHookAddr); });
       if (rec.sticky) return chainValue(function (cid) { return requireSplitHook(stickyDistributorAddress(cid)); });
       if (rec.type === 'hook') {
-        var hook = recipPerChain.snapshot();
+        var hook = recipPerChain.snapshot(activeChainIds);
         if (typeof hook !== 'function') return requireSplitHook(hook);
         return chainValue(function (cid) { return requireSplitHook(materializeChainValue(hook, cid)); });
       }
       return ZERO_ADDRESS;
     },
-    parse: function () {
+    parse: function (ids) {
+      var activeChains = ids ? (opts.chains || []).filter(function (c) { return ids.indexOf(Number(c.id)) >= 0; }) : opts.chains;
       // Fund market: the hook keys off the distributing project; projectId/beneficiary are pass-through.
       if (rec.lpHook) return { projectId: 0n, beneficiary: opts.ownerAddr || getAccount() || ZERO_ADDRESS };
       // Sticky: the split's projectId is the holders' group and its beneficiary the Sticky token.
@@ -26119,20 +26102,21 @@ export function addSplitRecipientRow(rowsBox, rows, opts) {
       }
       if (rec.type === 'hook') {
         var hp = (pid.value || '').trim();
+        var hasBenef = !!((benef.value || '').trim() || benefPerChain.isOpen());
         return {
-          projectId: hp && Number(hp) > 0 ? BigInt(hp) : 0n,
-          beneficiary: (benef.value || '').trim() ? benefPerChain.snapshot() : ZERO_ADDRESS,
+          projectId: hp && /^[0-9]+$/.test(hp) && BigInt(hp) > 0n ? BigInt(hp) : 0n,
+          beneficiary: hasBenef ? benefPerChain.snapshot(ids) : ZERO_ADDRESS,
         };
       }
       if (rec.type === 'project') {
         var p = (pid.value || '').trim();
-        if (!(/^[0-9]+$/.test(p) && Number(p) > 0)) throw new Error('Enter a project ID');
+        if (!(/^[0-9]+$/.test(p) && BigInt(p) > 0n)) throw new Error('Enter a project ID');
         var addToBalance = !!opts.allowProjectBalanceMode && routeSel.value === 'balance';
-        return { projectId: BigInt(p), beneficiary: addToBalance ? ZERO_ADDRESS : nonzeroRecipient(benefPerChain.snapshot(), opts.chains, true), preferAddToBalance: addToBalance };
+        return { projectId: BigInt(p), beneficiary: addToBalance ? ZERO_ADDRESS : nonzeroRecipient(benefPerChain.snapshot(ids), activeChains, true), preferAddToBalance: addToBalance };
       }
       // The explicit caller choice is the only row that names no one.
       if (rec.type === 'caller') return { projectId: 0n, beneficiary: ZERO_ADDRESS, preferAddToBalance: false };
-      return { projectId: 0n, beneficiary: nonzeroRecipient(recipPerChain.snapshot(), opts.chains) };
+      return { projectId: 0n, beneficiary: nonzeroRecipient(recipPerChain.snapshot(ids), activeChains) };
     },
   };
 

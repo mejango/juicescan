@@ -23,6 +23,7 @@ import {
 } from './component-base.js';
 import { encodeIpfsUriToBytes32, pinFile, pinJson, pinMedia } from './ipfs-pin.js';
 import { build721TierMetadata, mediaTypeForFile } from './nft721-build.js';
+import { splitHookProblem } from './split-hook-check.js';
 import {
   COMMUNITY_CATEGORY,
   communityOpen,
@@ -356,21 +357,43 @@ export async function quotePost(client, { chainId, projectId, hook, price, prici
   return { price: converted, fee, value: converted + fee + margin };
 }
 
-export function buildPostItemRequest({ chainId, hook, poster, encodedIpfsUri, price, supply, splitPct, value }) {
+export function buildPostItemRequest({
+  chainId,
+  hook,
+  poster,
+  encodedIpfsUri,
+  price,
+  supply,
+  splitPct,
+  splitPercent: explicitSplitPercent,
+  splits: explicitSplits,
+  value,
+}) {
   const p = BigInt(price);
   if (p <= 0n || p >= 1n << 104n) throw new Error('Enter a price.');
   if (!Number.isSafeInteger(supply) || supply < 1 || supply >= 1_000_000_000) {
     throw new Error('Enter how many can be sold.');
   }
-  if (!(splitPct >= 0 && splitPct <= 100)) throw new Error('Enter a share between 0 and 100%.');
-  const splitPercent = Math.round(splitPct * 1e7);
-  const posts = [{
-    encodedIpfsUri,
-    totalSupply: supply,
-    price: p,
-    category: COMMUNITY_CATEGORY,
-    splitPercent,
-    splits: splitPercent > 0
+  let splitPercent;
+  let splits;
+  if (explicitSplits !== undefined || explicitSplitPercent !== undefined) {
+    splitPercent = Number(explicitSplitPercent || 0);
+    if (!Number.isSafeInteger(splitPercent) || splitPercent < 0 || splitPercent > SPLITS_TOTAL_PERCENT) {
+      throw new Error('Enter splits between 0 and 100%.');
+    }
+    splits = splitPercent > 0 ? (explicitSplits || []) : [];
+    if (splitPercent > 0) {
+      if (!splits.length) throw new Error('Add at least one split recipient.');
+      const shareSum = splits.reduce((sum, row) => sum + Number(row.percent || 0), 0);
+      if (splits.some((row) => !Number.isSafeInteger(Number(row.percent)) || Number(row.percent) <= 0) || shareSum !== SPLITS_TOTAL_PERCENT) {
+        throw new Error('Split shares must add up to 100% of the split.');
+      }
+    }
+  } else {
+    const pctValue = splitPct != null ? splitPct : 0;
+    if (!(pctValue >= 0 && pctValue <= 100)) throw new Error('Enter a share between 0 and 100%.');
+    splitPercent = Math.round(pctValue * 1e7);
+    splits = splitPercent > 0
       ? [{
         percent: SPLITS_TOTAL_PERCENT,
         projectId: 0n,
@@ -379,7 +402,15 @@ export function buildPostItemRequest({ chainId, hook, poster, encodedIpfsUri, pr
         lockedUntil: LOCKED_FOREVER,
         hook: ZERO_ADDRESS,
       }]
-      : [],
+      : [];
+  }
+  const posts = [{
+    encodedIpfsUri,
+    totalSupply: supply,
+    price: p,
+    category: COMMUNITY_CATEGORY,
+    splitPercent,
+    splits,
   }];
   return {
     chainId: Number(chainId),
@@ -447,7 +478,37 @@ export async function buildPublisherGrantRequest(client, { chainId, owner, proje
 }
 
 function pctLabel(percent) {
-  return `${+(Number(percent || 0) / 1e7).toFixed(2)}%`;
+  return `${+(Number(percent || 0) / 1e7).toFixed(6)}%`;
+}
+
+function shortAddr(addr) {
+  const s = String(addr || '');
+  return s.length > 12 ? `${s.slice(0, 6)}…${s.slice(-4)}` : s;
+}
+
+function describeEncodedSplit(split, splitPercent) {
+  const share = pctLabel(Math.round((Number(splitPercent) * Number(split.percent)) / 1e9));
+  if (split.hook && !sameAddress(split.hook, ZERO_ADDRESS)) {
+    return `${share} to hook ${shortAddr(split.hook)}`;
+  }
+  if (BigInt(split.projectId || 0n) > 0n) {
+    return `${share} to project #${split.projectId}${split.preferAddToBalance ? ' (add to balance)' : ''}`;
+  }
+  return `${share} to ${shortAddr(split.beneficiary)}`;
+}
+
+function summarizeEncodedSplits(entries, splitPercent) {
+  if (!entries.length || splitPercent <= 0) return 'None';
+  const first = entries[0].splits || [];
+  if (!first.length) return 'None';
+  const pctText = pctLabel(splitPercent);
+  if (first.length > 2) return `${pctText} across ${first.length} recipients`;
+  const serialize = (list) => list.map((s) => `${s.percent}:${s.projectId}:${String(s.beneficiary).toLowerCase()}:${String(s.hook).toLowerCase()}:${!!s.preferAddToBalance}`).join('|');
+  const sameAcrossChains = entries.every((entry) => serialize(entry.splits || []) === serialize(first));
+  if (sameAcrossChains || entries.length === 1) {
+    return `${pctText} (${first.map((s) => describeEncodedSplit(s, splitPercent)).join(', ')})`;
+  }
+  return `${pctText} (${entries.map((entry) => `${entry.target.name}: ${(entry.splits || []).map((s) => describeEncodedSplit(s, splitPercent)).join(', ')}`).join('; ')})`;
 }
 
 function runTx(opts) {
@@ -502,6 +563,7 @@ export function openPostCommunityItemModal({
   runMultichain = null,
   loadPendingRelayr = null,
   hasPendingDirect = null,
+  splitTools = null,
 }) {
   const chainId = Number(project.chainId);
   const projectId = BigInt(explicitProjectId != null ? explicitProjectId : project.projectId);
@@ -543,7 +605,7 @@ export function openPostCommunityItemModal({
   const initialRules = activeRules();
   const body = el('div', 'community-modal-body');
   const subtitle = el('p', 'community-modal-sub');
-  subtitle.textContent = 'Set the price and how much you keep of each sale. You must buy the first copy.';
+  subtitle.textContent = 'Set the price and how each sale is split. You must buy the first copy.';
   body.appendChild(subtitle);
 
   // Pending Relayr recovery banner (blocks new/edited posts until pending bundle settles or clears).
@@ -608,13 +670,7 @@ export function openPostCommunityItemModal({
   );
   supplyField.append(supplyLbl, supplyInput);
 
-  const shareField = el('label', 'community-field');
-  const shareLbl = el('span', 'community-field-label'); shareLbl.textContent = 'Your share (%)';
-  const shareInput = document.createElement('input');
-  shareInput.inputMode = 'decimal'; shareInput.placeholder = '0'; shareInput.className = 'field create-input';
-  shareField.append(shareLbl, shareInput);
-
-  row.append(priceField, supplyField, shareField);
+  row.append(priceField, supplyField);
   fieldsCol.append(nameInput, row);
   topRow.append(mediaCol, fieldsCol);
 
@@ -623,9 +679,56 @@ export function openPostCommunityItemModal({
   descInput.setAttribute('aria-label', 'Short description (optional)');
   descInput.className = 'field create-input';
 
+  // Full-fidelity Split sales router (reuses Juicescan's addSplitRecipientRow).
+  const splitsBox = el('div', 'community-chains-box');
+  const splitsHead = el('div', 'community-chains-head');
+  const splitsLbl = el('span', 'community-field-label'); splitsLbl.textContent = 'Split sales';
+  const splitsSelfBtn = el('button', 'community-chains-all'); splitsSelfBtn.type = 'button'; splitsSelfBtn.textContent = 'Route to myself';
+  const splitsTotalEl = el('span', 'community-splits-total');
+  splitsHead.append(splitsLbl, splitsSelfBtn, splitsTotalEl);
+  const splitsSub = el('p', 'community-modal-hint');
+  const splitsRowsBox = el('div', 'splits-edit-rows');
+  const splitRows = [];
+  const addSplitBtn = el('button', 'operator-cta splits-edit-add'); addSplitBtn.type = 'button'; addSplitBtn.textContent = '+ Add a recipient';
+  const splitsCreditNote = el('p', 'create-banner');
+  splitsCreditNote.textContent = 'Splits apply to new payments. Shop credit purchases may bring in no new payment to divide.';
+  splitsCreditNote.style.display = 'none';
+  splitsBox.append(splitsHead, splitsSub, splitsRowsBox, addSplitBtn, splitsCreditNote);
+
   const hint = el('p', 'community-modal-hint');
-  card.append(topRow, descInput, hint);
+  card.append(topRow, descInput, splitsBox, hint);
   body.appendChild(card);
+
+  const chainOptList = allLinkedChains.map((c) => ({ id: c.chainId, name: c.name }));
+  function addCommunitySplitRow(prefill) {
+    if (!splitTools || typeof splitTools.addRow !== 'function') return;
+    splitTools.addRow(splitsRowsBox, splitRows, {
+      chains: chainOptList,
+      chainId,
+      projectId: Number(projectId),
+      projectSymbol: project.tokenSymbol,
+      allowProjectBalanceMode: true,
+      allowCaller: false,
+      allowLpHook: false,
+      allowSticky: false,
+      prefill,
+      onChange: () => { clearStatus(); refreshRuleUi(); },
+    });
+    clearStatus();
+    refreshRuleUi();
+  }
+  addSplitBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (busy) return;
+    addCommunitySplitRow();
+  });
+  splitsSelfBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    const acct = getAccount();
+    if (busy || !acct) return;
+    const maxS = Number(activeRules().maximumSplitPercent || 0) / 1e7;
+    addCommunitySplitRow({ pct: String(Math.min(10, maxS)), beneficiary: acct });
+  });
 
   // Bottom "Add on" chain selector (always visible so open/closed chains are clear).
   const chainsBox = el('div', 'community-chains-box');
@@ -711,10 +814,36 @@ export function openPostCommunityItemModal({
     const rules = activeRules();
     const maxShare = Number(rules.maximumSplitPercent || 0) / 1e7;
     priceInput.placeholder = rules.minimumPrice > 1n ? formatUnits(rules.minimumPrice, pricing.decimals) : '0.01';
-    shareInput.disabled = busy || maxShare === 0;
-    if (maxShare === 0 && shareInput.value) shareInput.value = '';
+    const hasSplitTools = !!(splitTools && typeof splitTools.addRow === 'function');
+    splitsBox.style.display = hasSplitTools ? '' : 'none';
+    if (hasSplitTools) {
+      const splitTotal = splitRows.reduce((sum, rec) => {
+        const val = parseFloat(rec.pct && rec.pct.value);
+        return Number.isFinite(val) && val > 0 ? sum + val : sum;
+      }, 0);
+      splitsSub.textContent = maxShare > 0
+        ? `Route up to ${pctLabel(rules.maximumSplitPercent)} of each sale to accounts, Juicebox projects, or hooks.`
+        : 'This shop does not allow sale splits on community items.';
+      const showSelf = splitRows.length === 0 && !!getAccount() && maxShare > 0;
+      splitsSelfBtn.style.display = showSelf ? '' : 'none';
+      splitsSelfBtn.disabled = busy || !!pendingSession;
+      if (splitRows.length > 0) {
+        splitsTotalEl.style.display = '';
+        splitsTotalEl.textContent = `${+splitTotal.toFixed(2)}% of ${pctLabel(rules.maximumSplitPercent)} max`;
+        splitsTotalEl.classList.toggle('over', splitTotal > maxShare + 1e-9);
+      } else {
+        splitsTotalEl.style.display = 'none';
+      }
+      addSplitBtn.style.display = maxShare > 0 ? '' : 'none';
+      addSplitBtn.disabled = busy || !!pendingSession;
+      splitsRowsBox.querySelectorAll('input, select, button').forEach((ctrl) => {
+        ctrl.disabled = busy || !!pendingSession;
+      });
+      splitsCreditNote.style.display = splitRows.length > 0 ? '' : 'none';
+    }
     const allCroptopSelf = (picked.length ? picked : [currentTarget]).every((t) => t.projectId === CROPTOP_PROJECT_ID);
-    hint.textContent = `Up to ${pctLabel(rules.maximumSplitPercent)} of each sale can come back to you.${allCroptopSelf ? '' : ' Croptop adds a 5% fee.'}`;
+    hint.textContent = allCroptopSelf ? '' : 'Croptop adds a 5% fee.';
+    hint.style.display = allCroptopSelf ? 'none' : '';
     picInput.disabled = busy;
     mediaLabel.classList.toggle('disabled', busy);
     if (!safeConnected && availableTargets.length > 1) {
@@ -955,7 +1084,7 @@ export function openPostCommunityItemModal({
     renderMediaState();
     clearStatus();
   });
-  [nameInput, descInput, priceInput, supplyInput, shareInput].forEach((input) => {
+  [nameInput, descInput, priceInput, supplyInput].forEach((input) => {
     input.addEventListener('input', () => clearStatus());
   });
   cancelBtn.addEventListener('click', () => { if (!busy) modal.close(); });
@@ -987,7 +1116,7 @@ export function openPostCommunityItemModal({
     const minSupply = rules.minimumTotalSupply;
     const maxSupply = rules.maximumTotalSupply;
     const maxShare = Number(rules.maximumSplitPercent || 0) / 1e7;
-    // Strict visual form order: Media -> Name -> Price -> Supply -> Your share.
+    // Strict visual form order: Media -> Name -> Price -> Supply -> Split sales.
     if (!chosenFile) { setError('Choose media.'); return; }
     const itemName = nameInput.value.trim();
     if (!itemName) { setError('Name the item.'); return; }
@@ -1006,11 +1135,85 @@ export function openPostCommunityItemModal({
     }
     if (count < minSupply) { setError(`Supply must be at least ${minSupply}.`); return; }
     if (maxSupply > 0 && count > maxSupply) { setError(`Supply can be at most ${maxSupply}.`); return; }
-    const shareValue = maxShare === 0 || shareInput.value.trim() === '' ? 0 : Number(shareInput.value);
-    if (!(shareValue >= 0 && shareValue <= maxShare)) {
-      setError(`Your share can be up to ${pctLabel(rules.maximumSplitPercent)}.`);
+
+    // Parse and validate split rows.
+    const activeSplitRows = splitRows.filter((rec) => !(rec.isEmpty && rec.isEmpty()));
+    if (activeSplitRows.length > 0 && maxShare === 0) {
+      setError('This shop does not allow sale splits on community items. Remove the split rows to continue.');
       return;
     }
+    const splitDefs = [];
+    let splitTotalPct = 0;
+    const pickedChainIds = picked.map((t) => t.chainId);
+    const materialize = (splitTools && splitTools.materialize) || ((val) => (typeof val === 'function' ? val(chainId) : val));
+    const isZeroish = (splitTools && splitTools.isZeroish) || ((a) => !a || /^0x0{40}$/i.test(a));
+    for (let si = 0; si < activeSplitRows.length; si++) {
+      const rec = activeSplitRows[si];
+      const sp = parseFloat(rec.pct && rec.pct.value);
+      if (!(sp > 0)) { setError(`Split ${si + 1}: enter a percentage above 0.`); return; }
+      let parsedSplit;
+      let hookVal = ZERO_ADDRESS;
+      try {
+        parsedSplit = rec.parse(pickedChainIds);
+        if (rec.type === 'hook') hookVal = rec.hookAddr(pickedChainIds);
+      } catch (e) {
+        setError(`Split ${si + 1}: ${errMessage(e, 'finish this split recipient.')}`);
+        return;
+      }
+      splitTotalPct += sp;
+      for (let ci = 0; ci < picked.length; ci++) {
+        const cid = picked[ci].chainId;
+        let benef;
+        let hk;
+        try {
+          benef = materialize(parsedSplit.beneficiary, cid);
+          if (rec.type === 'hook') hk = materialize(hookVal, cid);
+        } catch (e) {
+          setError(`Split ${si + 1}: ${errMessage(e, `finish this split recipient on ${picked[ci].name}.`)}`);
+          return;
+        }
+        const isHook = rec.type === 'hook';
+        if (!/^0x[0-9a-fA-F]{40}$/.test(String(benef || '')) || (!isHook && !parsedSplit.preferAddToBalance && isZeroish(benef))) {
+          setError(`Split ${si + 1}: enter a valid beneficiary on ${picked[ci].name}.`);
+          return;
+        }
+        if (isHook && (!/^0x[0-9a-fA-F]{40}$/.test(String(hk || '')) || isZeroish(hk))) {
+          setError(`Split ${si + 1}: enter a valid split hook on ${picked[ci].name}.`);
+          return;
+        }
+      }
+      splitDefs.push({
+        pct: sp,
+        type: rec.type,
+        projectId: BigInt(parsedSplit.projectId || 0n),
+        beneficiary: parsedSplit.beneficiary,
+        preferAddToBalance: !!parsedSplit.preferAddToBalance,
+        hook: rec.type === 'hook' ? hookVal : null,
+      });
+    }
+    const splitPercent = Math.round((splitTotalPct / 100) * 1e9);
+    if (splitDefs.length > 0 && splitPercent < 1) {
+      setError('Sale split total is too small to encode.');
+      return;
+    }
+    if (splitTotalPct > maxShare + 1e-9 || splitPercent > rules.maximumSplitPercent) {
+      setError(`Sale splits can be up to ${pctLabel(rules.maximumSplitPercent)}.`);
+      return;
+    }
+    let relativeShares = [];
+    if (splitDefs.length) {
+      try {
+        relativeShares = splitTools.shares(splitDefs, splitTotalPct);
+        if (relativeShares.some((s) => !(s > 0))) {
+          setError('One split share is too small to encode. Increase it or remove it.');
+          return;
+        }
+      } catch (e) {
+        setError(errMessage(e, 'Check your split percentages.'));
+        return;
+      }
+    }
+
     if (picked.length === 1 && currentPendingDirect(account)) {
       refreshRuleUi();
       setError('A multi-chain submission has unsettled direct transactions. Resume that selection first.');
@@ -1020,6 +1223,91 @@ export function openPostCommunityItemModal({
     busy = true;
     submitBtn.disabled = true; cancelBtn.disabled = true; refreshRuleUi();
     try {
+      // Resolve cross-chain project IDs (for both project splits and custom hooks carrying a project ID),
+      // verify destination ETH terminals for project splits, and verify custom split hooks on every selected chain.
+      for (let di = 0; di < splitDefs.length; di++) {
+        const def = splitDefs[di];
+        if ((def.type === 'project' || (def.type === 'hook' && picked.length > 1)) && def.projectId > 0n) {
+          if (def.type === 'project') {
+            setPending(`Resolving project #${def.projectId}…`);
+            const info = await splitTools.resolveProject(def.projectId.toString(), chainId);
+            if (!info) throw new Error(`Couldn’t find project #${def.projectId}.`);
+            for (let ci = 0; ci < picked.length; ci++) {
+              const scid = picked[ci].chainId;
+              if (!info.byChain || !info.byChain[scid]) {
+                throw new Error(
+                  (info.chainsUnverified ? `Couldn’t verify project #${def.projectId} on ` : `Project #${def.projectId} isn’t on `) + picked[ci].name + '.',
+                );
+              }
+            }
+            def.byChain = info.byChain;
+          } else {
+            // Custom hook with optional project ID on multi-chain: resolve if found, else fail explicitly when peers differ.
+            const info = await splitTools.resolveProject(def.projectId.toString(), chainId);
+            if (info && info.byChain) {
+              for (let ci = 0; ci < picked.length; ci++) {
+                const scid = picked[ci].chainId;
+                if (!info.byChain[scid]) {
+                  throw new Error(`Project #${def.projectId} for this hook isn’t on ${picked[ci].name}.`);
+                }
+              }
+              def.byChain = info.byChain;
+            }
+          }
+        }
+      }
+      for (let ci = 0; ci < picked.length; ci++) {
+        const target = picked[ci];
+        const hooksOnChain = splitDefs.filter((d) => d.hook).map((d) => materialize(d.hook, target.chainId));
+        if (hooksOnChain.length) {
+          const hookProblem = await splitHookProblem(hooksOnChain, [{ id: target.chainId, name: target.name }], clientForChain);
+          if (hookProblem) throw new Error(hookProblem);
+        }
+        const projectIdsOnChain = [...new Set(
+          splitDefs
+            .filter((d) => d.type === 'project' && d.projectId > 0n)
+            .map((d) => BigInt(d.byChain[target.chainId])),
+        )];
+        if (projectIdsOnChain.length) {
+          const directory = getAddress('JBDirectory', target.chainId);
+          const targetClient = clientForChain(target.chainId);
+          for (const pid of projectIdsOnChain) {
+            const terminal = await targetClient.readContract({
+              address: directory,
+              abi: DIRECTORY_READ_ABI,
+              functionName: 'primaryTerminalOf',
+              args: [pid, NATIVE_TOKEN],
+            });
+            if (sameAddress(terminal, ZERO_ADDRESS)) {
+              throw new Error(`No ETH terminal for project #${pid} on ${target.name}. Choose a project that accepts ETH on each selected chain.`);
+            }
+          }
+        }
+      }
+      function splitsForChain(cid) {
+        if (!splitDefs.length) return [];
+        return splitDefs.map((d, i) => {
+          if (d.type === 'hook') {
+            return {
+              percent: relativeShares[i],
+              projectId: d.byChain && d.byChain[cid] ? BigInt(d.byChain[cid]) : d.projectId,
+              beneficiary: materialize(d.beneficiary, cid),
+              preferAddToBalance: false,
+              lockedUntil: LOCKED_FOREVER,
+              hook: splitTools.requireHook(materialize(d.hook, cid)),
+            };
+          }
+          return {
+            percent: relativeShares[i],
+            projectId: d.type === 'project' ? BigInt(d.byChain[cid]) : 0n,
+            beneficiary: materialize(d.beneficiary, cid),
+            preferAddToBalance: !!d.preferAddToBalance,
+            lockedUntil: LOCKED_FOREVER,
+            hook: ZERO_ADDRESS,
+          };
+        });
+      }
+
       setPending('Checking shop rules and pricing…');
       const entries = await Promise.all(picked.map(async (target) => {
         const liveClient = clientForChain(target.chainId);
@@ -1032,7 +1320,7 @@ export function openPostCommunityItemModal({
           parsedPrice < live.minimumPrice ||
           count < liveMinSupply ||
           (live.maximumTotalSupply > 0 && count > live.maximumTotalSupply) ||
-          Math.round(shareValue * 1e7) > live.maximumSplitPercent
+          splitPercent > live.maximumSplitPercent
         ) {
           throw new Error(`The shop on ${target.name} changed its rules for community items.`);
         }
@@ -1044,8 +1332,9 @@ export function openPostCommunityItemModal({
           pricing: target.pricing,
           preventOverspending: target.preventOverspending,
         });
-        return { target, quote };
+        return { target, quote, splits: splitsForChain(target.chainId) };
       }));
+      const splitSummary = summarizeEncodedSplits(entries, splitPercent);
 
       const metaKey = `${chosenFile.name}:${chosenFile.size}:${chosenFile.lastModified}:${itemName}:${descInput.value.trim()}`;
       if (!pinnedDigest || pinnedKey !== metaKey) {
@@ -1097,7 +1386,7 @@ export function openPostCommunityItemModal({
           parsedPrice < recheck.minimumPrice ||
           count < liveMinSupply ||
           (recheck.maximumTotalSupply > 0 && count > recheck.maximumTotalSupply) ||
-          Math.round(shareValue * 1e7) > recheck.maximumSplitPercent
+          splitPercent > recheck.maximumSplitPercent
         ) {
           throw new Error(`The shop on ${entry.target.name} changed its rules for community items. Review again.`);
         }
@@ -1120,7 +1409,7 @@ export function openPostCommunityItemModal({
       }
 
       if (entries.length === 1 || typeof runMultichain !== 'function') {
-        const [{ target, quote }] = entries;
+        const [{ target, quote, splits: entrySplits }] = entries;
         const request = buildPostItemRequest({
           chainId: target.chainId,
           hook: target.hook,
@@ -1128,7 +1417,8 @@ export function openPostCommunityItemModal({
           encodedIpfsUri: pinnedDigest,
           price: parsedPrice,
           supply: count,
-          splitPct: shareValue,
+          splitPercent,
+          splits: entrySplits,
           value: quote.value,
         });
 
@@ -1153,7 +1443,7 @@ export function openPostCommunityItemModal({
               ['Item', itemName],
               ['Price', formatShopPrice(target.shop, parsedPrice, target.chainId)],
               ['Supply', String(count)],
-              ['Your share of sales', `${shareValue}%`],
+              ['Sale splits', splitSummary],
               ['You pay', postPaymentSummary(quote)],
             ],
           },
@@ -1179,7 +1469,8 @@ export function openPostCommunityItemModal({
           encodedIpfsUri: pinnedDigest,
           price: parsedPrice,
           supply: count,
-          splitPct: shareValue,
+          splitPercent,
+          splits: entry.splits,
           value: entry.quote.value,
         });
         byChain.set(entry.target.chainId, {
@@ -1195,11 +1486,14 @@ export function openPostCommunityItemModal({
       });
 
       clearStatus();
+      const relayGasLimit = 1_000_000n + BigInt(splitDefs.length) * 35_000n > 3_000_000n
+        ? 3_000_000n
+        : 1_000_000n + BigInt(splitDefs.length) * 35_000n;
       await runMultichain(
         entries.map(({ target }) => ({ id: target.chainId, name: target.name })),
         account,
         (cid) => byChain.get(Number(cid)),
-        1_000_000n,
+        relayGasLimit,
         setPending,
         {
           label: `Add ${itemName} on ${entries.length} chains`,
@@ -1211,7 +1505,7 @@ export function openPostCommunityItemModal({
               ['Item', itemName],
               ['Price', formatShopPrice(shop, parsedPrice, chainId)],
               ['Supply', String(count)],
-              ['Your share of sales', `${shareValue}%`],
+              ['Sale splits', splitSummary],
               ...entries.map(({ target, quote }) => [`${target.name} first copy`, postPaymentSummary(quote)]),
               ['Total (before relay fee)', `${exactEth(totalEth)} (buy first copy on each chain)`],
             ],
@@ -1477,6 +1771,7 @@ export function mountCommunityShopSection({
   runMultichain = null,
   loadPendingRelayr = null,
   hasPendingDirect = null,
+  splitTools = null,
 }) {
   const section = el('div', 'shop-cat-group shop-community-section');
   section.setAttribute('aria-label', 'Community items');
@@ -1531,6 +1826,7 @@ export function mountCommunityShopSection({
           runMultichain,
           loadPendingRelayr,
           hasPendingDirect,
+          splitTools,
         });
       });
       actions.appendChild(addBtn);
