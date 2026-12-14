@@ -6684,3 +6684,36 @@ button[aria-busy="true"] { cursor: progress; }
 .share-actions a { text-decoration: none; }
 .share-link:not([hidden]) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-2); font-size: 12px; }
 .pay-receipt-actions { flex-wrap: wrap; }
+
+.shop-community-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin-bottom: 10px; }
+.shop-community-head .shop-cat-heading { margin: 0; }
+.shop-community-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.shop-community-empty { margin: 4px 0 0; font-size: 13px; color: var(--muted-2); }
+.shop-tier-rank { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-bottom: 4px; font-size: 11px; font-weight: 600; color: var(--muted-2); font-variant-numeric: tabular-nums; }
+.shop-tier-raised { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.paybox-shop-sub { margin: 10px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted-2); }
+.paybox-shop-rank { position: absolute; top: 6px; left: 6px; z-index: 2; pointer-events: none; padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.92); color: #111; font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.tier-detail-community-rank { margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--muted-2); font-variant-numeric: tabular-nums; }
+.tier-detail-contribution { margin: 8px 0 10px; padding: 10px 12px; border: 1px solid var(--pill-border); border-radius: 8px; background: var(--bg); }
+.tier-detail-contribution-label { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-2); }
+.tier-detail-contribution-val { margin-top: 2px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tier-detail-contribution-sales { font-size: 12px; font-weight: 400; color: var(--muted-2); }
+.shop-linked-contribution { max-width: 360px; margin-bottom: 10px; }
+.community-modal-body { display: flex; flex-direction: column; gap: 12px; }
+.community-modal-sub { margin: 0; font-size: 13px; color: var(--muted-2); }
+.community-field { display: flex; flex-direction: column; gap: 4px; }
+.community-field-label { font-size: 12px; font-weight: 600; color: var(--text); }
+.community-field-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.community-pic-preview { margin-top: 6px; max-height: 160px; max-width: 100%; border-radius: 8px; border: 1px solid var(--pill-border); object-fit: contain; }
+.community-modal-hint { margin: 0; font-size: 12px; color: var(--muted-2); }
+.community-modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.community-modal-foot-right { display: flex; gap: 8px; margin-left: auto; }
+.community-chains-box { display: flex; flex-direction: column; gap: 6px; }
+.community-chains-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.community-chains-all { background: none; border: 0; padding: 0; font: inherit; font-size: 12px; color: var(--c-teal); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.community-chains-all:disabled { opacity: 0.5; cursor: default; }
+.community-chain-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.community-chain-pill { font: inherit; font-size: 12px; font-weight: 600; padding: 4px 10px; border: 1px solid var(--pill-border); border-radius: 999px; background: var(--bg); color: var(--muted-2); cursor: pointer; }
+.community-chain-pill.active { border-color: var(--c-teal); color: var(--c-teal); background: rgba(14, 165, 164, 0.08); }
+.community-chain-pill:disabled { opacity: 0.5; cursor: default; }
+.create-btn.danger-link { background: transparent; border: 0; color: var(--c-red, #c62828); text-decoration: underline; padding: 6px 0; cursor: pointer; }

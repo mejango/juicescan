@@ -41,6 +41,14 @@
         "Cash out"
       ]
     },
+    "src/community-items-ui.js": {
+      "counts": {
+        "executeTransaction": 1
+      },
+      "actions": [
+        "Community items"
+      ]
+    },
     "src/component-base.js": {
       "counts": {
         "executeTransaction": 1,
