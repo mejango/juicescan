@@ -1941,7 +1941,15 @@ export function renderShopSection(project, shop, cart) {
             communityTiers: [],
             renderTier: function (tier, index) { return renderTierCard(project, s, tier, null, cart, {}, index + 1); },
             formatShopPrice: formatShopPrice,
-            onRefresh: function () { bustTiersCache(project); loadShop(); },
+            linkedChains: shopChainsOf(project).map(function (c) { return { id: c.id, name: c.name, projectId: pidOn(project, c.id) }; }),
+            loadChainShop: function (chainId) { return fetchProjectTiers(Object.assign({}, project, { chainId: chainId })); },
+            runMultichain: runRelayrAcrossChains,
+            loadPendingRelayr: loadRelayrPendingSession,
+            hasPendingDirect: function (scope, acct) { return directBatchStatus(scope, acct) === 'pending'; },
+            onRefresh: function () {
+              shopChainsOf(project).forEach(function (c) { bustTiersCache(Object.assign({}, project, { chainId: c.id })); });
+              loadShop();
+            },
           });
         }).catch(function () {});
         return;
@@ -2017,7 +2025,15 @@ export function renderShopSection(project, shop, cart) {
             return renderTierCard(project, s, tier, null, cart, refreshers, index + 1);
           },
           formatShopPrice: formatShopPrice,
-          onRefresh: function () { bustTiersCache(project); loadShop(); },
+          linkedChains: shopChainsOf(project).map(function (c) { return { id: c.id, name: c.name, projectId: pidOn(project, c.id) }; }),
+          loadChainShop: function (chainId) { return fetchProjectTiers(Object.assign({}, project, { chainId: chainId })); },
+          runMultichain: runRelayrAcrossChains,
+          loadPendingRelayr: loadRelayrPendingSession,
+          hasPendingDirect: function (scope, acct) { return directBatchStatus(scope, acct) === 'pending'; },
+          onRefresh: function () {
+            shopChainsOf(project).forEach(function (c) { bustTiersCache(Object.assign({}, project, { chainId: c.id })); });
+            loadShop();
+          },
         });
       }).catch(function () {});
       // A selection in another collection closes every item here, so each change redraws them all.
@@ -12621,7 +12637,7 @@ export async function reconcileSelectedSafeResult(result, calls, sender, verifyR
   for (var proposal of next.proposals) {
     var call = calls.find(function (candidate) { return Number(candidate.chainId == null ? candidate.cid : candidate.chainId) === Number(proposal.chainId); });
     if (!call || seen.has(Number(proposal.chainId)) || !sameAddr(proposal.safe, sender) || !sameAddr(proposal.tx && proposal.tx.to, call.to)
-        || String(proposal.tx.data).toLowerCase() !== String(call.data).toLowerCase() || BigInt(proposal.tx.value || 0) !== 0n || Number(proposal.tx.operation || 0) !== 0) throw new Error('The saved Safe proposal does not match its original destination call.');
+        || String(proposal.tx.data).toLowerCase() !== String(call.data).toLowerCase() || BigInt(proposal.tx.value || 0) !== BigInt(call.value || 0) || Number(proposal.tx.operation || 0) !== 0) throw new Error('The saved Safe proposal does not match its original destination call.');
     seen.add(Number(proposal.chainId));
     if (proposal.executed) continue;
     var receipt = await (findExecution || findSavedSafeExecution)(proposal);
@@ -13471,9 +13487,13 @@ export async function simulateRelayedCalls(calls, account, gasLimit, clientOf) {
   var seen = {};
   var firsts = calls.filter(function (call) { if (seen[call.cid]) return false; seen[call.cid] = true; return true; });
   await Promise.all(firsts.map(function (call) {
+    var val = call.value ? BigInt(call.value) : 0n;
+    var params = [{ from: account, to: call.to, data: call.data, value: '0x' + val.toString(16), gas: '0x' + BigInt(gasLimit).toString(16) }, 'latest'];
+    // Relayr supplies call value on destination chains where the signer may hold 0 native balance.
+    if (val > 0n) params.push({ [account]: { balance: '0x' + (val + 10n ** 18n).toString(16) } });
     return (clientOf || clientFor)(call.cid).request({
       method: 'eth_call',
-      params: [{ from: account, to: call.to, data: call.data, value: '0x0', gas: '0x' + BigInt(gasLimit).toString(16) }, 'latest'],
+      params: params,
     }).catch(function (cause) {
       throw new Error('This change would fail on ' + call.name + ': ' + String(errMessage(cause, 'the simulation reverted')).replace(/\.$/, '') + '. Nothing was signed.');
     });
@@ -13508,6 +13528,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
       if (!call || !call.to) throw new Error('No target contract on ' + (chains[i].name || cid));
       calls.push({
         cid: cid, name: chains[i].name || ('chain ' + cid), to: call.to, data: call.data,
+        value: call.value ? BigInt(call.value) : 0n,
         contract: call.contract || call.contractName || null,
         abi: call.abi || null,
         functionName: call.functionName || call.function || null,
@@ -13532,7 +13553,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
         var client = clientFor(call.cid);
         var transaction = await client.getTransaction({ hash: hash });
         if (!transaction || !sameAddr(transaction.from, account) || !sameAddr(transaction.to, call.to)
-            || String(transaction.input).toLowerCase() !== String(call.data).toLowerCase() || BigInt(transaction.value) !== 0n) {
+            || String(transaction.input).toLowerCase() !== String(call.data).toLowerCase() || BigInt(transaction.value) !== (call.value || 0n)) {
           throw new Error('The saved transaction does not match the reviewed call on ' + call.name + '.');
         }
         var receipt = await waitForTrackedTransactionReceipt(client, hash, getWalletClient(), call.cid);
@@ -13548,6 +13569,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
           contract: direct.contract || resolveContractName(direct.to, direct.cid) || direct.to,
           address: direct.to,
           calldata: direct.data,
+          value: direct.value || 0n,
           abi: direct.abi,
           functionName: direct.functionName,
           rawArgs: direct.args,
@@ -13580,9 +13602,10 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
         var directCeiling = confirmOpts.gasLimitForCall ? TRANSACTION_GAS_CAP : 5000000n;
         if (directGas < 21000n || directGas > directCeiling) throw new Error('This transaction gas limit is outside the supported direct-send range.');
         setStatus('Simulating the confirmed transaction…', 'pending');
+        var directVal = direct.value || 0n;
         var directResult = await directClient.request({
           method: 'eth_call',
-          params: [{ from: account, to: direct.to, data: direct.data, value: '0x0', gas: '0x' + directGas.toString(16) }, 'latest'],
+          params: [{ from: account, to: direct.to, data: direct.data, value: '0x' + directVal.toString(16), gas: '0x' + directGas.toString(16) }, 'latest'],
         });
         if (typeof directResult !== 'string' || !/^0x[0-9a-f]*$/i.test(directResult) || directResult.length > 8194) {
           throw new Error('The transaction simulation returned malformed or oversized data.');
@@ -13592,7 +13615,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
           if (!getAccount() || getAccount().toLowerCase() !== account.toLowerCase()) throw new Error('Connected account changed. Review the transaction again.');
         }
         var directSendGas = await gasWithinCap(directClient, {
-          account: account, to: direct.to, data: direct.data, value: 0n,
+          account: account, to: direct.to, data: direct.data, value: directVal,
         }, directGas);
         assertScheduleFresh(direct.scheduleValidUntil);
         setStatus('Awaiting wallet confirmation…', 'pending');
@@ -13602,7 +13625,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
           chain: CHAINS[direct.cid],
           to: direct.to,
           data: direct.data,
-          value: 0n,
+          value: directVal,
           gas: directSendGas,
         }); }, function () { assertScheduleFresh(direct.scheduleValidUntil); }, locks);
         await onSubmitted(directHash);
@@ -13635,7 +13658,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
     chains: calls.map(function (c) {
       var nm = c.contract || resolveContractName(c.to, c.cid);
       return {
-        chain: c.name, chainId: c.cid, contract: nm || c.to, address: c.to, calldata: c.data,
+        chain: c.name, chainId: c.cid, contract: nm || c.to, address: c.to, calldata: c.data, value: c.value || 0n,
         abi: c.abi, functionName: c.functionName, rawArgs: c.args,
       };
     }),
@@ -13653,7 +13676,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
       assertScheduleFresh(calls[j].scheduleValidUntil);
       if (sequence) sequence.setActive(j, false);
       setStatus('Signature ' + (j + 1) + ' of ' + calls.length + ': ' + signatureSteps[j] + '.', 'pending');
-      txs.push(await buildForwardedTx(calls[j].cid, account, calls[j].to, calls[j].data, gas || 400000n, 0n, calls[j].scheduleValidUntil, confirmOpts.locks));
+      txs.push(await buildForwardedTx(calls[j].cid, account, calls[j].to, calls[j].data, gas || 400000n, calls[j].value || 0n, calls[j].scheduleValidUntil, confirmOpts.locks));
     }
   } finally {
     if (sequence) sequence.node.remove();

@@ -20,6 +20,7 @@ import {
   buildCommunityCriteriaRequest,
   buildPostItemRequest,
   buildPublisherGrantRequest,
+  combineCommunityRules,
   communityItemsScope,
   decodePermissionBitmap,
   exactCommunityUnits,
@@ -30,7 +31,7 @@ import {
   readCommunityStatus,
   readPostedTierId,
 } from '../src/community-items-ui.js';
-import { payReviewRows } from '../src/discover.js';
+import { payReviewRows, simulateRelayedCalls } from '../src/discover.js';
 
 const hook = '0x1111111111111111111111111111111111111111';
 const poster = '0x2222222222222222222222222222222222222222';
@@ -275,5 +276,40 @@ describe('Juicescan community items', () => {
     expect(dialog.textContent).toContain('Community item settings');
     expect(dialog.textContent).toContain('Maximum poster share (%)');
     dialog.querySelector('.modal-close')?.click();
+  });
+
+  it('combines multi-chain posting rules and simulates Relayr calls with native value override', async () => {
+    expect(combineCommunityRules([
+      { minimumPrice: 5n * 10n ** 15n, minimumTotalSupply: 2, maximumTotalSupply: 100, maximumSplitPercent: 500_000_000 },
+      { minimumPrice: 10n ** 16n, minimumTotalSupply: 5, maximumTotalSupply: 50, maximumSplitPercent: 250_000_000 },
+    ])).toEqual({
+      minimumPrice: 10n ** 16n,
+      minimumTotalSupply: 5,
+      maximumTotalSupply: 50,
+      maximumSplitPercent: 250_000_000,
+      supplyConflict: false,
+    });
+    expect(combineCommunityRules([
+      { minimumPrice: 0n, minimumTotalSupply: 20, maximumTotalSupply: 100, maximumSplitPercent: 500_000_000 },
+      { minimumPrice: 0n, minimumTotalSupply: 1, maximumTotalSupply: 10, maximumSplitPercent: 500_000_000 },
+    ]).supplyConflict).toBe(true);
+
+    const seenParams = [];
+    const mockClient = () => ({
+      request: async ({ method, params }) => {
+        expect(method).toBe('eth_call');
+        seenParams.push(params);
+        return '0x';
+      },
+    });
+    await simulateRelayedCalls(
+      [{ cid: 8453, name: 'Base', to: CT_PUBLISHER, data: '0x1234', value: 5_250_000_000_000_000n }],
+      poster,
+      1_000_000n,
+      mockClient,
+    );
+    expect(seenParams).toHaveLength(1);
+    expect(seenParams[0][0].value).toBe('0x' + (5_250_000_000_000_000n).toString(16));
+    expect(seenParams[0][2][poster].balance).toBeTruthy();
   });
 });

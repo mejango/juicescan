@@ -3,7 +3,7 @@
  * Keeps startup bundle cost flat: loaded on demand when a project's Shop tab renders.
  */
 
-import { formatUnits, parseUnits } from 'viem';
+import { encodeFunctionData, formatUnits, parseUnits } from 'viem';
 import { getABI } from './abi-registry.js';
 import { chainNameFor } from './chain.js';
 import {
@@ -444,20 +444,95 @@ function runTx(opts) {
   });
 }
 
-export function openPostCommunityItemModal({ project, projectId: explicitProjectId, shop, status, formatShopPrice, onRefresh }) {
+export function combineCommunityRules(statuses) {
+  let minimumPrice = 0n;
+  let minimumTotalSupply = 1;
+  let maximumTotalSupply = 0;
+  let maximumSplitPercent = SPLITS_TOTAL_PERCENT;
+  for (const status of statuses || []) {
+    if (status.minimumPrice > minimumPrice) minimumPrice = status.minimumPrice;
+    const minSupply = Math.max(1, Number(status.minimumTotalSupply || 1));
+    if (minSupply > minimumTotalSupply) minimumTotalSupply = minSupply;
+    const maxS = Number(status.maximumTotalSupply || 0);
+    if (maxS > 0) {
+      maximumTotalSupply = maximumTotalSupply === 0 ? maxS : Math.min(maximumTotalSupply, maxS);
+    }
+    const maxSplit = Number(status.maximumSplitPercent || 0);
+    if (maxSplit < maximumSplitPercent) maximumSplitPercent = maxSplit;
+  }
+  if (!statuses || !statuses.length) maximumSplitPercent = 0;
+  return {
+    minimumPrice,
+    minimumTotalSupply,
+    maximumTotalSupply,
+    maximumSplitPercent,
+    supplyConflict: maximumTotalSupply > 0 && minimumTotalSupply > maximumTotalSupply,
+  };
+}
+
+export function openPostCommunityItemModal({
+  project,
+  projectId: explicitProjectId,
+  shop,
+  status,
+  formatShopPrice,
+  onRefresh,
+  linkedChains = [],
+  loadChainShop = null,
+  runMultichain = null,
+  loadPendingRelayr = null,
+  hasPendingDirect = null,
+}) {
   const chainId = Number(project.chainId);
   const projectId = BigInt(explicitProjectId != null ? explicitProjectId : project.projectId);
   const pricing = shop.pricing;
   const preventOverspending = !!(shop.configFlags && shop.configFlags.preventOverspending);
-  const client = () => createPublicClientForChain(chainId);
-  const minSupply = Math.max(1, status.minimumTotalSupply || 1);
-  const maxSupply = status.maximumTotalSupply > 0 ? status.maximumTotalSupply : 0;
-  const maxShare = Number(status.maximumSplitPercent || 0) / 1e7;
+  const clientForChain = (cid) => createPublicClientForChain(Number(cid));
+  const safeConnected = isSafeConnected();
+  const projectPostScope = `juicescan:community-post:${chainId}:${projectId.toString()}`;
+  const currentTarget = {
+    chainId,
+    projectId,
+    name: chainNameFor(chainId),
+    shop,
+    hook: shop.hook,
+    pricing,
+    preventOverspending,
+    status,
+  };
+  let availableTargets = [currentTarget];
+  let selectedChainIds = new Set([chainId]);
+  const chosenTargets = () => availableTargets.filter((t) => selectedChainIds.has(t.chainId));
+  const activeRules = () => combineCommunityRules((chosenTargets().length ? chosenTargets() : [currentTarget]).map((t) => t.status));
 
+  const initialRules = activeRules();
   const body = el('div', 'community-modal-body');
   const subtitle = el('p', 'community-modal-sub');
   subtitle.textContent = 'Set the price and how much you keep of each sale. You must buy the first copy.';
   body.appendChild(subtitle);
+
+  // Pending Relayr recovery banner (blocks new/edited posts until pending bundle settles or clears).
+  const pendingBanner = el('div', 'modal-status pending');
+  pendingBanner.style.display = 'none';
+  const pendingText = el('div');
+  const resumeBtn = el('button', 'create-btn');
+  resumeBtn.type = 'button';
+  resumeBtn.textContent = 'Resume pending submission';
+  resumeBtn.style.marginTop = '8px';
+  pendingBanner.append(pendingText, resumeBtn);
+  body.appendChild(pendingBanner);
+
+  // Multichain selector (revealed once 2+ open compatible linked chains resolve for EOA wallets).
+  const chainsBox = el('div', 'community-chains-box');
+  chainsBox.style.display = 'none';
+  const chainsHead = el('div', 'community-chains-head');
+  const chainsLbl = el('span', 'community-field-label'); chainsLbl.textContent = 'Chains';
+  const chainsAllBtn = el('button', 'community-chains-all'); chainsAllBtn.type = 'button';
+  chainsHead.append(chainsLbl, chainsAllBtn);
+  const chainsPills = el('div', 'community-chain-pills');
+  const chainsNote = el('p', 'community-modal-hint');
+  chainsBox.append(chainsHead, chainsPills, chainsNote);
+  body.appendChild(chainsBox);
 
   // Picture
   let chosenFile = null;
@@ -493,28 +568,29 @@ export function openPostCommunityItemModal({ project, projectId: explicitProject
   const priceLbl = el('span', 'community-field-label'); priceLbl.textContent = `Price (${pricing.symbol})`;
   const priceInput = document.createElement('input');
   priceInput.inputMode = 'decimal'; priceInput.className = 'field create-input';
-  priceInput.placeholder = status.minimumPrice > 1n ? formatUnits(status.minimumPrice, pricing.decimals) : '0.01';
   priceField.append(priceLbl, priceInput);
 
   const supplyField = el('label', 'community-field');
   const supplyLbl = el('span', 'community-field-label'); supplyLbl.textContent = 'Supply';
   const supplyInput = document.createElement('input');
   supplyInput.type = 'number'; supplyInput.min = '1'; supplyInput.step = '1'; supplyInput.className = 'field create-input';
-  supplyInput.value = String(maxSupply > 0 ? Math.max(minSupply, Math.min(10, maxSupply)) : Math.max(10, minSupply));
+  supplyInput.value = String(
+    initialRules.maximumTotalSupply > 0
+      ? Math.max(initialRules.minimumTotalSupply, Math.min(10, initialRules.maximumTotalSupply))
+      : Math.max(10, initialRules.minimumTotalSupply),
+  );
   supplyField.append(supplyLbl, supplyInput);
 
   const shareField = el('label', 'community-field');
   const shareLbl = el('span', 'community-field-label'); shareLbl.textContent = 'Your share (%)';
   const shareInput = document.createElement('input');
   shareInput.inputMode = 'decimal'; shareInput.placeholder = '0'; shareInput.className = 'field create-input';
-  shareInput.disabled = maxShare === 0;
   shareField.append(shareLbl, shareInput);
 
   row.append(priceField, supplyField, shareField);
   body.appendChild(row);
 
   const hint = el('p', 'community-modal-hint');
-  hint.textContent = `Up to ${pctLabel(status.maximumSplitPercent)} of each sale can come back to you.${projectId === CROPTOP_PROJECT_ID ? '' : ' Croptop adds a 5% fee.'}`;
   body.appendChild(hint);
 
   const statusBox = el('div', 'modal-status'); statusBox.style.display = 'none';
@@ -527,26 +603,178 @@ export function openPostCommunityItemModal({ project, projectId: explicitProject
   body.appendChild(foot);
 
   let busy = false;
+  let closed = false;
   let pinnedDigest = null;
   let pinnedKey = '';
 
+  function currentPendingRelayr() {
+    if (typeof loadPendingRelayr !== 'function') return null;
+    try { return loadPendingRelayr(projectPostScope) || null; } catch (_) { return null; }
+  }
+  function currentPendingDirect(acct) {
+    if (!acct || typeof hasPendingDirect !== 'function') return false;
+    try { return !!hasPendingDirect(projectPostScope, acct); } catch (_) { return false; }
+  }
+
+  function refreshRuleUi() {
+    const pendingSession = currentPendingRelayr();
+    const pendingDirect = currentPendingDirect(getAccount());
+    const hasPending = !!pendingSession || pendingDirect;
+    if (hasPending) {
+      const chainNames = pendingSession && Array.isArray(pendingSession.chains) && pendingSession.chains.length
+        ? pendingSession.chains.map((c) => c.name || chainNameFor(c.id)).join(', ')
+        : 'multiple chains';
+      pendingText.textContent = pendingSession
+        ? `A previous multi-chain item submission is pending on ${chainNames}. Resume or clear it before adding another item.`
+        : 'A previous multi-chain item submission has unsettled direct transactions. Re-submit the original selection to finish verifying it.';
+      resumeBtn.style.display = pendingSession ? '' : 'none';
+      resumeBtn.disabled = busy;
+      pendingBanner.style.display = '';
+      submitBtn.disabled = busy || !!pendingSession;
+    } else {
+      pendingBanner.style.display = 'none';
+      submitBtn.disabled = busy;
+    }
+    const picked = chosenTargets();
+    const rules = activeRules();
+    const maxShare = Number(rules.maximumSplitPercent || 0) / 1e7;
+    priceInput.placeholder = rules.minimumPrice > 1n ? formatUnits(rules.minimumPrice, pricing.decimals) : '0.01';
+    shareInput.disabled = busy || maxShare === 0;
+    if (maxShare === 0 && shareInput.value) shareInput.value = '';
+    const allCroptopSelf = (picked.length ? picked : [currentTarget]).every((t) => t.projectId === CROPTOP_PROJECT_ID);
+    hint.textContent = `Up to ${pctLabel(rules.maximumSplitPercent)} of each sale can come back to you.${allCroptopSelf ? '' : ' Croptop adds a 5% fee.'}`;
+    if (!safeConnected && availableTargets.length > 1) {
+      chainsBox.style.display = '';
+      const allSelected = availableTargets.every((t) => selectedChainIds.has(t.chainId));
+      chainsAllBtn.textContent = allSelected ? `Only ${chainNameFor(chainId)}` : 'All open chains';
+      chainsAllBtn.disabled = busy || !!pendingSession;
+      chainsPills.innerHTML = '';
+      availableTargets.forEach((target) => {
+        const pill = el('button', `community-chain-pill${selectedChainIds.has(target.chainId) ? ' active' : ''}`);
+        pill.type = 'button';
+        pill.textContent = target.name;
+        pill.disabled = busy || !!pendingSession;
+        pill.addEventListener('click', () => {
+          if (busy || currentPendingRelayr()) return;
+          if (selectedChainIds.has(target.chainId)) {
+            if (selectedChainIds.size > 1) selectedChainIds.delete(target.chainId);
+          } else {
+            selectedChainIds.add(target.chainId);
+          }
+          clearStatus();
+          refreshRuleUi();
+        });
+        chainsPills.appendChild(pill);
+      });
+      chainsNote.textContent = picked.length > 1
+        ? 'You must buy the first copy on each chain you choose. Multi-chain items relay through Relayr from one payment.'
+        : 'You must buy the first copy on each chain you choose.';
+    } else {
+      chainsBox.style.display = 'none';
+    }
+  }
+
+  chainsAllBtn.addEventListener('click', () => {
+    if (busy || availableTargets.length < 2) return;
+    const allSelected = availableTargets.every((t) => selectedChainIds.has(t.chainId));
+    selectedChainIds = new Set(allSelected ? [chainId] : availableTargets.map((t) => t.chainId));
+    clearStatus();
+    refreshRuleUi();
+  });
+
   const modal = openDialog('Add an item', {
     canClose: () => !busy,
-    onClose: () => { if (previewUrl) URL.revokeObjectURL(previewUrl); },
+    onClose: () => {
+      closed = true;
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    },
   });
   modal.panel.appendChild(body);
+  refreshRuleUi();
+
+  // Discover eligible open peer chains without delaying initial modal open (EOA wallets only).
+  if (!safeConnected && linkedChains.length > 1 && typeof loadChainShop === 'function') {
+    const seen = new Set([chainId]);
+    const peerChains = linkedChains.filter((c) => {
+      const cid = Number(c.id);
+      if (!cid || seen.has(cid)) return false;
+      seen.add(cid);
+      return true;
+    });
+    Promise.all(peerChains.map(async (peer) => {
+      const peerChainId = Number(peer.id);
+      const peerProjectId = BigInt(peer.projectId != null ? peer.projectId : projectId);
+      try {
+        const peerShop = await loadChainShop(peerChainId);
+        if (!peerShop || !peerShop.hook || !peerShop.purchasable || !peerShop.pricing) return null;
+        if (peerShop.pricing.currency !== pricing.currency || peerShop.pricing.decimals !== pricing.decimals) return null;
+        const peerStatus = await readCommunityStatus(clientForChain(peerChainId), {
+          chainId: peerChainId,
+          projectId: peerProjectId,
+          hook: peerShop.hook,
+        });
+        if (!communityOpen(peerStatus)) return null;
+        return {
+          chainId: peerChainId,
+          projectId: peerProjectId,
+          name: peer.name || chainNameFor(peerChainId),
+          shop: peerShop,
+          hook: peerShop.hook,
+          pricing: peerShop.pricing,
+          preventOverspending: !!(peerShop.configFlags && peerShop.configFlags.preventOverspending),
+          status: peerStatus,
+        };
+      } catch (_) {
+        return null;
+      }
+    })).then((resolved) => {
+      if (closed) return;
+      const extras = resolved.filter(Boolean);
+      if (extras.length) {
+        availableTargets = [currentTarget, ...extras];
+        refreshRuleUi();
+      }
+    }).catch(() => {});
+  }
 
   function setError(msg) {
     statusBox.className = 'modal-status error';
     statusBox.textContent = msg;
     statusBox.style.display = '';
   }
-  function setPending(msg) {
-    statusBox.className = 'modal-status pending';
+  function setPending(msg, level) {
+    statusBox.className = level === 'error' ? 'modal-status error' : level === 'success' ? 'modal-status ok' : 'modal-status pending';
     statusBox.textContent = msg;
     statusBox.style.display = '';
   }
+  setPending.element = statusBox;
   function clearStatus() { statusBox.style.display = 'none'; statusBox.textContent = ''; }
+
+  resumeBtn.addEventListener('click', async () => {
+    if (busy || typeof runMultichain !== 'function') return;
+    let account = getAccount();
+    if (!account) {
+      try { await connect(); account = getAccount(); } catch (e) { setError(errMessage(e, 'Connect a wallet to continue.')); return; }
+      if (!account) return;
+    }
+    if (!currentPendingRelayr()) { refreshRuleUi(); return; }
+    busy = true;
+    submitBtn.disabled = true; cancelBtn.disabled = true; resumeBtn.disabled = true;
+    clearStatus();
+    try {
+      await runMultichain([], account, () => { throw new Error('Saved request missing.'); }, 1_000_000n, setPending, {
+        pendingScope: projectPostScope,
+      });
+      busy = false;
+      if (onRefresh) await onRefresh();
+      modal.close();
+    } catch (error) {
+      busy = false;
+      cancelBtn.disabled = false;
+      refreshRuleUi();
+      setError(errMessage(error, 'Could not resume the pending submission.'));
+    }
+  });
 
   picInput.addEventListener('change', () => {
     chosenFile = picInput.files && picInput.files[0] ? picInput.files[0] : null;
@@ -571,6 +799,24 @@ export function openPostCommunityItemModal({ project, projectId: explicitProject
       submitBtn.textContent = 'Review';
     }
     clearStatus();
+    if (currentPendingRelayr()) {
+      refreshRuleUi();
+      setError('Resume or clear the pending multi-chain submission before adding another item.');
+      return;
+    }
+    const picked = chosenTargets();
+    if (picked.length !== selectedChainIds.size || !picked.length) {
+      setError('A selected chain is no longer open. Choose your chains again.');
+      return;
+    }
+    const rules = activeRules();
+    if (rules.supplyConflict) {
+      setError('The selected chains have incompatible supply rules. Choose a smaller set of chains.');
+      return;
+    }
+    const minSupply = rules.minimumTotalSupply;
+    const maxSupply = rules.maximumTotalSupply;
+    const maxShare = Number(rules.maximumSplitPercent || 0) / 1e7;
     // Strict visual form order: Picture -> Name -> Price -> Supply -> Your share.
     if (!chosenFile) { setError('Choose a picture.'); return; }
     const itemName = nameInput.value.trim();
@@ -579,8 +825,8 @@ export function openPostCommunityItemModal({ project, projectId: explicitProject
     try { parsedPrice = exactCommunityUnits(priceInput.value, pricing.decimals); }
     catch (e) { setError(e.message === 'Too many decimal places.' ? `Price can have at most ${pricing.decimals} decimals.` : 'Enter a price.'); return; }
     if (parsedPrice <= 0n || parsedPrice >= 1n << 104n) { setError('Enter a price.'); return; }
-    if (parsedPrice < status.minimumPrice) {
-      setError(`The price must be at least ${formatShopPrice(shop, status.minimumPrice, chainId)}.`);
+    if (parsedPrice < rules.minimumPrice) {
+      setError(`The price must be at least ${formatShopPrice(shop, rules.minimumPrice, chainId)}.`);
       return;
     }
     const count = Number(supplyInput.value);
@@ -590,21 +836,46 @@ export function openPostCommunityItemModal({ project, projectId: explicitProject
     }
     if (count < minSupply) { setError(`Supply must be at least ${minSupply}.`); return; }
     if (maxSupply > 0 && count > maxSupply) { setError(`Supply can be at most ${maxSupply}.`); return; }
-    const shareValue = shareInput.value.trim() === '' ? 0 : Number(shareInput.value);
+    const shareValue = maxShare === 0 || shareInput.value.trim() === '' ? 0 : Number(shareInput.value);
     if (!(shareValue >= 0 && shareValue <= maxShare)) {
-      setError(`Your share can be up to ${pctLabel(status.maximumSplitPercent)}.`);
+      setError(`Your share can be up to ${pctLabel(rules.maximumSplitPercent)}.`);
+      return;
+    }
+    if (picked.length === 1 && currentPendingDirect(account)) {
+      refreshRuleUi();
+      setError('A multi-chain submission has unsettled direct transactions. Resume that selection first.');
       return;
     }
 
     busy = true;
-    submitBtn.disabled = true; cancelBtn.disabled = true;
+    submitBtn.disabled = true; cancelBtn.disabled = true; refreshRuleUi();
     try {
       setPending('Checking shop rules and pricing…');
-      const live = await readCommunityStatus(client(), { chainId, projectId, hook: shop.hook });
-      if (!communityOpen(live)) throw new Error('This shop no longer takes community items.');
-      const quote = await quotePost(client(), {
-        chainId, projectId, hook: shop.hook, price: parsedPrice, pricing, preventOverspending,
-      });
+      const entries = await Promise.all(picked.map(async (target) => {
+        const liveClient = clientForChain(target.chainId);
+        const live = await readCommunityStatus(liveClient, {
+          chainId: target.chainId, projectId: target.projectId, hook: target.hook,
+        });
+        if (!communityOpen(live)) throw new Error(`The shop on ${target.name} no longer takes community items.`);
+        const liveMinSupply = Math.max(1, live.minimumTotalSupply || 1);
+        if (
+          parsedPrice < live.minimumPrice ||
+          count < liveMinSupply ||
+          (live.maximumTotalSupply > 0 && count > live.maximumTotalSupply) ||
+          Math.round(shareValue * 1e7) > live.maximumSplitPercent
+        ) {
+          throw new Error(`The shop on ${target.name} changed its rules for community items.`);
+        }
+        const quote = await quotePost(liveClient, {
+          chainId: target.chainId,
+          projectId: target.projectId,
+          hook: target.hook,
+          price: parsedPrice,
+          pricing: target.pricing,
+          preventOverspending: target.preventOverspending,
+        });
+        return { target, quote };
+      }));
 
       const metaKey = `${chosenFile.name}:${chosenFile.size}:${chosenFile.lastModified}:${itemName}:${descInput.value.trim()}`;
       if (!pinnedDigest || pinnedKey !== metaKey) {
@@ -623,8 +894,15 @@ export function openPostCommunityItemModal({ project, projectId: explicitProject
         pinnedKey = metaKey;
       }
 
-      if (await readPostedTierId(client(), chainId, shop.hook, pinnedDigest)) {
-        throw new Error('This exact item is already in the shop. Change its name or picture.');
+      const resumingDirect = entries.length > 1 && currentPendingDirect(account);
+      if (!resumingDirect) {
+        await Promise.all(entries.map(async ({ target }) => {
+          if (await readPostedTierId(clientForChain(target.chainId), target.chainId, target.hook, pinnedDigest)) {
+            throw new Error(entries.length > 1
+              ? `This exact item is already in the shop on ${target.name}. Change its name or picture.`
+              : 'This exact item is already in the shop. Change its name or picture.');
+          }
+        }));
       }
 
       const currentAccount = getAccount();
@@ -632,77 +910,157 @@ export function openPostCommunityItemModal({ project, projectId: explicitProject
         throw new Error('The connected wallet changed. Review again.');
       }
 
-      const request = buildPostItemRequest({
-        chainId,
-        hook: shop.hook,
-        poster: account,
-        encodedIpfsUri: pinnedDigest,
-        price: parsedPrice,
-        supply: count,
-        splitPct: shareValue,
-        value: quote.value,
+      async function reverifyEntry(entry) {
+        const liveAccount = getAccount();
+        if (!liveAccount || liveAccount.toLowerCase() !== account.toLowerCase()) {
+          throw new Error('The connected wallet changed. Review again.');
+        }
+        const liveClient = clientForChain(entry.target.chainId);
+        const recheck = await readCommunityStatus(liveClient, {
+          chainId: entry.target.chainId, projectId: entry.target.projectId, hook: entry.target.hook,
+        });
+        if (!communityOpen(recheck)) throw new Error(`The shop on ${entry.target.name} no longer takes community items.`);
+        const liveMinSupply = Math.max(1, recheck.minimumTotalSupply || 1);
+        if (
+          parsedPrice < recheck.minimumPrice ||
+          count < liveMinSupply ||
+          (recheck.maximumTotalSupply > 0 && count > recheck.maximumTotalSupply) ||
+          Math.round(shareValue * 1e7) > recheck.maximumSplitPercent
+        ) {
+          throw new Error(`The shop on ${entry.target.name} changed its rules for community items. Review again.`);
+        }
+        if (await readPostedTierId(liveClient, entry.target.chainId, entry.target.hook, pinnedDigest)) {
+          throw new Error(`This exact item is already in the shop on ${entry.target.name}. Change its name or picture.`);
+        }
+        const liveQuote = await quotePost(liveClient, {
+          chainId: entry.target.chainId,
+          projectId: entry.target.projectId,
+          hook: entry.target.hook,
+          price: parsedPrice,
+          pricing: entry.target.pricing,
+          preventOverspending: entry.target.preventOverspending,
+        });
+        if (entry.target.preventOverspending
+          ? liveQuote.value !== entry.quote.value
+          : liveQuote.price + liveQuote.fee > entry.quote.value) {
+          throw new Error(`The ETH price moved on ${entry.target.name}. Review again.`);
+        }
+      }
+
+      if (entries.length === 1 || typeof runMultichain !== 'function') {
+        const [{ target, quote }] = entries;
+        const request = buildPostItemRequest({
+          chainId: target.chainId,
+          hook: target.hook,
+          poster: account,
+          encodedIpfsUri: pinnedDigest,
+          price: parsedPrice,
+          supply: count,
+          splitPct: shareValue,
+          value: quote.value,
+        });
+
+        clearStatus();
+        const result = await runTx({
+          chainId: target.chainId,
+          address: request.address,
+          abi: request.abi,
+          functionName: request.functionName,
+          args: request.args,
+          value: request.value,
+          contractName: 'CTPublisher',
+          label: `Add ${itemName} and buy the first copy`,
+          holdScope: `juicescan:community-post:${target.chainId}:${target.hook.toLowerCase()}:${pinnedDigest.toLowerCase()}`,
+          confirmTitle: `Review your item on ${target.name}`,
+          confirmText: 'Confirm & add',
+          confirmDescription: 'Your item is added to this shop and its first copy is yours. The project can remove items.',
+          confirmSteps: ['Add the item and buy its first copy'],
+          confirmSummary: {
+            action: `Add ${itemName}`,
+            rows: [
+              ['Item', itemName],
+              ['Price', formatShopPrice(target.shop, parsedPrice, target.chainId)],
+              ['Supply', String(count)],
+              ['Your share of sales', `${shareValue}%`],
+              ['You pay', postPaymentSummary(quote)],
+            ],
+          },
+          reverify: () => reverifyEntry({ target, quote }),
+          onStatus: (m) => setPending(m),
+        });
+
+        busy = false;
+        if (result.status === 'done' && onRefresh) await onRefresh();
+        modal.close();
+        return;
+      }
+
+      // Multi-chain posting via Juicescan's regular Relayr omnichain pipeline.
+      const byChain = new Map();
+      let totalEth = 0n;
+      entries.forEach((entry) => {
+        totalEth += entry.quote.value;
+        const request = buildPostItemRequest({
+          chainId: entry.target.chainId,
+          hook: entry.target.hook,
+          poster: account,
+          encodedIpfsUri: pinnedDigest,
+          price: parsedPrice,
+          supply: count,
+          splitPct: shareValue,
+          value: entry.quote.value,
+        });
+        byChain.set(entry.target.chainId, {
+          to: request.address,
+          data: encodeFunctionData({ abi: request.abi, functionName: request.functionName, args: request.args }),
+          value: request.value,
+          contract: 'CTPublisher',
+          abi: request.abi,
+          functionName: request.functionName,
+          args: request.args,
+          step: `Add ${itemName}`,
+        });
       });
 
       clearStatus();
-      const result = await runTx({
-        chainId,
-        address: request.address,
-        abi: request.abi,
-        functionName: request.functionName,
-        args: request.args,
-        value: request.value,
-        contractName: 'CTPublisher',
-        label: `Add ${itemName} and buy the first copy`,
-        holdScope: `juicescan:community-post:${chainId}:${shop.hook.toLowerCase()}:${pinnedDigest.toLowerCase()}`,
-        confirmTitle: `Review your item on ${chainNameFor(chainId)}`,
-        confirmText: 'Confirm & add',
-        confirmDescription: 'Your item is added to this shop and its first copy is yours. The project can remove items.',
-        confirmSteps: ['Add the item and buy its first copy'],
-        confirmSummary: {
-          action: `Add ${itemName}`,
-          rows: [
-            ['Item', itemName],
-            ['Price', formatShopPrice(shop, parsedPrice, chainId)],
-            ['Supply', String(count)],
-            ['Your share of sales', `${shareValue}%`],
-            ['You pay', postPaymentSummary(quote)],
-          ],
+      await runMultichain(
+        entries.map(({ target }) => ({ id: target.chainId, name: target.name })),
+        account,
+        (cid) => byChain.get(Number(cid)),
+        1_000_000n,
+        setPending,
+        {
+          label: `Add ${itemName} on ${entries.length} chains`,
+          title: `Review your item on ${entries.length} chains`,
+          pendingScope: projectPostScope,
+          summary: {
+            action: `Add ${itemName}`,
+            rows: [
+              ['Item', itemName],
+              ['Price', formatShopPrice(shop, parsedPrice, chainId)],
+              ['Supply', String(count)],
+              ['Your share of sales', `${shareValue}%`],
+              ...entries.map(({ target, quote }) => [`${target.name} first copy`, postPaymentSummary(quote)]),
+              ['Total (before relay fee)', `${exactEth(totalEth)} (buy first copy on each chain)`],
+            ],
+          },
+          reverify: async (targetCid) => {
+            if (targetCid != null) {
+              const found = entries.find((e) => e.target.chainId === Number(targetCid));
+              if (found) await reverifyEntry(found);
+              return;
+            }
+            await Promise.all(entries.map(reverifyEntry));
+          },
         },
-        reverify: async () => {
-          const liveAccount = getAccount();
-          if (!liveAccount || liveAccount.toLowerCase() !== account.toLowerCase()) {
-            throw new Error('The connected wallet changed. Review again.');
-          }
-          const recheck = await readCommunityStatus(client(), { chainId, projectId, hook: shop.hook });
-          if (!communityOpen(recheck)) throw new Error('This shop no longer takes community items.');
-          const liveMinSupply = Math.max(1, recheck.minimumTotalSupply || 1);
-          if (
-            parsedPrice < recheck.minimumPrice ||
-            count < liveMinSupply ||
-            (recheck.maximumTotalSupply > 0 && count > recheck.maximumTotalSupply) ||
-            Math.round(shareValue * 1e7) > recheck.maximumSplitPercent
-          ) {
-            throw new Error('The shop changed its rules for community items. Review again.');
-          }
-          if (await readPostedTierId(client(), chainId, shop.hook, pinnedDigest)) {
-            throw new Error('This exact item is already in the shop. Change its name or picture.');
-          }
-          const liveQuote = await quotePost(client(), {
-            chainId, projectId, hook: shop.hook, price: parsedPrice, pricing, preventOverspending,
-          });
-          if (preventOverspending ? liveQuote.value !== quote.value : liveQuote.price + liveQuote.fee > quote.value) {
-            throw new Error('The ETH price moved. Review again.');
-          }
-        },
-        onStatus: (m) => setPending(m),
-      });
+      );
 
       busy = false;
-      if (result.status === 'done' && onRefresh) await onRefresh();
+      if (onRefresh) await onRefresh();
       modal.close();
     } catch (error) {
       busy = false;
-      submitBtn.disabled = false; cancelBtn.disabled = false;
+      submitBtn.disabled = false; cancelBtn.disabled = false; refreshRuleUi();
       setError(errMessage(error, 'Could not add this item.'));
     }
   });
@@ -942,6 +1300,11 @@ export function mountCommunityShopSection({
   renderTier,
   formatShopPrice,
   onRefresh,
+  linkedChains = [],
+  loadChainShop = null,
+  runMultichain = null,
+  loadPendingRelayr = null,
+  hasPendingDirect = null,
 }) {
   const section = el('div', 'shop-cat-group shop-community-section');
   section.setAttribute('aria-label', 'Community items');
@@ -984,7 +1347,19 @@ export function mountCommunityShopSection({
       addBtn.textContent = '+ Add an item';
       addBtn.addEventListener('click', (e) => {
         e.preventDefault();
-        openPostCommunityItemModal({ project, projectId, shop, status, formatShopPrice, onRefresh });
+        openPostCommunityItemModal({
+          project,
+          projectId,
+          shop,
+          status,
+          formatShopPrice,
+          onRefresh,
+          linkedChains,
+          loadChainShop,
+          runMultichain,
+          loadPendingRelayr,
+          hasPendingDirect,
+        });
       });
       actions.appendChild(addBtn);
     }
