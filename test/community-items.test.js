@@ -31,7 +31,7 @@ import {
   readCommunityStatus,
   readPostedTierId,
 } from '../src/community-items-ui.js';
-import { payReviewRows, simulateRelayedCalls } from '../src/discover.js';
+import { addSplitRecipientRow, payReviewRows, simulateRelayedCalls, tierSplitShares } from '../src/discover.js';
 
 const hook = '0x1111111111111111111111111111111111111111';
 const poster = '0x2222222222222222222222222222222222222222';
@@ -271,16 +271,42 @@ describe('Juicescan community items', () => {
       status,
       formatShopPrice,
       linkedChains: [{ id: 1, name: 'Ethereum', projectId: 13 }, { id: 8453, name: 'Base', projectId: 42 }],
+      splitTools: { addRow: addSplitRecipientRow, shares: tierSplitShares },
     });
     let dialog = document.querySelector('dialog.modal-dialog');
     expect(dialog).toBeTruthy();
-    expect(dialog.textContent).toContain('Set the price and how much you keep of each sale. You must buy the first copy.');
+    expect(dialog.textContent).toContain('Set the price and how each sale is split. You must buy the first copy.');
     expect(dialog.textContent).toContain('Upload media');
+    expect(dialog.textContent).toContain('Split sales');
     expect(dialog.textContent).toContain('Add on');
     expect(dialog.textContent).toContain('Ethereum');
     expect(dialog.textContent).toContain('Base');
     expect(dialog.querySelector('input[type="file"]')?.accept).toContain('video/*');
+    // Adding a recipient exposes Address / Project / Hook (never Distribution caller).
+    dialog.querySelector('.splits-edit-add')?.click();
+    const typeOptions = [...dialog.querySelectorAll('.create-split-typesel option')].map((o) => o.value);
+    expect(typeOptions).toEqual(['address', 'project', 'hook']);
     dialog.querySelector('.modal-close')?.click();
+
+    // Explicit multi-recipient JBSplit[] (project + address) encodes cleanly through CTPublisher.mintFrom.
+    const multiSplitReq = buildPostItemRequest({
+      chainId: 8453,
+      hook,
+      poster,
+      encodedIpfsUri: uri,
+      price: 5n * 10n ** 15n,
+      supply: 10,
+      splitPercent: 400_000_000,
+      splits: [
+        { percent: 375_000_000, projectId: 0n, beneficiary: poster, preferAddToBalance: false, lockedUntil: 0, hook: ZERO_ADDRESS },
+        { percent: 625_000_000, projectId: 77n, beneficiary: owner, preferAddToBalance: false, lockedUntil: 0, hook: ZERO_ADDRESS },
+      ],
+      value: 525n * 10n ** 13n,
+    });
+    const decodedMulti = decodeFunctionData({ abi: getABI('CTPublisher', 8453), data: encodeFunctionData(multiSplitReq) });
+    expect(decodedMulti.args[1][0].splitPercent).toBe(400_000_000);
+    expect(decodedMulti.args[1][0].splits).toHaveLength(2);
+    expect(decodedMulti.args[1][0].splits[1]).toMatchObject({ percent: 625_000_000, projectId: 77n, beneficiary: owner });
 
     openCommunitySettingsModal({ project, projectId: 13n, shop, status, formatShopPrice });
     dialog = document.querySelector('dialog.modal-dialog');

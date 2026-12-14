@@ -6718,7 +6718,9 @@ button[aria-busy="true"] { cursor: progress; }
 .community-item-fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .community-field { display: flex; flex-direction: column; gap: 4px; }
 .community-field-label { font-size: 12px; font-weight: 600; color: var(--text); }
-.community-field-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.community-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.community-splits-total { font-size: 12px; color: var(--muted-2); font-variant-numeric: tabular-nums; }
+.community-splits-total.over { color: var(--c-red, #c62828); font-weight: 600; }
 .community-modal-hint { margin: 0; font-size: 12px; color: var(--muted-2); }
 .community-modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
 .community-modal-foot-right { display: flex; gap: 8px; margin-left: auto; }
