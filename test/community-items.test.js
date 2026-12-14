@@ -264,10 +264,22 @@ describe('Juicescan community items', () => {
     const formatShopPrice = (_s, v) => `${Number(v) / 1e18} ETH`;
 
     document.body.innerHTML = '';
-    openPostCommunityItemModal({ project, projectId: 13n, shop, status, formatShopPrice });
+    openPostCommunityItemModal({
+      project,
+      projectId: 13n,
+      shop,
+      status,
+      formatShopPrice,
+      linkedChains: [{ id: 1, name: 'Ethereum', projectId: 13 }, { id: 8453, name: 'Base', projectId: 42 }],
+    });
     let dialog = document.querySelector('dialog.modal-dialog');
     expect(dialog).toBeTruthy();
     expect(dialog.textContent).toContain('Set the price and how much you keep of each sale. You must buy the first copy.');
+    expect(dialog.textContent).toContain('Upload media');
+    expect(dialog.textContent).toContain('Add on');
+    expect(dialog.textContent).toContain('Ethereum');
+    expect(dialog.textContent).toContain('Base');
+    expect(dialog.querySelector('input[type="file"]')?.accept).toContain('video/*');
     dialog.querySelector('.modal-close')?.click();
 
     openCommunitySettingsModal({ project, projectId: 13n, shop, status, formatShopPrice });

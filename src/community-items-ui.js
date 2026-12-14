@@ -21,7 +21,8 @@ import {
   openDialog,
   ZERO_ADDRESS,
 } from './component-base.js';
-import { encodeIpfsUriToBytes32, pinFile, pinJson } from './ipfs-pin.js';
+import { encodeIpfsUriToBytes32, pinFile, pinJson, pinMedia } from './ipfs-pin.js';
+import { build721TierMetadata, mediaTypeForFile } from './nft721-build.js';
 import {
   COMMUNITY_CATEGORY,
   communityOpen,
@@ -39,6 +40,25 @@ const LOCKED_FOREVER = 2 ** 48 - 1;
 const PERM_ROOT = 1;
 const PERM_ADJUST_721_TIERS = 24;
 const DECIMAL_INPUT = /^(?:\d+\.?\d*|\.\d+)$/;
+const SHOP_MEDIA_ACCEPT = 'image/*,video/*,audio/*,application/pdf,text/*,.md,.markdown';
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+
+function mediaAllowed(file) {
+  const type = mediaTypeForFile(file);
+  return (
+    type.startsWith('image/') ||
+    type.startsWith('video/') ||
+    type.startsWith('audio/') ||
+    type === 'application/pdf' ||
+    type.startsWith('text/')
+  );
+}
+
+function mediaEmoji(type) {
+  if ((type || '').startsWith('video/')) return '🎬';
+  if ((type || '').startsWith('audio/')) return '🎵';
+  return '📄';
+}
 
 const HOOK_READ_ABI = [
   { type: 'function', name: 'owner', stateMutability: 'view', inputs: [], outputs: [{ type: 'address' }] },
@@ -502,6 +522,21 @@ export function openPostCommunityItemModal({
   };
   let availableTargets = [currentTarget];
   let selectedChainIds = new Set([chainId]);
+  const allLinkedChains = [];
+  const seenLinked = new Set([chainId]);
+  allLinkedChains.push({ chainId, projectId, name: chainNameFor(chainId) });
+  for (const peer of linkedChains || []) {
+    const cid = Number(peer && peer.id);
+    if (!cid || seenLinked.has(cid)) continue;
+    seenLinked.add(cid);
+    allLinkedChains.push({
+      chainId: cid,
+      projectId: BigInt(peer.projectId != null ? peer.projectId : projectId),
+      name: peer.name || chainNameFor(cid),
+    });
+  }
+  const unavailableReasons = new Map();
+  let checkingPeers = !safeConnected && allLinkedChains.length > 1 && typeof loadChainShop === 'function';
   const chosenTargets = () => availableTargets.filter((t) => selectedChainIds.has(t.chainId));
   const activeRules = () => combineCommunityRules((chosenTargets().length ? chosenTargets() : [currentTarget]).map((t) => t.status));
 
@@ -522,47 +557,39 @@ export function openPostCommunityItemModal({
   pendingBanner.append(pendingText, resumeBtn);
   body.appendChild(pendingBanner);
 
-  // Multichain selector (revealed once 2+ open compatible linked chains resolve for EOA wallets).
-  const chainsBox = el('div', 'community-chains-box');
-  chainsBox.style.display = 'none';
-  const chainsHead = el('div', 'community-chains-head');
-  const chainsLbl = el('span', 'community-field-label'); chainsLbl.textContent = 'Chains';
-  const chainsAllBtn = el('button', 'community-chains-all'); chainsAllBtn.type = 'button';
-  chainsHead.append(chainsLbl, chainsAllBtn);
-  const chainsPills = el('div', 'community-chain-pills');
-  const chainsNote = el('p', 'community-modal-hint');
-  chainsBox.append(chainsHead, chainsPills, chainsNote);
-  body.appendChild(chainsBox);
+  // Framed item card matching native Add item UX.
+  const card = el('div', 'community-item-card');
+  const topRow = el('div', 'community-item-top');
 
-  // Picture
+  // Media upload column (left)
   let chosenFile = null;
   let previewUrl = null;
-  const picField = el('label', 'community-field');
-  const picLbl = el('span', 'community-field-label'); picLbl.textContent = 'Picture';
-  const picInput = document.createElement('input');
-  picInput.type = 'file'; picInput.accept = 'image/*'; picInput.className = 'field create-input';
+  const mediaCol = el('div', 'community-media-col');
+  const mediaBox = el('div', 'community-media-box');
+  const mediaPlaceholder = el('span', 'community-media-placeholder');
+  mediaPlaceholder.textContent = '🖼️';
   const picPreview = document.createElement('img');
   picPreview.className = 'community-pic-preview'; picPreview.alt = ''; picPreview.style.display = 'none';
-  picField.append(picLbl, picInput, picPreview);
-  body.appendChild(picField);
+  const fileTile = el('span', 'community-media-file'); fileTile.style.display = 'none';
+  const fileEmoji = el('span', 'community-media-emoji');
+  const fileName = el('span', 'community-media-name');
+  fileTile.append(fileEmoji, fileName);
+  mediaBox.append(mediaPlaceholder, picPreview, fileTile);
 
-  // Name
-  const nameField = el('label', 'community-field');
-  const nameLbl = el('span', 'community-field-label'); nameLbl.textContent = 'Name';
+  const mediaLabel = el('label', 'create-btn secondary community-media-btn');
+  const mediaBtnText = el('span'); mediaBtnText.textContent = 'Upload media';
+  const picInput = document.createElement('input');
+  picInput.type = 'file'; picInput.accept = SHOP_MEDIA_ACCEPT; picInput.className = 'community-media-input';
+  mediaLabel.append(mediaBtnText, picInput);
+  mediaCol.append(mediaBox, mediaLabel);
+
+  // Fields column (right): Name + Price / Supply / Your share
+  const fieldsCol = el('div', 'community-item-fields');
   const nameInput = document.createElement('input');
-  nameInput.type = 'text'; nameInput.maxLength = 80; nameInput.className = 'field create-input';
-  nameField.append(nameLbl, nameInput);
-  body.appendChild(nameField);
+  nameInput.type = 'text'; nameInput.maxLength = 80; nameInput.placeholder = 'Item name';
+  nameInput.setAttribute('aria-label', 'Item name');
+  nameInput.className = 'field create-input';
 
-  // Description
-  const descField = el('label', 'community-field');
-  const descLbl = el('span', 'community-field-label'); descLbl.textContent = 'Description (optional)';
-  const descInput = document.createElement('textarea');
-  descInput.rows = 2; descInput.maxLength = 500; descInput.className = 'field create-input';
-  descField.append(descLbl, descInput);
-  body.appendChild(descField);
-
-  // Price, Supply, Your share
   const row = el('div', 'community-field-grid');
   const priceField = el('label', 'community-field');
   const priceLbl = el('span', 'community-field-label'); priceLbl.textContent = `Price (${pricing.symbol})`;
@@ -588,10 +615,55 @@ export function openPostCommunityItemModal({
   shareField.append(shareLbl, shareInput);
 
   row.append(priceField, supplyField, shareField);
-  body.appendChild(row);
+  fieldsCol.append(nameInput, row);
+  topRow.append(mediaCol, fieldsCol);
+
+  const descInput = document.createElement('textarea');
+  descInput.rows = 2; descInput.maxLength = 500; descInput.placeholder = 'Short description (optional)';
+  descInput.setAttribute('aria-label', 'Short description (optional)');
+  descInput.className = 'field create-input';
 
   const hint = el('p', 'community-modal-hint');
-  body.appendChild(hint);
+  card.append(topRow, descInput, hint);
+  body.appendChild(card);
+
+  // Bottom "Add on" chain selector (always visible so open/closed chains are clear).
+  const chainsBox = el('div', 'community-chains-box');
+  const chainsHead = el('div', 'community-chains-head');
+  const chainsLbl = el('span', 'community-field-label'); chainsLbl.textContent = 'Add on';
+  const chainsAllBtn = el('button', 'community-chains-all'); chainsAllBtn.type = 'button';
+  chainsAllBtn.style.display = 'none';
+  chainsHead.append(chainsLbl, chainsAllBtn);
+  const chainsPills = el('div', 'community-chain-pills');
+  chainsPills.setAttribute('role', 'group');
+  chainsPills.setAttribute('aria-label', 'Chains to add item on');
+  const chainsNote = el('p', 'community-modal-hint');
+  const chainsStatus = el('p', 'community-modal-hint');
+  chainsBox.append(chainsHead, chainsPills, chainsNote, chainsStatus);
+  body.appendChild(chainsBox);
+
+  // Create persistent chain pill buttons once so toggling or async peer discovery preserves keyboard focus.
+  const chainButtons = new Map();
+  allLinkedChains.forEach((entry) => {
+    const pill = el('button', 'community-chain-pill');
+    pill.type = 'button';
+    pill.textContent = entry.name;
+    pill.addEventListener('click', () => {
+      const isOpen = !safeConnected
+        ? availableTargets.some((t) => t.chainId === entry.chainId)
+        : entry.chainId === chainId;
+      if (!isOpen || busy || currentPendingRelayr()) return;
+      if (selectedChainIds.has(entry.chainId)) {
+        if (selectedChainIds.size > 1) selectedChainIds.delete(entry.chainId);
+      } else {
+        selectedChainIds.add(entry.chainId);
+      }
+      clearStatus();
+      refreshRuleUi();
+    });
+    chainsPills.appendChild(pill);
+    chainButtons.set(entry.chainId, pill);
+  });
 
   const statusBox = el('div', 'modal-status'); statusBox.style.display = 'none';
   body.appendChild(statusBox);
@@ -643,35 +715,68 @@ export function openPostCommunityItemModal({
     if (maxShare === 0 && shareInput.value) shareInput.value = '';
     const allCroptopSelf = (picked.length ? picked : [currentTarget]).every((t) => t.projectId === CROPTOP_PROJECT_ID);
     hint.textContent = `Up to ${pctLabel(rules.maximumSplitPercent)} of each sale can come back to you.${allCroptopSelf ? '' : ' Croptop adds a 5% fee.'}`;
+    picInput.disabled = busy;
+    mediaLabel.classList.toggle('disabled', busy);
     if (!safeConnected && availableTargets.length > 1) {
-      chainsBox.style.display = '';
+      chainsAllBtn.style.display = '';
       const allSelected = availableTargets.every((t) => selectedChainIds.has(t.chainId));
       chainsAllBtn.textContent = allSelected ? `Only ${chainNameFor(chainId)}` : 'All open chains';
       chainsAllBtn.disabled = busy || !!pendingSession;
-      chainsPills.innerHTML = '';
-      availableTargets.forEach((target) => {
-        const pill = el('button', `community-chain-pill${selectedChainIds.has(target.chainId) ? ' active' : ''}`);
-        pill.type = 'button';
-        pill.textContent = target.name;
-        pill.disabled = busy || !!pendingSession;
-        pill.addEventListener('click', () => {
-          if (busy || currentPendingRelayr()) return;
-          if (selectedChainIds.has(target.chainId)) {
-            if (selectedChainIds.size > 1) selectedChainIds.delete(target.chainId);
-          } else {
-            selectedChainIds.add(target.chainId);
-          }
-          clearStatus();
-          refreshRuleUi();
-        });
-        chainsPills.appendChild(pill);
-      });
+    } else {
+      chainsAllBtn.style.display = 'none';
+    }
+    allLinkedChains.forEach((entry) => {
+      const pill = chainButtons.get(entry.chainId);
+      if (!pill) return;
+      const isOpen = !safeConnected
+        ? availableTargets.some((t) => t.chainId === entry.chainId)
+        : entry.chainId === chainId;
+      const active = isOpen && selectedChainIds.has(entry.chainId);
+      const reason = unavailableReasons.get(entry.chainId);
+      pill.classList.toggle('active', active);
+      pill.setAttribute('aria-pressed', active ? 'true' : 'false');
+      pill.disabled = !isOpen || busy || !!pendingSession;
+      pill.title = isOpen
+        ? ''
+        : safeConnected
+          ? 'Safe wallets add items one chain at a time.'
+          : checkingPeers
+            ? `Checking ${entry.name}…`
+            : reason === 'closed'
+              ? `Community items are not open on ${entry.name}.`
+              : reason === 'no-shop'
+                ? `No compatible shop on ${entry.name}.`
+                : reason === 'incompatible'
+                  ? `${entry.name} uses a different shop currency.`
+                  : `Couldn’t read the shop on ${entry.name}.`;
+    });
+    if (!safeConnected && availableTargets.length > 1) {
+      chainsNote.style.display = '';
       chainsNote.textContent = picked.length > 1
-        ? 'You must buy the first copy on each chain you choose. Multi-chain items relay through Relayr from one payment.'
+        ? 'You must buy the first copy on each chain you choose. Multi-chain items bundle into one payment when supported.'
         : 'You must buy the first copy on each chain you choose.';
     } else {
-      chainsBox.style.display = 'none';
+      chainsNote.style.display = 'none';
+      chainsNote.textContent = '';
     }
+    const statusParts = [];
+    if (safeConnected && allLinkedChains.length > 1) {
+      statusParts.push('Safe wallets add items one chain at a time.');
+    }
+    if (checkingPeers) {
+      statusParts.push('Checking other chains…');
+    } else {
+      const closedNames = allLinkedChains.filter((c) => unavailableReasons.get(c.chainId) === 'closed').map((c) => c.name);
+      const noShopNames = allLinkedChains.filter((c) => unavailableReasons.get(c.chainId) === 'no-shop').map((c) => c.name);
+      const incompatibleNames = allLinkedChains.filter((c) => unavailableReasons.get(c.chainId) === 'incompatible').map((c) => c.name);
+      const unreadableNames = allLinkedChains.filter((c) => unavailableReasons.get(c.chainId) === 'unavailable').map((c) => c.name);
+      if (closedNames.length) statusParts.push(`Community items are not open on ${closedNames.join(', ')}.`);
+      if (noShopNames.length) statusParts.push(`No compatible shop on ${noShopNames.join(', ')}.`);
+      if (incompatibleNames.length) statusParts.push(`Different shop currency on ${incompatibleNames.join(', ')}.`);
+      if (unreadableNames.length) statusParts.push(`Couldn’t read the shop on ${unreadableNames.join(', ')}.`);
+    }
+    chainsStatus.textContent = statusParts.join(' ');
+    chainsStatus.style.display = statusParts.length ? '' : 'none';
   }
 
   chainsAllBtn.addEventListener('click', () => {
@@ -693,48 +798,57 @@ export function openPostCommunityItemModal({
   refreshRuleUi();
 
   // Discover eligible open peer chains without delaying initial modal open (EOA wallets only).
-  if (!safeConnected && linkedChains.length > 1 && typeof loadChainShop === 'function') {
-    const seen = new Set([chainId]);
-    const peerChains = linkedChains.filter((c) => {
-      const cid = Number(c.id);
-      if (!cid || seen.has(cid)) return false;
-      seen.add(cid);
-      return true;
-    });
+  if (!safeConnected && allLinkedChains.length > 1 && typeof loadChainShop === 'function') {
+    const peerChains = allLinkedChains.filter((c) => c.chainId !== chainId);
     Promise.all(peerChains.map(async (peer) => {
-      const peerChainId = Number(peer.id);
-      const peerProjectId = BigInt(peer.projectId != null ? peer.projectId : projectId);
       try {
-        const peerShop = await loadChainShop(peerChainId);
-        if (!peerShop || !peerShop.hook || !peerShop.purchasable || !peerShop.pricing) return null;
-        if (peerShop.pricing.currency !== pricing.currency || peerShop.pricing.decimals !== pricing.decimals) return null;
-        const peerStatus = await readCommunityStatus(clientForChain(peerChainId), {
-          chainId: peerChainId,
-          projectId: peerProjectId,
+        const peerShop = await loadChainShop(peer.chainId);
+        if (!peerShop || !peerShop.hook || !peerShop.purchasable || !peerShop.pricing) {
+          return { kind: 'unavailable', chainId: peer.chainId, reason: 'no-shop' };
+        }
+        if (peerShop.pricing.currency !== pricing.currency || peerShop.pricing.decimals !== pricing.decimals) {
+          return { kind: 'unavailable', chainId: peer.chainId, reason: 'incompatible' };
+        }
+        const peerStatus = await readCommunityStatus(clientForChain(peer.chainId), {
+          chainId: peer.chainId,
+          projectId: peer.projectId,
           hook: peerShop.hook,
         });
-        if (!communityOpen(peerStatus)) return null;
+        if (!communityOpen(peerStatus)) {
+          return { kind: 'unavailable', chainId: peer.chainId, reason: 'closed' };
+        }
         return {
-          chainId: peerChainId,
-          projectId: peerProjectId,
-          name: peer.name || chainNameFor(peerChainId),
-          shop: peerShop,
-          hook: peerShop.hook,
-          pricing: peerShop.pricing,
-          preventOverspending: !!(peerShop.configFlags && peerShop.configFlags.preventOverspending),
-          status: peerStatus,
+          kind: 'target',
+          target: {
+            chainId: peer.chainId,
+            projectId: peer.projectId,
+            name: peer.name,
+            shop: peerShop,
+            hook: peerShop.hook,
+            pricing: peerShop.pricing,
+            preventOverspending: !!(peerShop.configFlags && peerShop.configFlags.preventOverspending),
+            status: peerStatus,
+          },
         };
       } catch (_) {
-        return null;
+        return { kind: 'unavailable', chainId: peer.chainId, reason: 'unavailable' };
       }
     })).then((resolved) => {
       if (closed) return;
-      const extras = resolved.filter(Boolean);
-      if (extras.length) {
-        availableTargets = [currentTarget, ...extras];
-        refreshRuleUi();
+      checkingPeers = false;
+      unavailableReasons.clear();
+      const extras = [];
+      for (const item of resolved) {
+        if (item.kind === 'target') extras.push(item.target);
+        else unavailableReasons.set(item.chainId, item.reason);
       }
-    }).catch(() => {});
+      availableTargets = [currentTarget, ...extras];
+      refreshRuleUi();
+    }).catch(() => {
+      if (closed) return;
+      checkingPeers = false;
+      refreshRuleUi();
+    });
   }
 
   function setError(msg) {
@@ -776,13 +890,69 @@ export function openPostCommunityItemModal({
     }
   });
 
+  function renderMediaState() {
+    if (previewUrl) {
+      picPreview.src = previewUrl;
+      picPreview.style.display = '';
+      mediaPlaceholder.style.display = 'none';
+      fileTile.style.display = 'none';
+      mediaBox.classList.add('has-media');
+      mediaBtnText.textContent = 'Change media';
+    } else if (chosenFile) {
+      picPreview.style.display = 'none';
+      picPreview.removeAttribute('src');
+      mediaPlaceholder.style.display = 'none';
+      fileEmoji.textContent = mediaEmoji(mediaTypeForFile(chosenFile));
+      fileName.textContent = chosenFile.name || 'file';
+      fileTile.style.display = '';
+      mediaBox.classList.add('has-media');
+      mediaBtnText.textContent = 'Change media';
+    } else {
+      picPreview.style.display = 'none';
+      picPreview.removeAttribute('src');
+      fileTile.style.display = 'none';
+      mediaPlaceholder.style.display = '';
+      mediaBox.classList.remove('has-media');
+      mediaBtnText.textContent = 'Upload media';
+    }
+  }
+
   picInput.addEventListener('change', () => {
-    chosenFile = picInput.files && picInput.files[0] ? picInput.files[0] : null;
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = chosenFile ? URL.createObjectURL(chosenFile) : null;
-    if (previewUrl) { picPreview.src = previewUrl; picPreview.style.display = ''; }
-    else picPreview.style.display = 'none';
+    const pickedFile = picInput.files && picInput.files[0] ? picInput.files[0] : null;
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
     pinnedDigest = null;
+    if (!pickedFile) {
+      chosenFile = null;
+      renderMediaState();
+      clearStatus();
+      return;
+    }
+    if (pickedFile.size === 0) {
+      picInput.value = '';
+      chosenFile = null;
+      renderMediaState();
+      setError('This file is empty. Choose another file.');
+      return;
+    }
+    if (!mediaAllowed(pickedFile)) {
+      picInput.value = '';
+      chosenFile = null;
+      renderMediaState();
+      setError('Choose an image, video, audio, PDF, or text file.');
+      return;
+    }
+    if (pickedFile.size > MAX_MEDIA_BYTES) {
+      picInput.value = '';
+      chosenFile = null;
+      renderMediaState();
+      setError('Media must be 25 MB or smaller.');
+      return;
+    }
+    chosenFile = pickedFile;
+    if (mediaTypeForFile(chosenFile).startsWith('image/')) {
+      previewUrl = URL.createObjectURL(chosenFile);
+    }
+    renderMediaState();
     clearStatus();
   });
   [nameInput, descInput, priceInput, supplyInput, shareInput].forEach((input) => {
@@ -817,8 +987,8 @@ export function openPostCommunityItemModal({
     const minSupply = rules.minimumTotalSupply;
     const maxSupply = rules.maximumTotalSupply;
     const maxShare = Number(rules.maximumSplitPercent || 0) / 1e7;
-    // Strict visual form order: Picture -> Name -> Price -> Supply -> Your share.
-    if (!chosenFile) { setError('Choose a picture.'); return; }
+    // Strict visual form order: Media -> Name -> Price -> Supply -> Your share.
+    if (!chosenFile) { setError('Choose media.'); return; }
     const itemName = nameInput.value.trim();
     if (!itemName) { setError('Name the item.'); return; }
     let parsedPrice;
@@ -879,17 +1049,19 @@ export function openPostCommunityItemModal({
 
       const metaKey = `${chosenFile.name}:${chosenFile.size}:${chosenFile.lastModified}:${itemName}:${descInput.value.trim()}`;
       if (!pinnedDigest || pinnedKey !== metaKey) {
-        setPending('Uploading the picture…');
-        const mediaUri = await pinFile(chosenFile, chosenFile.name || 'community-item');
-        const isImage = (chosenFile.type || '').startsWith('image/');
-        const metaUri = await pinJson({
+        setPending('Uploading media…');
+        const resolvedType = mediaTypeForFile(chosenFile);
+        const isImage = resolvedType.startsWith('image/');
+        const mediaUri = isImage
+          ? await pinFile(chosenFile, chosenFile.name || 'community-item')
+          : await pinMedia(chosenFile, chosenFile.name || 'community-item');
+        const metaUri = await pinJson(build721TierMetadata({
           name: itemName,
           description: descInput.value.trim() || undefined,
-          image: isImage ? mediaUri : undefined,
-          animation_url: isImage ? undefined : mediaUri,
-          mediaType: chosenFile.type || undefined,
+          mediaUri,
+          mediaType: resolvedType,
           categoryName: 'Community added',
-        }, `${itemName}-community-item`);
+        }), `${itemName}-community-item`);
         pinnedDigest = encodeIpfsUriToBytes32(metaUri);
         pinnedKey = metaKey;
       }
@@ -899,8 +1071,8 @@ export function openPostCommunityItemModal({
         await Promise.all(entries.map(async ({ target }) => {
           if (await readPostedTierId(clientForChain(target.chainId), target.chainId, target.hook, pinnedDigest)) {
             throw new Error(entries.length > 1
-              ? `This exact item is already in the shop on ${target.name}. Change its name or picture.`
-              : 'This exact item is already in the shop. Change its name or picture.');
+              ? `This exact item is already in the shop on ${target.name}. Change its name or media.`
+              : 'This exact item is already in the shop. Change its name or media.');
           }
         }));
       }
@@ -930,7 +1102,7 @@ export function openPostCommunityItemModal({
           throw new Error(`The shop on ${entry.target.name} changed its rules for community items. Review again.`);
         }
         if (await readPostedTierId(liveClient, entry.target.chainId, entry.target.hook, pinnedDigest)) {
-          throw new Error(`This exact item is already in the shop on ${entry.target.name}. Change its name or picture.`);
+          throw new Error(`This exact item is already in the shop on ${entry.target.name}. Change its name or media.`);
         }
         const liveQuote = await quotePost(liveClient, {
           chainId: entry.target.chainId,

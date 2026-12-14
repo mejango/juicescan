@@ -76,6 +76,19 @@ export async function pinFile(file, name) {
   return await readPinResponse(res);
 }
 
+// Pin non-image media (video, audio, PDF, text, or images over the image limit) via Center's /v1/pins/media.
+export async function pinMedia(file, name) {
+  var jwt = getPinataJwt();
+  var fname = (file && file.name) || name || 'upload';
+  if (file && file.size === 0) throw new Error('"' + fname + '" is empty (0 bytes). Choose the file again.');
+  if (!jwt) {
+    var centerForm = new FormData();
+    centerForm.append('file', file, fname);
+    return pinThroughCenter('media', { method: 'POST', body: centerForm });
+  }
+  return pinFile(file, name);
+}
+
 // Pin a JSON object. Returns a CIDv0 URI which can safely be reduced to the bytes32 digest used by
 // JB721TierConfig. Pinata's v3 endpoint stores a small upload as a raw CIDv1 block (`bafkrei…`). The 721 hook,
 // however, only stores the multihash digest and later reconstructs it as DAG-PB/CIDv0 (`Qm…`). Uploading plain
