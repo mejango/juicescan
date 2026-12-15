@@ -2217,11 +2217,16 @@ export function openCommunitySettingsModal({
         throw new Error('The selected shops have different owners. Update each owner’s chains separately.');
       }
       const grantRows = liveRows.filter((row) => !!row.grantReq);
+      // The owner's own wallet sends each chain's grant and settings together: one bundle, one network payment.
+      // A Safe and an operator keep the two separate runs, and an unfinished run resumes the way it was saved.
+      const combine = savedRows ? savedRows.combined === true
+        : grantRows.length > 0 && !isSafeConnected() && authorityAddr.toLowerCase() === account.toLowerCase();
       if (!savedRows) {
         try {
           localStorage.setItem(rowsKey, JSON.stringify({
             active: liveRows.map((row) => row.target.chainId),
             grants: grantRows.map((row) => row.target.chainId),
+            combined: combine,
           }));
         } catch (_) {}
       }
@@ -2237,10 +2242,6 @@ export function openCommunitySettingsModal({
         return `${prefix}${skipped}`;
       };
 
-      // The owner's own wallet sends each chain's grant and settings together: one bundle, one network payment.
-      // A Safe, an operator, and an earlier unfinished grant run keep the two separate runs.
-      const combine = grantRows.length > 0 && !pendingGrantScope && !isSafeConnected()
-        && authorityAddr.toLowerCase() === account.toLowerCase();
       const grantByChain = new Map();
       let reverifyGrant = null;
       if (grantRows.length) {
