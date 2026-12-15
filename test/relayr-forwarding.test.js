@@ -11,7 +11,9 @@ vi.mock('../src/component-base.js', () => ({
   switchChain: vi.fn(), getViewAs: () => null, VIEW_AS_TX_ERROR: 'View as is read-only.',
   waitForTrackedTransactionReceipt: vi.fn(), confirmTransactionModal: vi.fn(),
 }));
-import { buildForwardedTx, relayrSupportsForwarding } from '../src/relayr.js';
+import { batchForwardedTxs, buildForwardedTx, relayrPostBundle, relayrSignedProofOf, relayrSupportsForwarding, verifyRelayrQuotedRequests,
+  RELAYR_PAYMENT_ADDRESS, RELAYR_PAYMENT_SELECTOR, RELAYR_NATIVE_TOKEN } from '../src/relayr.js';
+import { verifyDestinationReceipts } from '../src/relayr-destination.js';
 
 const TARGET = '0x3333333333333333333333333333333333333333';
 const DATA = '0x12345678';
@@ -47,6 +49,65 @@ describe('Relayr preserves the original wallet identity', () => {
     const decoded = decodeFunctionData({ abi, data: tx.data });
     expect(decoded.functionName).toBe('execute');
     expect(decoded.args[0]).toMatchObject({ from: state.account, to: TARGET, data: DATA, value: 123n, gas: 700000n });
+  });
+
+  it('runs a chain\'s requests as one batch, signed at consecutive nonces, and proves each one\'s success', async () => {
+    const first = await buildForwardedTx(8453, state.account, TARGET, DATA, 400000n, 1n);
+    const second = await buildForwardedTx(8453, state.account, TARGET, '0x87654321', 400000n, 2n, undefined, undefined, null, 1);
+    const raw = { chain: 10, target: TARGET, data: DATA, value: '0' };
+    expect(state.wallet.signTypedData.mock.calls.map(([typed]) => typed.message.nonce)).toEqual([7n, 8n]);
+    const txs = batchForwardedTxs([first, raw, second]);
+    expect(txs).toHaveLength(2);
+    expect(txs[1]).toBe(raw);
+    expect(batchForwardedTxs([first, raw])).toEqual([first, raw]);
+    const abi = state.client.readContract.mock.calls.find(([request]) => request.functionName === 'nonces')[0].abi;
+    const decoded = decodeFunctionData({ abi, data: txs[0].data });
+    expect(decoded.functionName).toBe('executeBatch');
+    expect(decoded.args[0].map(request => request.data)).toEqual([DATA, '0x87654321']);
+    expect(decoded.args[1]).toBe('0x0000000000000000000000000000000000000000');
+    expect(txs[0]).toMatchObject({ chain: 8453, target: state.forwarder, value: '3' });
+    // The batch is reserved at its first request's nonce.
+    expect(relayrSignedProofOf(txs[0])).toMatchObject({ nonce: '7' });
+    // Signed out of order, the requests cannot run as a batch.
+    const stale = await buildForwardedTx(8453, state.account, TARGET, '0x99999999', 400000n, 0n, undefined, undefined, null, 5);
+    expect(() => batchForwardedTxs([first, stale])).toThrow(/consecutive nonces/);
+
+    const hash = '0x' + 'cd'.repeat(32), blockHash = '0x' + 'ef'.repeat(32);
+    const log = success => ({ address: state.forwarder, topics: ['0x842fb24a83793558587a3dab2be7674da4a51d09c5542d6dd354e5d0ea70813c'],
+      data: '0x' + '00'.repeat(63) + (success ? '01' : '00') });
+    const prove = logs => verifyDestinationReceipts(
+      [{ chain: 8453, requestHash: 'bound' }],
+      [{ request: txs[0] }],
+      () => ({
+        getTransaction: async () => ({ hash, to: state.forwarder, input: txs[0].data, value: 3n, blockNumber: 5n, blockHash }),
+        getTransactionReceipt: async () => ({ status: 'success', transactionHash: hash, blockNumber: 5n, blockHash, logs }),
+        getBlock: async () => ({ number: 5n, hash: blockHash }),
+      }),
+      { relayrRequestFingerprint: () => 'bound', relayrDestinationHash: () => hash, sanitizedRelayrSafeExecution: () => null },
+    );
+    await expect(prove([log(true), log(true)])).resolves.toBe(true);
+    await expect(prove([log(true), log(false)])).rejects.toThrow(/inside the relayed batch failed/);
+    await expect(prove([log(true)])).rejects.toThrow(/inside the relayed batch failed/);
+
+    // Before payment, each call of the batch is read from simulated logs; a node that cannot report them is refused.
+    const id = '01234567-89ab-cdef-0123-456789abcdef', due = Math.floor(Date.now() / 1000) + 3600;
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ bundle_uuid: id, tx_uuids: ['11234567-89ab-cdef-0123-456789abcdef'], payment_info: [{
+      chain: 8453, target: RELAYR_PAYMENT_ADDRESS, token: RELAYR_NATIVE_TOKEN, amount: '123', payment_deadline: String(due),
+      calldata: RELAYR_PAYMENT_SELECTOR + id.replace(/-/g, '').padEnd(64, '0') + BigInt(due).toString(16).padStart(64, '0') }] }) })));
+    state.client.getBlock = vi.fn(async () => ({ number: 5n, timestamp: BigInt(Math.floor(Date.now() / 1000)) }));
+    const quoted = await relayrPostBundle([txs[0]], { scope: 'batch-preflight', account: state.account });
+    let simulated = [log(true), log(true)];
+    state.client.request = vi.fn(async ({ method }) => {
+      if (method === 'eth_call') return '0x';
+      if (!simulated) throw new Error('the method eth_simulateV1 does not exist');
+      return [{ calls: [{ status: '0x1', logs: simulated }] }];
+    });
+    await expect(verifyRelayrQuotedRequests(quoted.bundle_uuid, state.account)).resolves.toBeUndefined();
+    simulated = [log(true), log(false)];
+    await expect(verifyRelayrQuotedRequests(quoted.bundle_uuid, state.account)).rejects.toThrow(/One of the relayed calls would fail/);
+    simulated = null;
+    await expect(verifyRelayrQuotedRequests(quoted.bundle_uuid, state.account)).rejects.toThrow(/cannot be checked together/);
+    vi.unstubAllGlobals();
   });
 
   it('caps the signed forwarder request at the reviewed schedule deadline', async () => {

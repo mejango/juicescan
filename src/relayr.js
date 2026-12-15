@@ -224,6 +224,9 @@ var FORWARDER_ABI = [
       { name: 'gas', type: 'uint256' }, { name: 'deadline', type: 'uint48' },
       { name: 'data', type: 'bytes' }, { name: 'signature', type: 'bytes' } ] }] },
 ];
+FORWARDER_ABI.push({ type: 'function', name: 'executeBatch', stateMutability: 'payable', outputs: [], inputs: [
+  { name: 'requests', type: 'tuple[]', components: FORWARDER_ABI[2].inputs[0].components },
+  { name: 'refundReceiver', type: 'address' }] });
 var TRUSTED_FORWARDER_ABI = [{ type: 'function', name: 'isTrustedForwarder', stateMutability: 'view',
   inputs: [{ name: 'forwarder', type: 'address' }], outputs: [{ type: 'bool' }] }];
 
@@ -243,7 +246,8 @@ export async function relayrSupportsForwarding(chainId, target) {
 // `execute`, so it appears as the bundle tx's `value` and Relayr's quote covers it.
 // `locks` are the caller's run locks (a plan's lock): the signature prompt opens only while they are held.
 // expectedNonce: sign only at this forwarder nonce (a replacement for an earlier request at the same nonce).
-export async function buildForwardedTx(chainId, from, to, data, gasHint, value, executionDeadline, locks, expectedNonce) {
+// offset: how many of this run's requests on the chain are signed before this one. It takes the nonce that many after the live one.
+export async function buildForwardedTx(chainId, from, to, data, gasHint, value, executionDeadline, locks, expectedNonce, offset) {
   assertShopCallPolicy(data, to);
   if (getViewAs()) throw new Error(VIEW_AS_TX_ERROR);
   if (!relayrSupportsChain(chainId)) throw new Error('Relayr does not support this destination chain. Use a direct wallet transaction.');
@@ -280,7 +284,7 @@ export async function buildForwardedTx(chainId, from, to, data, gasHint, value, 
       || String(domTuple[4]).toLowerCase() !== forwarder.toLowerCase()
       || !Array.isArray(domTuple[6]) || domTuple[6].length) throw new Error('The forwarder domain does not match this chain and deployment.');
   var domainName = domTuple[1], domainVersion = domTuple[2];
-  var nonce = await pub.readContract({ address: forwarder, abi: FORWARDER_ABI, functionName: 'nonces', args: [from] });
+  var nonce = BigInt(await pub.readContract({ address: forwarder, abi: FORWARDER_ABI, functionName: 'nonces', args: [from] })) + BigInt(offset || 0);
   if (expectedNonce != null && BigInt(nonce) !== BigInt(expectedNonce)) throw new Error('The earlier request on ' + chainNameFor(chainId) + ' may have run. Nothing was signed; check that chain first.');
 
   var deadline = Math.floor(Date.now() / 1000) + 47 * 3600; // uint48 seconds (< 48h Relayr max)
@@ -358,6 +362,35 @@ export function relayrSignedProofOf(entry) {
   var proof = RELAYR_SIGNED_FORWARD_REQUESTS.get(requestHash);
   return proof ? { requestHash: requestHash, nonce: proof.nonce, deadline: proof.deadline } : null;
 }
+// One entry per chain: a chain's signed `execute` entries become one `executeBatch` that runs them in order in one
+// transaction. It refunds no one, so a request that is not valid reverts them all. A call that fails inside it does
+// not revert the batch: its receipt is proven from each request's own success log (see relayr-destination.js).
+export function batchForwardedTxs(txs) {
+  var out = [], groups = new Map();
+  txs.forEach(function (tx) {
+    var forwarder = getAddress('ERC2771Forwarder', tx.chain);
+    var request = forwarder && String(tx.target).toLowerCase() === forwarder.toLowerCase() ? decodeForwardedRequest(tx.data) : null;
+    var group = request && groups.get(tx.chain);
+    if (group) return group.push({ tx: tx, request: request });
+    if (request) groups.set(tx.chain, [{ tx: tx, request: request }]);
+    out.push(tx);
+  });
+  return out.map(function (tx) {
+    var group = groups.get(tx.chain);
+    if (!group || group[0].tx !== tx || group.length < 2) return tx;
+    var proofs = group.map(function (item) { return RELAYR_SIGNED_FORWARD_REQUESTS.get(relayrRequestFingerprint(Object.assign({}, item.tx, { virtual_nonce: 0 }))); });
+    if (proofs.some(function (proof, index) { return !proof || BigInt(proof.nonce) !== BigInt(proofs[0].nonce) + BigInt(index); })) {
+      throw new Error('These same-chain requests were not signed at consecutive nonces. Review the action again.');
+    }
+    var entry = { chain: tx.chain, target: tx.target,
+      data: encodeFunctionData({ abi: FORWARDER_ABI, functionName: 'executeBatch', args: [group.map(function (item) { return item.request; }), '0x0000000000000000000000000000000000000000'] }),
+      value: group.reduce(function (total, item) { return total + BigInt(item.tx.value || 0); }, 0n).toString() };
+    // The batch is reserved at its first request's nonce and lives until its earliest deadline.
+    RELAYR_SIGNED_FORWARD_REQUESTS.set(relayrRequestFingerprint(Object.assign({}, entry, { virtual_nonce: 0 })), Object.assign({}, proofs[0], {
+      deadline: String(Math.min.apply(Math, proofs.map(function (proof) { return Number(proof.deadline); }))) }));
+    return entry;
+  });
+}
 export function decodeForwardedRequest(data) {
   try { var decoded = decodeFunctionData({ abi: FORWARDER_ABI, data: data }); return decoded.functionName === 'execute' ? decoded.args[0] : null; }
   catch (_) { return null; }
@@ -406,7 +439,7 @@ async function reserveForwardedPublication(proofs, locks, replacing) {
   var rows = readNonceReservations(), seen = new Set(), displaced = [];
   for (var proof of proofs) {
     var key = nonceReservationKey(proof);
-    if (seen.has(key)) throw new Error('This Relayr bundle repeats a signed forwarder nonce. Use separate confirmed rounds for same-chain calls.');
+    if (seen.has(key)) throw new Error('This Relayr bundle repeats a signed forwarder nonce. Review the action again.');
     seen.add(key);
     var client = createPublicClientForChain(proof.chain);
     var state;
@@ -678,6 +711,24 @@ export async function verifyRelayrQuotedRequests(bundleUuid, account) {
         || (forwarder && String(request.target).toLowerCase() === forwarder.toLowerCase() && result !== '0x')
         || (proof && proof.kind === 'safe-exec' && result !== '0x' + '0'.repeat(63) + '1')) {
       throw new Error('The exact quoted transaction returned an unexpected simulation result on ' + chainNameFor(request.chain) + '. No payment was sent.');
+    }
+    // A batch runs through a failing call without reverting: only its simulated logs prove each call.
+    if (forwarder && String(request.target).toLowerCase() === forwarder.toLowerCase() && String(request.data).startsWith('0xccf96b4a')) {
+      var block = { calls: [{ from: account, to: request.target, data: request.data, value: params[0].value }] };
+      if (params[2]) block.stateOverrides = params[2];
+      var ran;
+      try {
+        var simulated = await createPublicClientForChain(request.chain).request({ method: 'eth_simulateV1', params: [{ blockStateCalls: [block] }, 'latest'] });
+        ran = simulated[0].calls[0].logs.filter(function (log) {
+          return String(log.address).toLowerCase() === forwarder.toLowerCase()
+            && log.topics[0] === '0x842fb24a83793558587a3dab2be7674da4a51d09c5542d6dd354e5d0ea70813c';
+        });
+      } catch (_) {
+        throw new Error('These calls cannot be checked together on ' + chainNameFor(request.chain) + ' right now. No payment was sent. Try again in a moment.');
+      }
+      if (BigInt(ran.length) !== BigInt('0x' + String(request.data).slice(138, 202)) || !ran.every(function (log) { return /1$/.test(log.data); })) {
+        throw new Error('One of the relayed calls would fail on ' + chainNameFor(request.chain) + '. No payment was sent. Review the action again.');
+      }
     }
   }));
 }

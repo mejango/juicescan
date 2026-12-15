@@ -2037,8 +2037,12 @@ export function openCommunitySettingsModal({
     saveBtn.disabled = true; cancelBtn.disabled = true; offBtn.disabled = true;
     refreshSettingsUi();
     try {
-      // Single active chain keeps the existing single-chain reviewed flow.
-      if (!savedRows && activeTargets.length === 1 && activeTargets[0].chainId === chainId) {
+      // One call on the active chain keeps the single-chain reviewed flow. A wallet that also has to grant
+      // Croptop access goes below: both calls run as one relayed bundle with one network payment.
+      const ownStatus = activeTargets[0].status || {};
+      const twoCallWallet = turnOn && !isSafeConnected() && !ownStatus.publisherAllowed
+        && String(ownStatus.owner || '').toLowerCase() === account.toLowerCase();
+      if (!savedRows && !twoCallWallet && activeTargets.length === 1 && activeTargets[0].chainId === chainId) {
         await assertActiveShop(currentTarget);
         const live = await readCommunityStatus(client(), { chainId, projectId, hook: shop.hook, viewer: account });
         const needGrant = turnOn && !live.publisherAllowed;
@@ -2233,8 +2237,13 @@ export function openCommunitySettingsModal({
         return `${prefix}${skipped}`;
       };
 
+      // The owner's own wallet sends each chain's grant and settings together: one bundle, one network payment.
+      // A Safe, an operator, and an earlier unfinished grant run keep the two separate runs.
+      const combine = grantRows.length > 0 && !pendingGrantScope && !isSafeConnected()
+        && authorityAddr.toLowerCase() === account.toLowerCase();
+      const grantByChain = new Map();
+      let reverifyGrant = null;
       if (grantRows.length) {
-        const grantByChain = new Map();
         const grantRowsByChain = new Map();
         grantRows.forEach(({ target, live, grantReq }) => {
           grantRowsByChain.set(target.chainId, { target, live, grantReq });
@@ -2249,7 +2258,7 @@ export function openCommunitySettingsModal({
             step: `Let Croptop add items on ${target.name}`,
           });
         });
-        const reverifyGrant = async (targetCid) => {
+        reverifyGrant = async (targetCid) => {
           const liveAccount = getAccount();
           if (!liveAccount || liveAccount.toLowerCase() !== account.toLowerCase()) {
             throw new Error('The connected wallet changed. Review again.');
@@ -2270,12 +2279,13 @@ export function openCommunitySettingsModal({
             if (freshStatus.owner.toLowerCase() !== live.owner.toLowerCase()) {
               throw new Error(`The shop on ${target.name} changed owners. Review again.`);
             }
-            if (BigInt(liveBitmap) !== grantReq.expectedBitmap) {
+            // Sent with its settings call, the grant has landed by the time that call is checked.
+            if (!(combine && freshStatus.publisherAllowed) && BigInt(liveBitmap) !== grantReq.expectedBitmap) {
               throw new Error(`Croptop permissions changed on ${target.name} while reviewing. Review again.`);
             }
           }));
         };
-        const grantRes = await runAuth(
+        const grantRes = combine ? { relayr: true } : await runAuth(
           project,
           grantRows.map(({ target }) => ({ id: target.chainId, name: target.name })),
           authorityAddr,
@@ -2368,7 +2378,7 @@ export function openCommunitySettingsModal({
           if (freshStatus.minimumTotalSupply !== live.minimumTotalSupply || freshStatus.maximumTotalSupply !== live.maximumTotalSupply) {
             throw new Error(`The shop supply rules changed on ${target.name}. Review again.`);
           }
-          if (turnOn && !freshStatus.publisherAllowed) {
+          if (turnOn && !freshStatus.publisherAllowed && !(combine && grantByChain.has(target.chainId))) {
             throw new Error(`Croptop does not have permission on ${target.name}. Review again.`);
           }
         }));
@@ -2378,16 +2388,17 @@ export function openCommunitySettingsModal({
         project,
         liveRows.map(({ target }) => ({ id: target.chainId, name: target.name })),
         authorityAddr,
-        (cid) => criteriaByChain.get(Number(cid)),
+        (cid) => (combine && grantByChain.has(Number(cid))
+          ? [grantByChain.get(Number(cid)), criteriaByChain.get(Number(cid))]
+          : criteriaByChain.get(Number(cid))),
         {
           label: turnOn ? 'Open community items' : 'Close community items',
           title: turnOn ? 'Turn on community items' : 'Turn off community items',
           gas: 300_000n,
-          permissionId: 24n,
+          permissionId: combine ? 1n : 24n,
           pendingScope: `${runBase}${criteriaSuffix}`,
-          steps: totalSteps,
-          stepIndex: totalSteps.length - 1,
-          reverify: reverifyCriteria,
+          ...(combine ? {} : { steps: totalSteps, stepIndex: totalSteps.length - 1 }),
+          reverify: combine ? async (cid) => { await reverifyGrant(cid); await reverifyCriteria(cid); } : reverifyCriteria,
           summary: {
             action: turnOn ? 'Open community items' : 'Close community items',
             rows: turnOn

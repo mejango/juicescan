@@ -41,7 +41,7 @@ import { PAY_QUOTE_FAILED_MESSAGE, V4_QUOTER_BY_CHAIN, poolKeyOfAbi, uniswapV4Po
 import { bendystrawQuery, setBendystrawNetwork } from './bendystraw-client.js';
 import { idMapFromGroup, readSuckerPairsOf, resolveSuckerGroup } from './sucker-group.js';
 import { encodeCalldata, cashOutTaxValue, omnichainTokenSalt, legacyTokenSalt, matchingTokenSalt, TOKEN_SAME_ADDRESS_NOTE, contractReverted, amountErrorText } from './encoding.js';
-import { buildForwardedTx, relayrSupportsChain, relayrSupportsChains, relayrSupportsForwarding, relayrPostBundle, relayrRequestFingerprint, relayrResumeQuotedBundle, relayrPendingRecordExists, restoreUnsentRelayrPayment, requireUnpaidRelayrSession, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifiedRelayrCount, relayrErrorIsUncertain, relayrDestinationHash, verifyRelayrDestinationRecords, bindRelayrSafeExecutions, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from './relayr.js';
+import { buildForwardedTx, batchForwardedTxs, relayrSupportsChain, relayrSupportsChains, relayrSupportsForwarding, relayrPostBundle, relayrRequestFingerprint, relayrResumeQuotedBundle, relayrPendingRecordExists, restoreUnsentRelayrPayment, requireUnpaidRelayrSession, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifiedRelayrCount, relayrErrorIsUncertain, relayrDestinationHash, verifyRelayrDestinationRecords, bindRelayrSafeExecutions, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from './relayr.js';
 import { generationAddresses, generationNames, getABI } from './abi-registry.js';
 import { resolveBuybackHook, cashOutCountAfterRevnetFee } from './project-hooks.js';
 import { chooseRelayrPayment, relayrReceiptStateLabel, renderRelayrReceiptInto } from './relayr-ui.js';
@@ -13441,16 +13441,17 @@ function rowValueText(v) {
   return String(v);
 }
 
-export function shouldUseRelayrForChains(chains) {
-  if (!Array.isArray(chains) || chains.length < 2) return false;
+// Relayr takes a multi-part change: more than one chain, or more than one call (`parts`) on one chain.
+export function shouldUseRelayrForChains(chains, parts) {
+  if (!Array.isArray(chains) || (chains.length < 2 && !(parts > 1))) return false;
   return relayrSupportsChains(chains.map(function (chain) {
     return Number(chain && typeof chain === 'object' ? chain.id : chain);
   }));
 }
 
-// Shared dispatcher: submit a one-chain EOA call directly on that chain. Relayr is reserved for a
-// genuine multichain change: sign one ERC-2771 call per chain, quote the bundle, take one payment,
-// and poll it to completion.
+// Shared dispatcher: submit a single EOA call directly on its chain. Relayr takes every multi-part change:
+// sign one ERC-2771 request per call, quote the bundle, take one payment, and poll it to completion.
+// Several calls on one chain run in order inside that chain's one entry (batchForwardedTxs).
 // buildCall(chainId) -> { to, data }. Once payment confirms, `onSession` receives the durable receipt callers
 // can use to resume polling the SAME bundle. A post-payment error carries that receipt as `.relayrSession` so
 // callers never have to guess whether it is safe to create a second bundle.
@@ -13513,7 +13514,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
       });
     }
   }
-  var useRelayr = !confirmOpts.forceDirect && !hasDirectBatch(confirmOpts.pendingScope, account, calls) && shouldUseRelayrForChains(chains);
+  var useRelayr = !confirmOpts.forceDirect && !hasDirectBatch(confirmOpts.pendingScope, account, calls) && shouldUseRelayrForChains(chains, calls.length);
   if (useRelayr) {
     var trustedTargets = await Promise.all(calls.map(function (call) { return relayrSupportsForwarding(call.cid, call.to); }));
     useRelayr = trustedTargets.every(function (trusted) { return trusted; });
@@ -13651,12 +13652,15 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
       assertScheduleFresh(calls[j].scheduleValidUntil);
       if (sequence) sequence.setActive(j, false);
       setStatus('Signature ' + (j + 1) + ' of ' + calls.length + ': ' + signatureSteps[j] + '.', 'pending');
-      txs.push(await buildForwardedTx(calls[j].cid, account, calls[j].to, calls[j].data, gas || 400000n, calls[j].value || 0n, calls[j].scheduleValidUntil, confirmOpts.locks));
+      txs.push(await buildForwardedTx(calls[j].cid, account, calls[j].to, calls[j].data, gas || 400000n, calls[j].value || 0n, calls[j].scheduleValidUntil, confirmOpts.locks, null,
+        calls.slice(0, j).filter(function (call) { return call.cid === calls[j].cid; }).length));
     }
   } finally {
     if (sequence) sequence.node.remove();
   }
-  setStatus('Signed ' + txs.length + ' of ' + calls.length + ' requests. Requesting the Relayr quote…', 'pending');
+  var signedCount = txs.length;
+  txs = batchForwardedTxs(txs);
+  setStatus('Signed ' + signedCount + ' of ' + calls.length + ' requests. Requesting the Relayr quote…', 'pending');
   if (confirmOpts.reverify) await confirmOpts.reverify();
   var scheduleLimits = calls.map(function (call) { return call.scheduleValidUntil; }).filter(function (limit) { return limit != null; });
   var scheduleLimit = scheduleLimits.length ? Math.min.apply(Math, scheduleLimits) : null;
@@ -13669,7 +13673,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
     account: account,
     paymentHash: null,
     paymentState: 'quoted',
-    expectedCount: calls.length,
+    expectedCount: txs.length,
     scheduleValidUntil: scheduleLimit, rulesetCountByChain: rulesetCounts, rulesetParentByChain: rulesetParents,
     expectedTransactions: bundle.expected_transactions,
     chains: calls.map(function (call) { return { id: call.cid, name: call.name }; }),

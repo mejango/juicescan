@@ -101,17 +101,12 @@ describe('Discover routing after testnet Relayr enablement', () => {
     expect(buildForwardedTx).not.toHaveBeenCalled(); expect(relayrPostBundle).not.toHaveBeenCalled();
   });
 
-  it('sends an ordered array of calls for one chain sequentially with per-step labels, never through Relayr', async () => {
-    runtime.wallet = { getChainId: vi.fn(async () => 84532), sendTransaction: vi.fn(async ({ data }) => (data === '0x12345678' ? A : B)) };
+  it('relays an ordered array of calls for one chain, each signed one nonce after the last', async () => {
     const batch = [{ to: TARGET, data: '0x12345678', step: 'Set buyback hook' }, { to: TARGET, data: '0x87654321', step: 'Set router terminal' }];
-    const result = await runRelayrAcrossChains([CHAINS[0]], ACCOUNT, () => batch, 500000n, vi.fn(), { pendingScope: 'batch-scope' });
-    expect(result).toMatchObject({ direct: true, expectedCount: 2 });
-    expect(runtime.wallet.sendTransaction.mock.calls.map(call => call[0].data)).toEqual(['0x12345678', '0x87654321']);
-    expect(confirmTransactionModal.mock.calls.map(call => [call[1].steps, call[1].stepIndex])).toEqual([
-      [['Set buyback hook on Base Sepolia', 'Set router terminal on Base Sepolia'], 0],
-      [['Set buyback hook on Base Sepolia', 'Set router terminal on Base Sepolia'], 1],
-    ]);
-    expect(buildForwardedTx).not.toHaveBeenCalled(); expect(relayrPostBundle).not.toHaveBeenCalled();
+    await expect(runRelayrAcrossChains([CHAINS[0]], ACCOUNT, () => batch, 500000n, vi.fn(), { pendingScope: 'batch-scope' }))
+      .rejects.toThrow('Reached the Relayr quote boundary');
+    expect(buildForwardedTx.mock.calls.map(call => [call[3], call[9]])).toEqual([['0x12345678', 0], ['0x87654321', 1]]);
+    expect(runtime.wallet.sendTransaction).not.toHaveBeenCalled();
   });
 
   it('keeps qualified retries direct across chains and bounds their larger gas allowance after review', async () => {

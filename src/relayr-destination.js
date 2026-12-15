@@ -45,6 +45,19 @@ export async function verifyDestinationReceipts(expectedTransactions, records, c
     if (!block || block.number !== receipt.blockNumber || String(block.hash).toLowerCase() !== receipt.blockHash.toLowerCase()) {
       throw new Error('The Relayr destination receipt is no longer on the canonical chain.');
     }
+    // A forwarder batch (executeBatch) does not revert when one of its calls fails: every request must have logged
+    // ExecutedForwardRequest(signer, nonce, success = true).
+    var input = String(request.data || '').toLowerCase();
+    if (input.slice(0, 10) === '0xccf96b4a') {
+      var ran = (receipt.logs || []).filter(function (log) {
+        return String(log.address).toLowerCase() === String(request.target).toLowerCase()
+          && String(log.topics && log.topics[0]).toLowerCase() === '0x842fb24a83793558587a3dab2be7674da4a51d09c5542d6dd354e5d0ea70813c';
+      });
+      if (ran.length !== Number(BigInt('0x' + input.slice(138, 202)))
+          || ran.some(function (log) { return !/1$/.test(String(log.data)); })) {
+        throw new Error('A call inside the relayed batch failed on chain ' + request.chain + '.');
+      }
+    }
     var safeProof = sanitizedRelayrSafeExecution(binding.result);
     if (binding.result && !safeProof) throw new Error('The saved Relayr Safe execution proof is malformed.');
     if (safeProof) {
