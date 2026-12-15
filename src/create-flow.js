@@ -1667,7 +1667,7 @@ export function renderStages(state, render, opts) {
     // Issuance cut only makes sense for a cycling ruleset — opt-in here, applied to the cycling stage.
     if (state.afterMode === 'cycle') {
       var cyStage = state.stages[0];
-      wrap.appendChild(toggleRow('Issuance cuts per cycle', dz('The issuance rate drops by a set amount at the end of each cycle.', 'The issuance rate stays the same each cycle.'), !!cyStage.issuanceCutOn, function (v) {
+      wrap.appendChild(toggleRow('Issuance cut', dz('The issuance rate drops by a set amount at the end of each cycle.', 'The issuance rate stays the same each cycle.'), !!cyStage.issuanceCutOn, function (v) {
         cyStage.issuanceCutOn = v; if (!v) cyStage.weightCutPercent = 0; render();
       }));
       if (cyStage.issuanceCutOn) {
@@ -1689,7 +1689,7 @@ export function renderStages(state, render, opts) {
   if (deadlineApplies(state)) {
     var cur = (state.stages[0] && state.stages[0].deadline) || '3days';
     var dField = el('div', 'create-field'); dField.style.marginTop = '22px';
-    var dLab = el('label', 'create-label'); dLab.textContent = 'Ruleset approval condition'; dField.appendChild(dLab);
+    var dLab = el('label', 'create-label'); dLab.textContent = 'Rule change deadline'; dField.appendChild(dLab);
     dField.appendChild(infoNote('The condition a queued ruleset change must satisfy before it takes effect, giving token holders time to review changes.'));
     // Dropdown sits tight to its text; when Custom is picked the address field sits inline beside it.
     var dRow = el('div', 'create-approval-row');
@@ -2140,7 +2140,7 @@ function stageSummaryRaw(stage, idx, state) {
     parts.push(idx === 0 ? ((stage.scheduleOn && stage.schedule) ? 'Starts at a set time' : 'Starts at launch') : startLabel(stage, idx));
   }
   parts.push(stage.durationCustom && customDurationResult(stage).issue ? 'duration needs a valid value'
-    : !stage.durationSeconds ? 'lasts until changed by owner'
+    : !stage.durationSeconds ? 'flexible, lasts until changed by the owner'
     : (stage.durationSeconds === FOREVER_SECONDS ? 'lasts forever' : 'lasts ' + secondsLabel(stage.durationSeconds)));
 
   // Issuance — weight, reserved split, issuance cut.
@@ -2194,12 +2194,12 @@ function stageSummaryRaw(stage, idx, state) {
   }
 
   // Noteworthy flags.
-  if (stage.allowOwnerMinting) parts.push('project owner can mint tokens');
-  if (stage.pauseTransfers) parts.push('token credit transfers paused');
+  if (stage.allowOwnerMinting) parts.push('owner can create tokens without payment');
+  if (stage.pauseTransfers) parts.push('credit transfers paused');
   if (stage.pause721Transfers) parts.push('eligible shop item transfers paused');
   if (stage.pausePay) parts.push('payments paused');
   if (stage.holdFees) parts.push('fees held');
-  if (stage.allowTerminalMigration) parts.push('terminal migration allowed');
+  if (stage.allowTerminalMigration) parts.push('owner can migrate payment terminals');
   // Edit deadline is shown in its own "Edit deadline" section below the card — not a ruleset bullet.
 
   return parts;
@@ -3060,11 +3060,11 @@ function tokenSection(stage, render, state, stageIdx) {
 
   // Token options apply whether or not THIS stage issues tokens (tokens can exist from prior stages or
   // owner mints) — always shown, each in its own container like the issuance section.
-  wrap.appendChild(toggleRow('Give project owner privileged access to tokens', dz('The project owner can mint any amount of project tokens without paying.', 'The project owner can’t mint tokens without paying.'), t.allowOwnerMinting, function (v) { t.allowOwnerMinting = v; }));
+  wrap.appendChild(toggleRow('Owner can create tokens without payment', dz('The project owner can mint any amount of project tokens without paying.', 'The project owner can’t mint tokens without paying.'), t.allowOwnerMinting, function (v) { t.allowOwnerMinting = v; }));
   var transferCopy = t.tokenMode === 'custom'
     ? 'Internal project credits can be transferred until they are claimed as ERC-20 tokens.'
     : 'This stage issues no credits. Existing credits from earlier stages can still be transferred.';
-  wrap.appendChild(toggleRow('Pause internal credit transfers', dz('Existing internal credits can’t be transferred. Claimed ERC-20 tokens remain transferable.', transferCopy), t.pauseTransfers, function (v) { t.pauseTransfers = v; }));
+  wrap.appendChild(toggleRow('Pause credit transfers', dz('Existing internal credits can’t be transferred. Claimed ERC-20 tokens remain transferable.', transferCopy), t.pauseTransfers, function (v) { t.pauseTransfers = v; }));
   var itemTransferOff = state.projectType === 'revnet'
     ? 'Eligible items remain transferable during this precommitted stage.'
     : 'Eligible items remain transferable during this ruleset.';
@@ -3468,12 +3468,12 @@ function otherRulesSection(stage, render) {
   var warn = el('div', 'create-warn-zone');
   var wh = el('div', 'create-warn-zone-head'); wh.textContent = 'Owner powers';
   warn.appendChild(wh);
-  warn.appendChild(toggleRow('Allow setting payment terminals', dz('The owner can add or remove contracts that accept payments, called terminals. This can change where funds go.', 'Payment terminals are fixed for this ruleset.'), stage.allowSetTerminals, function (v) { stage.allowSetTerminals = v; }));
-  warn.appendChild(toggleRow('Allow setting controller', dz('The owner can replace the contract that manages rules and tokens, called the controller. This can change the project’s rules.', 'The controller is fixed for this ruleset.'), stage.allowSetController, function (v) { stage.allowSetController = v; }));
-  warn.appendChild(toggleRow('Allow terminal migration', dz('The owner can move funds to another payment contract. This can upgrade the project or change who handles its funds.', 'Terminal migration is disabled.'), stage.allowTerminalMigration, function (v) { stage.allowTerminalMigration = v; }));
-  warn.appendChild(toggleRow('Allow setting a custom token', dz('The project owner can use their own ERC-20 as the project’s token, if it has none yet.', 'The project owner can’t set a custom token.'), stage.allowSetCustomToken, function (v) { stage.allowSetCustomToken = v; }));
-  warn.appendChild(toggleRow('Allow adding accounting tokens', dz('The owner can add tokens for the project to accept and hold.', 'The tokens the project accepts are fixed for these rules.'), stage.allowAddAccountingContext, function (v) { stage.allowAddAccountingContext = v; }));
-  warn.appendChild(toggleRow('Allow adding price feeds', dz('The owner can add sources of exchange rates, called price feeds, for currency conversions.', 'Price feeds can’t be added during this ruleset.'), stage.allowAddPriceFeed, function (v) { stage.allowAddPriceFeed = v; }));
+  warn.appendChild(toggleRow('Change payment terminals', dz('The owner can add or remove contracts that accept payments, called terminals. This can change where funds go.', 'Payment terminals are fixed for this ruleset.'), stage.allowSetTerminals, function (v) { stage.allowSetTerminals = v; }));
+  warn.appendChild(toggleRow('Change controller', dz('The owner can replace the contract that manages rules and tokens, called the controller. This can change the project’s rules.', 'The controller is fixed for this ruleset.'), stage.allowSetController, function (v) { stage.allowSetController = v; }));
+  warn.appendChild(toggleRow('Migrate payment terminals', dz('The owner can move funds to another payment contract. This can upgrade the project or change who handles its funds.', 'Terminal migration is disabled.'), stage.allowTerminalMigration, function (v) { stage.allowTerminalMigration = v; }));
+  warn.appendChild(toggleRow('Set a custom token', dz('The project owner can use their own ERC-20 as the project’s token, if it has none yet.', 'The project owner can’t set a custom token.'), stage.allowSetCustomToken, function (v) { stage.allowSetCustomToken = v; }));
+  warn.appendChild(toggleRow('Accept more tokens', dz('The owner can add tokens for the project to accept and hold.', 'The tokens the project accepts are fixed for these rules.'), stage.allowAddAccountingContext, function (v) { stage.allowAddAccountingContext = v; }));
+  warn.appendChild(toggleRow('Add price feeds', dz('The owner can add sources of exchange rates, called price feeds, for currency conversions.', 'Price feeds can’t be added during this ruleset.'), stage.allowAddPriceFeed, function (v) { stage.allowAddPriceFeed = v; }));
   c.appendChild(warn);
   return c;
 }
@@ -3723,7 +3723,7 @@ function renderDeploy(state, render) {
         });
       }); directNote.appendChild(releaseDirect);
     }
-    var resumeDirect = el('button', 'create-btn primary'); resumeDirect.textContent = state.deploying ? 'Checking launch…' : 'Resume saved launch'; resumeDirect.disabled = state.deploying;
+    var resumeDirect = el('button', 'create-btn primary'); resumeDirect.textContent = state.deploying ? 'Checking launch…' : 'Resume'; resumeDirect.disabled = state.deploying;
     resumeDirect.addEventListener('click', function () { deploy(state, render); }); directNote.appendChild(resumeDirect);
     if (savedDirect.plans.every(function (plan) { return plan.status === 'ready' && !plan.hash && !(plan.failedHashes || []).length; })) {
       var discardDirect = el('button', 'create-btn ghost'); discardDirect.textContent = 'Discard unsubmitted launch'; discardDirect.disabled = state.deploying;
@@ -3811,7 +3811,7 @@ function renderDeploy(state, render) {
   if (needCustomToken) wrap.appendChild(warnNote('Your custom accounting token isn’t verified on every selected chain yet, fix it on the Flavor step (same address, symbol, and decimals on each chain).'));
   if (recipBad) wrap.appendChild(warnNote(capitalize(recipBad) + ' Fix or remove it before deploying. A split with no recipient pays whoever sends the distribution: to mean that, choose “' + CALLER_RECIPIENT_LABEL + '”.'));
   if (totalBad) wrap.appendChild(warnNote(capitalize(totalBad) + ' Reduce a share on the ' + (isRev ? 'Stages' : 'Rulesets') + ' step (anything not allocated already goes to the ' + remainderOwner(state) + ').'));
-  if (approvalBad) wrap.appendChild(warnNote(approvalBad + ' Without it the approval condition silently becomes “none” (no review window for edits).'));
+  if (approvalBad) wrap.appendChild(warnNote(approvalBad + ' Without it the rule change deadline silently becomes “None” (no review window for edits).'));
   if (deadlineBad) wrap.appendChild(warnNote(deadlineBad));
   if (lpBad) wrap.appendChild(warnNote(lpBad));
   if (mediaBad) wrap.appendChild(warnNote(mediaBad));
@@ -3822,7 +3822,7 @@ function renderDeploy(state, render) {
   if (feeds.status === 'bad') {
     feeds.issues.forEach(function (issue) { wrap.appendChild(warnNote(issue)); });
     var feedRetry = el('button', 'create-io-btn');
-    feedRetry.type = 'button'; feedRetry.textContent = 'Retry';
+    feedRetry.type = 'button'; feedRetry.textContent = 'Try again';
     feedRetry.addEventListener('click', function () { resetLaunchFeedGate(); render(); });
     wrap.appendChild(feedRetry);
   }
@@ -3846,7 +3846,7 @@ function approvalIssue(state) {
   var def = pickResolved(state.approvalAddress, { resolvedAddress: state.approvalAddressResolved, resolvedFor: state.approvalAddressResolvedFor });
   var bad = (state.chainIds || []).filter(function (cid) { return !isAddr(chainAddr(state, cid, 'approval', def)); });
   if (!bad.length) return null;
-  return 'The custom ruleset approval condition needs a valid contract address on ' + bad.map(function (c) { return chainName(c); }).join(', ') + '.';
+  return 'The custom rule change deadline needs a valid contract address on ' + bad.map(function (c) { return chainName(c); }).join(', ') + '.';
 }
 
 // The Fund market ("Buyback liquidity") split routes reserved tokens through the shared
@@ -3883,7 +3883,7 @@ function deadlinePresetIssue(state) {
     var bad = (state.chainIds || []).filter(function (cid) { return !getAddress(dl.contract, cid); });
     if (bad.length) {
       return 'The ' + dl.label + ' approval hook isn’t deployed on ' + bad.map(chainName).join(', ')
-        + ', pick a different approval condition or deselect the chain.';
+        + ', pick a different rule change deadline or deselect the chain.';
     }
   }
   return null;
@@ -4292,9 +4292,9 @@ function reviewSummary(state) {
 // Every line is read from the arguments the launch encodes for that chain (buildLaunchArgs / buildRevnetArgs),
 // not from the form: a per-chain amount, recipient, owner or item setting shows as it will be signed.
 var RULESET_POWER_LINES = [
-  ['pausePay', 'Payments paused'], ['pauseCreditTransfers', 'Token credit transfers paused'],
-  ['allowOwnerMinting', 'Owner can mint tokens'], ['allowSetCustomToken', 'Owner can set the project’s token'],
-  ['allowTerminalMigration', 'Terminal migration allowed'], ['allowSetTerminals', 'Owner can change terminals'],
+  ['pausePay', 'Payments paused'], ['pauseCreditTransfers', 'Credit transfers paused'],
+  ['allowOwnerMinting', 'Owner can create tokens without payment'], ['allowSetCustomToken', 'Owner can set the project’s token'],
+  ['allowTerminalMigration', 'Owner can migrate payment terminals'], ['allowSetTerminals', 'Owner can change payment terminals'],
   ['allowSetController', 'Owner can change the controller'], ['allowAddAccountingContext', 'Owner can accept more tokens'],
   ['allowAddPriceFeed', 'Owner can add price feeds'], ['ownerMustSendPayouts', 'Only the owner can send payouts'],
   ['holdFees', 'Fees held'], ['scopeCashOutsToLocalBalances', 'Cash outs draw on this chain’s balance only'],
@@ -4401,7 +4401,7 @@ export function launchChainReview(state, chainId, plan) {
       ? 'Starts at or after ' + new Date(Number(rs.mustStartAtOrAfter) * 1000).toLocaleString()
       : i ? 'Starts at the next eligible cycle' : 'Starts when the launch is mined'];
     if (m.metadata) lines.push('Ruleset flags ' + m.metadata);
-    lines.push(!rs.duration ? 'Lasts until changed by the owner' : rs.duration === FOREVER_SECONDS ? 'Lasts forever' : 'Lasts ' + secondsLabel(rs.duration));
+    lines.push(!rs.duration ? 'Flexible: lasts until changed by the owner' : rs.duration === FOREVER_SECONDS ? 'Lasts forever' : 'Lasts ' + secondsLabel(rs.duration));
     lines.push((rs.weight === 1n && i ? 'Keeps the previous ruleset’s issuance' : rs.weight > 0n ? 'Issues ' + formatUnits(rs.weight, 18) + ' tokens per ' + currency(m.baseCurrency) : 'No issuance') + (rs.weightCutPercent ? ', cut ' + rs.weightCutPercent / 1e7 + '% each cycle' : ''));
     if (m.reservedPercent) {
       lines.push(m.reservedPercent / 100 + '% of issued tokens reserved:');
@@ -6056,7 +6056,7 @@ function assembleRuleset(state, stage, userStageIdx, chainId, mustStartAtOrAfter
       // (no review window) on an immutable deploy. deadlinePresetIssue gates the button with the same text.
       if (!dlAddr) {
         throw new Error('The ' + dl.label + ' approval hook isn’t deployed on ' + chainName(chainId)
-          + ', pick a different approval condition or deselect the chain.');
+          + ', pick a different rule change deadline or deselect the chain.');
       }
       rs.approvalHook = dlAddr;
     } else {

@@ -143,7 +143,7 @@ describe('shop media editor', () => {
 
   it('resumes a saved plan with empty/changed fields without fetching metadata, repinning, or preparing new calls', async () => {
     runtime.saved = true; openShopMediaEditor(project, tier());
-    expect(submit().textContent).toBe('Resume saved media update');
+    expect(submit().textContent).toBe('Resume');
     field('Update media on Base').checked = false; field('Update media on Optimism').checked = false;
     field('Or replacement image URI').value = 'invalid changed input'; submit().click();
     await vi.waitFor(() => expect(runtime.saved).toBe(false));

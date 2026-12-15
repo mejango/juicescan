@@ -240,7 +240,7 @@ export const BUILD_SECTIONS = [
             "How much the new-token rate falls each cycle. Revnets express this as “cut X% every N days”"
           ],
           [
-            "Reserved split",
+            "Reserved tokens",
             "The share of new tokens reserved for other recipients. Add recipients to set the total"
           ],
           [
@@ -265,11 +265,11 @@ export const BUILD_SECTIONS = [
           ],
           [
             "Superpowers",
-            "Launch contracts and settings the owner can change: payment contracts, rules manager, project token, accepted assets, and currency feeds. Check both the current powers and whether later rules can enable more"
+            "Launch contracts and settings the owner can change: payment terminals, controller, project token, accepted tokens, and price feeds. Check both the current powers and whether later rules can enable more"
           ],
           [
-            "Afterwards, notice",
-            "What follows these terms, and how much notice a change needs: 3 hours, 1 day, 3 days, 7 days, or none"
+            "Afterwards, rule change deadline",
+            "What follows these terms, and how far ahead a change must be queued: 3 hours, 1 day, 3 days, 7 days, or none"
           ]
         ]
       },

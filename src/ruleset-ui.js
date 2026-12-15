@@ -34,15 +34,15 @@ export function renderRulesetFieldset(rs, index, state, updateUI, opts) {
   rsFieldset.appendChild(durationRow(rs, updateUI));
   rsFieldset.appendChild(currencyPills(rs, updateUI));
   rsFieldset.appendChild(configRow(
-    'issuance rate',
+    'issuance',
     opts.weightHint || ('tokens per ' + baseCurrencyLabel(rs)),
     rs,
     'weight',
     opts.weightPlaceholder || '1000000'
   ));
-  rsFieldset.appendChild(percentSlider('decay rate', rs, 'weightCutPercent', 100));
-  rsFieldset.appendChild(percentSlider('reserved rate', rs, 'reservedPercent', 100));
-  rsFieldset.appendChild(percentSlider('cash out tax rate', rs, 'cashOutTaxRate', 100));
+  rsFieldset.appendChild(percentSlider('issuance cut', rs, 'weightCutPercent', 100));
+  rsFieldset.appendChild(percentSlider('reserved tokens', rs, 'reservedPercent', 100));
+  rsFieldset.appendChild(percentSlider('cash out tax', rs, 'cashOutTaxRate', 100));
 
   rsFieldset.appendChild(collapsibleSection('\u25B8 Splits', '\u25BE Splits', rs, 'splitsExpanded', updateUI, function() {
     return renderSplitGroupsEditor(rs, updateUI);
@@ -54,13 +54,13 @@ export function renderRulesetFieldset(rs, index, state, updateUI, opts) {
     var wrap = el('div', '');
     wrap.appendChild(configCheckbox('Pause payments', rs, 'pausePay'));
     wrap.appendChild(configCheckbox('Pause credit transfers', rs, 'pauseCreditTransfers'));
-    wrap.appendChild(configCheckbox('Allow owner minting', rs, 'allowOwnerMinting'));
-    wrap.appendChild(configCheckbox('Allow set custom token', rs, 'allowSetCustomToken'));
-    wrap.appendChild(configCheckbox('Allow terminal migration', rs, 'allowTerminalMigration'));
-    wrap.appendChild(configCheckbox('Allow set terminals', rs, 'allowSetTerminals'));
-    wrap.appendChild(configCheckbox('Allow set controller', rs, 'allowSetController'));
-    wrap.appendChild(configCheckbox('Allow add accounting context', rs, 'allowAddAccountingContext'));
-    wrap.appendChild(configCheckbox('Allow add price feed', rs, 'allowAddPriceFeed'));
+    wrap.appendChild(configCheckbox('Owner can create tokens without payment', rs, 'allowOwnerMinting'));
+    wrap.appendChild(configCheckbox('Set a custom token', rs, 'allowSetCustomToken'));
+    wrap.appendChild(configCheckbox('Migrate payment terminals', rs, 'allowTerminalMigration'));
+    wrap.appendChild(configCheckbox('Change payment terminals', rs, 'allowSetTerminals'));
+    wrap.appendChild(configCheckbox('Change controller', rs, 'allowSetController'));
+    wrap.appendChild(configCheckbox('Accept more tokens', rs, 'allowAddAccountingContext'));
+    wrap.appendChild(configCheckbox('Add price feeds', rs, 'allowAddPriceFeed'));
     wrap.appendChild(configCheckbox('Project owner must send payouts', rs, 'ownerMustSendPayouts'));
     wrap.appendChild(configCheckbox('Hold fees', rs, 'holdFees'));
     wrap.appendChild(configCheckbox('Use total surplus for cash outs', rs, 'useTotalSurplusForCashOuts'));

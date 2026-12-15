@@ -59,7 +59,7 @@ it('keeps saved transaction recovery accessible when the indexer has no pending 
   config.run.mockResolvedValue({ completed: false, safePending: true });
   var card = renderPendingPayments(config); await card._ready;
   expect(card.hidden).toBe(false);
-  expect(card.querySelector('.pending-payments-batch').textContent).toBe('Resume saved routing');
+  expect(card.querySelector('.pending-payments-batch').textContent).toBe('Resume');
   card.querySelector('.pending-payments-batch').click();
   await vi.waitFor(() => expect(card.textContent).toContain('proposed to your Safe'));
   expect(config.run.mock.calls[0][0]).toEqual([]);

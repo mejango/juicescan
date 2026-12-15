@@ -248,7 +248,7 @@ it('blocks a payment whose swap quote failed and offers one inline Retry', async
   let quotable = false;
   runtime.prepare.mockImplementation(async () => { if (!quotable) throw new Error(PAY_SWAP_QUOTE_FAILED_MESSAGE); return prepared('0x03', 7n * 10n ** 18n); });
   await card(611); type('1');
-  const retry = () => [...document.querySelectorAll('.paybox-yg-row button')].find(b => b.textContent === 'Retry');
+  const retry = () => [...document.querySelectorAll('.paybox-yg-row button')].find(b => b.textContent === 'Try again');
   await vi.waitFor(() => expect(retry()).toBeTruthy(), { timeout: 3000 });
   expect(document.querySelector('.paybox-yg-row').textContent).toContain(PAY_SWAP_QUOTE_FAILED_MESSAGE);
   expect(document.querySelector('[role="dialog"], dialog')).toBeFalsy();
@@ -269,7 +269,7 @@ it('says inline, with Retry, when only the fallback minimum could be set, and st
   await card(612); type('1');
   await quoted('6 tokens');
   const line = () => [...document.querySelectorAll('.paybox-yg-row')].find(r => r.textContent.includes(PAY_QUOTE_FAILED_MESSAGE));
-  const retry = () => line() && [...line().querySelectorAll('button')].find(b => b.textContent === 'Retry');
+  const retry = () => line() && [...line().querySelectorAll('button')].find(b => b.textContent === 'Try again');
   expect(retry()).toBeTruthy();
   expect(document.querySelector('[role="dialog"], dialog')).toBeFalsy();
   await review(); confirmButton().click();
@@ -282,14 +282,14 @@ it('says so even when the fallback-minimum payment issues no tokens', async () =
   await card(614); type('1');
   const line = () => [...document.querySelectorAll('.paybox-yg-row')].find(r => r.textContent.includes(PAY_QUOTE_FAILED_MESSAGE));
   await vi.waitFor(() => expect(line()).toBeTruthy());
-  expect([...line().querySelectorAll('button')].some(b => b.textContent === 'Retry')).toBe(true);
+  expect([...line().querySelectorAll('button')].some(b => b.textContent === 'Try again')).toBe(true);
 });
 
 it('drops the fallback-minimum line once Retry quotes the pool', async () => {
   runtime.prepare.mockResolvedValueOnce({ ...prepared('0x04', 6n * 10n ** 18n), quoteFailed: true }).mockResolvedValue(prepared('0x05', 7n * 10n ** 18n));
   await card(613); type('1');
   await quoted('6 tokens');
-  const retry = () => [...document.querySelectorAll('.paybox-yg-row button')].find(b => b.textContent === 'Retry');
+  const retry = () => [...document.querySelectorAll('.paybox-yg-row button')].find(b => b.textContent === 'Try again');
   retry().click();
   await quoted('7 tokens');
   expect(document.body.textContent).not.toContain(PAY_QUOTE_FAILED_MESSAGE);
@@ -710,7 +710,7 @@ it('credits read failure blocks checkout amount', async () => {
   await card(632);
   await vi.waitFor(() => expect(document.querySelectorAll('.paybox-shop-item')).toHaveLength(2));
   document.querySelector('.paybox-shop-item .paybox-shop-thumb').click();
-  await vi.waitFor(() => expect(document.querySelector('.paybox-feedback').textContent).toContain('Could not read your NFT credits. Retry'));
+  await vi.waitFor(() => expect(document.querySelector('.paybox-feedback').textContent).toContain('Could not read your NFT credits. Try again'));
   const amount = document.querySelector('.paybox-amount-row input');
   expect(amount.value).toBe(''); // no amount computed as if the payer had 0 credits
   expect(document.querySelector('.paybox-feedback').textContent).not.toContain('Amount due');
@@ -719,7 +719,7 @@ it('credits read failure blocks checkout amount', async () => {
   await vi.waitFor(() => expect(document.querySelector('.paybox-status').textContent).toBe('Could not read your NFT credits. Retry.'));
   expect(confirmButton()).toBeFalsy();
   const retry = deferred(); credits = retry.promise;
-  [...document.querySelectorAll('.paybox-feedback button')].find(b => b.textContent === 'Retry').click();
+  [...document.querySelectorAll('.paybox-feedback button')].find(b => b.textContent === 'Try again').click();
   await vi.waitFor(() => expect(document.querySelector('.paybox-feedback').textContent).toContain('Your shop credit is still loading'));
   expect(amount.value).toBe(''); // still unknown while the retry reads
   expect(payButton().disabled).toBe(true);
@@ -813,7 +813,7 @@ it('blocks checkout on a chain whose shop cannot be read, and Retry reads it aga
   await vi.waitFor(() => expect(document.querySelector('.paybox-status').textContent).toBe('Could not read the shop on Optimism. Retry.'));
   expect(confirmButton()).toBeFalsy();
   fail = false;
-  [...document.querySelectorAll('.paybox-feedback button')].find(b => b.textContent === 'Retry').click();
+  [...document.querySelectorAll('.paybox-feedback button')].find(b => b.textContent === 'Try again').click();
   // The shop is read now: the cart is Base's, so it stays blocked here rather than becoming Optimism's item #1.
   await vi.waitFor(() => expect(feedbackText()).toContain('Your cart is from Base. Use the chain picker to return'), { timeout: 5000 });
   expect(runtime.prepare.mock.calls.some(onOptimism)).toBe(false);

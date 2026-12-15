@@ -66,8 +66,8 @@ beforeEach(() => {
 describe('payer deployment form recovery', () => {
   it('checks the previous paid mainnet request before invalid changed fields or an empty selection', async () => {
     saveRelayrPendingSession(scope(project), saved());
-    const section = open(); expect(section.querySelector('.extras-card button').textContent).toBe('Resume payer deployment');
-    spoilNewInputs(); expect(submit().textContent).toBe('Resume payer deployment'); submit().click();
+    const section = open(); expect(section.querySelector('.extras-card button').textContent).toBe('Resume');
+    spoilNewInputs(); expect(submit().textContent).toBe('Resume'); submit().click();
     await vi.waitFor(() => expect(status()).toContain('previously paid Relayr request is confirmed on 1 chain'));
     expect(relayrPoll).toHaveBeenCalledWith(BUNDLE, expect.any(Function), 2500, 60000, 1, expect.any(Array), true);
     expect(relayrPostBundle).not.toHaveBeenCalled(); expect(relayrPay).not.toHaveBeenCalled();
@@ -90,7 +90,7 @@ describe('payer deployment form recovery', () => {
     open(); spoilNewInputs(); submit().click();
     await vi.waitFor(() => expect(chooseRelayrPayment).toHaveBeenCalledWith(quote));
     await vi.waitFor(() => expect(status()).toContain('Payment cancelled'));
-    expect(submit().textContent).toBe('Resume payer deployment');
+    expect(submit().textContent).toBe('Resume');
     expect(relayrPostBundle).not.toHaveBeenCalled(); expect(relayrPay).not.toHaveBeenCalled();
   });
 

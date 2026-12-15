@@ -29,7 +29,7 @@ export function renderPendingPayments(options) {
     var ready = states.filter(function (state) { return state.eligible; });
     var visiblePayments = states.length > 0 || saved();
     title.hidden = !visiblePayments; intro.hidden = !visiblePayments; batch.hidden = !visiblePayments;
-    batch.textContent = saved() ? 'Resume saved routing' : ready.length < states.length ? 'Batch ' + ready.length + ' ready' : 'Batch all pending';
+    batch.textContent = saved() ? 'Resume' : ready.length < states.length ? 'Batch ' + ready.length + ' ready' : 'Batch all pending';
     batch.disabled = busy || (!saved() && (!complete || !ready.length));
     refresh.disabled = busy;
     body.querySelectorAll('button').forEach(function (button) { button.disabled = busy || saved() || button.dataset.ready !== 'true'; });

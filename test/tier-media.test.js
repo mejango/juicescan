@@ -55,7 +55,7 @@ describe('shop tier media rendering', () => {
     box.querySelector('img').dispatchEvent(new Event('error'));
     expect(box.textContent).toContain('Image unavailable');
     const button = box.querySelector('button');
-    expect(button.textContent).toBe('Retry image');
+    expect(button.textContent).toBe('Try again');
     button.click();
     expect(box.querySelector('img').getAttribute('src')).toBe(url);
     expect(box.querySelector('button')).toBeNull();

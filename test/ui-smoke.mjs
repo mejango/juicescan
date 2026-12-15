@@ -326,11 +326,11 @@ const Q = (page, fn) => page.evaluate(new Function('return (' + fn + ')()'));
     const deployNotes = await Q(page, '() => { const launch=[...document.querySelectorAll(".create-step button")].find(b=>/^Launch|^Deploy/.test(b.textContent)); const hasExport=[...document.querySelectorAll(".create-step button")].some(b=>b.textContent.trim()==="Export your configuration"); const notes=[...document.querySelectorAll(".create-step .create-hint, .create-step .create-banner")].map(h=>h.textContent.trim()).filter(Boolean); return { disabled: launch?launch.disabled:null, hasExport, hasNameReason: notes.some(n=>/project name/i.test(n)), hasTosReason: notes.some(n=>/box above/i.test(n)) }; }');
     check('deploy launch button disabled with explained reasons + pre-deploy configuration export', deployNotes.disabled === true && deployNotes.hasExport && deployNotes.hasNameReason && deployNotes.hasTosReason, JSON.stringify(deployNotes));
 
-    // 6. Ruleset approval condition: renamed, offers a Custom address shown inline beside the dropdown.
+    // 6. Rule change deadline: renamed, offers a Custom address shown inline beside the dropdown.
     await freshCreateFlow(page, 507);
     await Q(page, '() => { [...document.querySelectorAll(".create-step-label")].find(s=>/Ruleset/i.test(s.textContent)).click(); return 1; }');
     await page.waitForTimeout(700);
-    const approval = await Q(page, '() => { const lbl=[...document.querySelectorAll(".create-label")].some(l=>/Ruleset approval condition/.test(l.textContent)); const sel=[...document.querySelectorAll(".create-step select")].find(s=>[...s.options].some(o=>/Custom address/.test(o.textContent))); return { lbl, hasCustom: !!sel }; }');
+    const approval = await Q(page, '() => { const lbl=[...document.querySelectorAll(".create-label")].some(l=>/Rule change deadline/.test(l.textContent)); const sel=[...document.querySelectorAll(".create-step select")].find(s=>[...s.options].some(o=>/Custom address/.test(o.textContent))); return { lbl, hasCustom: !!sel }; }');
     check('ruleset approval condition renamed + offers Custom address', approval.lbl && approval.hasCustom, JSON.stringify(approval));
     await Q(page, '() => { const s=[...document.querySelectorAll(".create-step select")].find(x=>[...x.options].some(o=>/Custom address/.test(o.textContent))); s.value="custom"; s.dispatchEvent(new Event("change",{bubbles:true})); return 1; }');
     await page.waitForTimeout(400);
@@ -388,7 +388,7 @@ const Q = (page, fn) => page.evaluate(new Function('return (' + fn + ')()'));
     const baseCur = await Q(page, `() => {
       const key = [...document.querySelectorAll('*')].find(n => n.children.length === 0 && n.textContent.trim() === 'Base currency');
       const row = key && key.parentElement ? key.parentElement.textContent : '';
-      const issuanceKey = [...document.querySelectorAll('*')].find(n => n.children.length === 0 && n.textContent.trim() === 'Total issuance rate');
+      const issuanceKey = [...document.querySelectorAll('*')].find(n => n.children.length === 0 && n.textContent.trim() === 'Issuance');
       const issuance = issuanceKey && issuanceKey.parentElement ? issuanceKey.parentElement.textContent : '';
       return { row, issuance };
     }`);

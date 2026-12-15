@@ -101,7 +101,7 @@ it('initial Tokens verifies flavor, withholds generic advice on failure and retr
   expect(document.body.textContent).not.toContain('Juicebox credits');
   await vi.waitFor(() => expect(p.nftIdentityStatus).toBe('error'));
   expect(document.querySelector('[data-project-flavor]').textContent).toBe('Unverified');
-  [...document.querySelectorAll('button')].find(x => x.textContent === 'Retry').click();
+  [...document.querySelectorAll('button')].find(x => x.textContent === 'Try again').click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('Defifa uses NFTs'));
   expect(document.querySelector('[data-project-flavor]').textContent).toBe('Defifa');
   expect(document.body.textContent).not.toContain('Juicebox credits');

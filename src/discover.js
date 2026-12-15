@@ -1583,7 +1583,7 @@ export function renderTierMediaInto(container, m, alt, mode) {
       if (mode !== 'thumb') {
         var message = el('div', 'tier-image-unavailable');
         message.appendChild(document.createTextNode('Image unavailable'));
-        var retry = el('button'); retry.type = 'button'; retry.textContent = 'Retry image';
+        var retry = el('button'); retry.type = 'button'; retry.textContent = 'Try again';
         retry.addEventListener('click', function (event) {
           event.stopPropagation();
           message.replaceWith(img);
@@ -2876,7 +2876,7 @@ function openAddTierModal(project, shop) {
     // Selected plans own their round receipts. Copying a child into the legacy scope bypasses
     // its durable completion checkpoint on resume.
     if (error && error.selectedActionScope) {
-      submit.style.display = ''; submit.textContent = 'Resume saved item additions';
+      submit.style.display = ''; submit.textContent = 'Resume';
       setStatus(errMessage(error, 'Resume the saved item batch to verify its original calls.'), 'pending');
       return true;
     }
@@ -2983,7 +2983,7 @@ function openAddTierModal(project, shop) {
     });
   });
 
-  if (!pendingSession && hasSelectedProjectAction(relayScope)) { submit.textContent = 'Resume saved item additions'; setStatus('A saved item batch is available. Resume it to verify or finish the original calls.', 'pending'); }
+  if (!pendingSession && hasSelectedProjectAction(relayScope)) { submit.textContent = 'Resume'; setStatus('A saved item batch is available. Resume it to verify or finish the original calls.', 'pending'); }
   if (pendingSession) {
     renderPendingSession(pendingSession, false);
     setStatus(pendingSession.paymentState === 'quoted' ? 'A reviewed quote is saved for these items.'
@@ -3664,7 +3664,7 @@ function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
       opBox.appendChild(mintBlock);
     }
     var mediaEdit = el('button', 'create-btn small tier-detail-edit-media');
-    mediaEdit.textContent = hasSelectedProjectAction(relayrActionScope(project, 'shop-media', tier.id)) ? 'Resume media update' : 'Edit media';
+    mediaEdit.textContent = hasSelectedProjectAction(relayrActionScope(project, 'shop-media', tier.id)) ? 'Resume' : 'Edit media';
     mediaEdit.addEventListener('click', function () { openShopMediaEditor(project, tier); });
     opBox.appendChild(mediaEdit);
     var editChains = shopChainsOf(project);
@@ -3840,7 +3840,7 @@ export function openShopMediaEditor(project, tier) {
   var submit = el('button', 'operator-cta'); content.appendChild(submit);
   var busy = false;
   function sync() {
-    submit.disabled = busy; submit.textContent = hasSelectedProjectAction(scope) ? 'Resume saved media update' : 'Review media update';
+    submit.disabled = busy; submit.textContent = hasSelectedProjectAction(scope) ? 'Resume' : 'Review media update';
     [file, imageUri, changeName, changeDescription].filter(Boolean).forEach(function (input) { input.disabled = busy; });
     rows.forEach(function (row) { row.check.disabled = busy; });
     name.disabled = busy || !changeName.checked; description.disabled = busy || !changeDescription.checked;
@@ -5121,7 +5121,7 @@ export function renderPayNoticeNote(view, retry) {
     wrap.replaceChildren();
     if (v.failed) {
       wrap.appendChild(document.createTextNode('The project’s notice could not be loaded. '));
-      var again = el('button', 'pay-notice-retry'); again.type = 'button'; again.textContent = 'Retry';
+      var again = el('button', 'pay-notice-retry'); again.type = 'button'; again.textContent = 'Try again';
       again.addEventListener('click', function () {
         again.disabled = true; again.textContent = 'Loading…';
         retry().then(draw, function () { draw(v); });
@@ -5950,7 +5950,7 @@ export function newShopDeploymentSalt(state, isOmnichain) {
 }
 // Map an approval-hook address → friendly deadline label for the current chain ('Custom' if unknown).
 function deadlineLabelOf(addr, chainId) {
-  if (!addr || addr === ZERO_ADDRESS) return 'No deadline';
+  if (!addr || addr === ZERO_ADDRESS) return 'None';
   for (var i = 0; i < DEADLINE_OPTIONS.length; i++) {
     var c = DEADLINE_OPTIONS[i].contract;
     if (c && (getAddress(c, chainId) || '').toLowerCase() === addr.toLowerCase()) return DEADLINE_OPTIONS[i].detailLabel || DEADLINE_OPTIONS[i].label;
@@ -10477,7 +10477,7 @@ export function renderPayCard(project, cart) {
         if (Number(state.chainId) === Number(project.chainId)) useChainShop();
       }
       if (error && error.chunkFailed) { status.appendChild(document.createTextNode(' ')); status.appendChild(chunkReloadButton()); return; }
-      var retry = el('button'); retry.type = 'button'; retry.textContent = 'Retry';
+      var retry = el('button'); retry.type = 'button'; retry.textContent = 'Try again';
       retry.addEventListener('click', function () {
         retry.disabled = true;
         state.inventoryKnown = false; amountRow.hidden = true; topRow.hidden = true; memo.hidden = true; feedback.hidden = true;
@@ -10819,7 +10819,7 @@ export function renderPayCard(project, cart) {
       terminalNotice.style.display = '';
       terminalNotice.className = 'paybox-contract-warning blocked';
       terminalNotice.textContent = 'Could not verify which tokens this project accepts. Payments are unavailable until that check succeeds. ';
-      var retryTokens = el('button'); retryTokens.type = 'button'; retryTokens.textContent = 'Retry';
+      var retryTokens = el('button'); retryTokens.type = 'button'; retryTokens.textContent = 'Try again';
       retryTokens.addEventListener('click', function () { loadAcceptedTokens(state.chainId); renderTerminalNotice(); });
       terminalNotice.appendChild(retryTokens);
       return;
@@ -11105,7 +11105,7 @@ export function renderPayCard(project, cart) {
       var unread = el('div', 'paybox-nft-summary-row short');
       unread.appendChild(document.createTextNode(blocked.text + ' '));
       if (blocked.retry) {
-        var retry = el('button'); retry.type = 'button'; retry.textContent = 'Retry';
+        var retry = el('button'); retry.type = 'button'; retry.textContent = 'Try again';
         retry.addEventListener('click', function () { retry.disabled = true; blocked.retry(); });
         unread.appendChild(retry);
       }
@@ -11217,7 +11217,7 @@ export function renderPayCard(project, cart) {
       why.textContent = p.reason;
       whyRow.appendChild(why);
       if (p.retry) {
-        var retryQuote = el('button'); retryQuote.type = 'button'; retryQuote.textContent = 'Retry';
+        var retryQuote = el('button'); retryQuote.type = 'button'; retryQuote.textContent = 'Try again';
         retryQuote.addEventListener('click', schedulePreview);
         whyRow.appendChild(retryQuote);
       }
@@ -11233,7 +11233,7 @@ export function renderPayCard(project, cart) {
       var warn = el('div', 'paybox-yg-val muted');
       warn.textContent = p.reason;
       warnRow.appendChild(warn);
-      var requote = el('button'); requote.type = 'button'; requote.textContent = 'Retry';
+      var requote = el('button'); requote.type = 'button'; requote.textContent = 'Try again';
       requote.addEventListener('click', schedulePreview);
       warnRow.appendChild(requote);
       feedback.appendChild(warnRow);
@@ -12277,7 +12277,7 @@ export function renderTokenPanel(project) {
     }).catch(function (error) {
       if (!host.isConnected) return;
       pending.textContent = errMessage(error, 'Could not verify token protocol.');
-      var retry = el('button'); retry.textContent = 'Retry';
+      var retry = el('button'); retry.textContent = 'Try again';
       retry.addEventListener('click', function () { bustTiersCache(project); load(); }); host.appendChild(retry);
     });
   }
@@ -16637,26 +16637,26 @@ export function rulesetRows(r, m, project) {
   var baseUnit = currencyUnitLabel(m.baseCurrency, project);
   var itemTransfersPaused = decode721RulesetMetadata(Number(m.metadata || 0)).pauseTransfers;
   return [
-    ['CYCLE', 'Duration', Number(r.duration) ? formatDuration(r.duration) : 'Not set'],
+    ['CYCLE', 'Duration', Number(r.duration) ? formatDuration(r.duration) : 'Flexible'],
     ['CYCLE', 'Start time', formatStartTime(r.start)],
     ['CYCLE', 'Rule change deadline', ruleChangeDeadlineText(r.approvalHook, project && project.chainId)],
-    ['TOKEN', 'Total issuance rate', (Number(r.weight) === 0 ? '0' : formatAmount(r.weight, 18)) + ' / ' + baseUnit],
-    ['TOKEN', 'Reserved rate', percentFromRuleset(m.reservedPercent)],
-    ['TOKEN', 'Issuance cut percent', formatCutPercent(r.weightCutPercent)],
+    ['TOKEN', 'Issuance', (Number(r.weight) === 0 ? '0' : formatAmount(r.weight, 18)) + ' / ' + baseUnit],
+    ['TOKEN', 'Reserved tokens', percentFromRuleset(m.reservedPercent)],
+    ['TOKEN', 'Issuance cut', formatCutPercent(r.weightCutPercent)],
     ['TOKEN', 'Cash out tax', cashOutTaxLabel(m.cashOutTaxRate)],
     ['TOKEN', 'Base currency', baseUnit],
-    ['TOKEN', 'Project owner token minting', m.allowOwnerMinting ? 'Enabled' : 'Disabled'],
-    ['TOKEN', 'Internal credit transfers', m.pauseCreditTransfers ? 'Paused' : 'Allowed'],
+    ['TOKEN', 'Owner can create tokens without payment', m.allowOwnerMinting ? 'Enabled' : 'Disabled'],
+    ['TOKEN', 'Credit transfers', m.pauseCreditTransfers ? 'Paused' : 'Allowed'],
     ['TOKEN', 'Eligible shop item transfers', itemTransfersPaused ? 'Paused' : 'Allowed'],
     ['OTHER RULES', 'Payments to this project', m.pausePay ? 'Disabled' : 'Enabled'],
     ['OTHER RULES', 'Hold fees', m.holdFees ? 'Enabled' : 'Disabled'],
     ['OTHER RULES', 'Project owner must send payouts', m.ownerMustSendPayouts ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Set payment terminals', m.allowSetTerminals ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Set controller', m.allowSetController ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Migrate payment terminal', m.allowTerminalMigration ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Set custom token', m.allowSetCustomToken ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Add accounting context', m.allowAddAccountingContext ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Add price feed', m.allowAddPriceFeed ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Change payment terminals', m.allowSetTerminals ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Change controller', m.allowSetController ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Migrate payment terminals', m.allowTerminalMigration ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Set a custom token', m.allowSetCustomToken ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Accept more tokens', m.allowAddAccountingContext ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Add price feeds', m.allowAddPriceFeed ? 'Enabled' : 'Disabled'],
     // On-chain bit is scopeCashOutsToLocalBalances: true = local-only, so total surplus is DISABLED.
     ['EXTENSION', 'Cash outs use total surplus', m.scopeCashOutsToLocalBalances ? 'Disabled' : 'Enabled'],
     ['EXTENSION', 'Use data hook for payments', m.useDataHookForPay ? 'Enabled' : 'Disabled'],
@@ -17674,8 +17674,8 @@ export function renderExtrasSection(project) {
   function syncDeployActions() {
     var selected = selectedChains();
     var pending = !!loadRelayrPendingSession(pendingScope);
-    deploy.textContent = pending ? 'Resume payer deployment' : selected.length > 1 ? 'Deploy payer addresses' : 'Deploy payer address';
-    openPayerForm.textContent = pending ? 'Resume payer deployment' : 'Create payer address';
+    deploy.textContent = pending ? 'Resume' : selected.length > 1 ? 'Deploy payer addresses' : 'Deploy payer address';
+    openPayerForm.textContent = pending ? 'Resume' : 'Create payer address';
   }
   chainChecks.forEach(function (r) { r.cb.addEventListener('change', syncDeployActions); });
   syncDeployActions();
@@ -18326,7 +18326,7 @@ function openProjectHandleModal(project, initialState, onSaved) {
     } catch (error) {
       if (seq === checkSeq) {
         var canRetryPending = ensQueuedForSelected || publishQueuedForSelected;
-        primary.textContent = canRetryPending ? 'Retry pending check' : 'Try again';
+        primary.textContent = 'Try again';
         primary.disabled = busy || !canRetryPending; primary.dataset.projectHandleStep = canRetryPending ? 'pending-check' : '';
         recordStatus.textContent = errMessage(error, 'Could not read the exact ENS resolver.');
       }
@@ -22994,7 +22994,7 @@ function renderAutoIssuance(project, stages) {
 
   var aggregate = el('button', 'ops-action-btn');
   aggregate.type = 'button';
-  function syncAggregate() { aggregate.textContent = hasSelectedProjectAction(actionScope) ? 'Resume saved distributions' : 'Distribute unlocked'; }
+  function syncAggregate() { aggregate.textContent = hasSelectedProjectAction(actionScope) ? 'Resume' : 'Distribute unlocked'; }
   syncAggregate();
   aggregate.addEventListener('click', openAggregate);
   card.appendChild(aggregate);
@@ -23068,7 +23068,7 @@ function renderAutoIssuance(project, stages) {
     content.appendChild(chainBox);
     var status = el('div', 'operator-edit-status'); content.appendChild(status);
     var setStatus = makeStatusSetter(status, 'operator-edit-status');
-    var submit = el('button', 'operator-cta'); submit.type = 'button'; submit.textContent = saved ? 'Resume saved distributions' : 'Review distributions';
+    var submit = el('button', 'operator-cta'); submit.type = 'button'; submit.textContent = saved ? 'Resume' : 'Review distributions';
     content.appendChild(submit); modal.panel.appendChild(content);
     submit.addEventListener('click', function () {
       if (busy) return;
@@ -23079,7 +23079,7 @@ function renderAutoIssuance(project, stages) {
       runDistribution(selected, null, submit, setStatus).finally(function () {
         checks.forEach(function (entry) { entry.cb.disabled = false; });
         var stillSaved = hasSelectedProjectAction(actionScope);
-        submit.textContent = stillSaved ? 'Resume saved distributions' : 'Review distributions';
+        submit.textContent = stillSaved ? 'Resume' : 'Review distributions';
         chainBox.hidden = stillSaved;
       });
     });
@@ -26437,9 +26437,9 @@ function renderQueueRulesetModal(project, preferredQueueAction) {
       : (option.action === 'replace' ? situation.latestParent[0] : situation.current[0]);
     var label = deadlineLabelOf(parent && parent.approvalHook, project.chainId);
     var parentName = option.action === 'current' ? 'current Cycle #' : 'parent Cycle #';
-    hookNote.innerHTML = '<strong>' + parentName + Number(parent && parent.cycleNumber || 0) + ' approval condition: ' + label + '.</strong> '
+    hookNote.innerHTML = '<strong>' + parentName + Number(parent && parent.cycleNumber || 0) + ' rule change deadline: ' + label + '.</strong> '
       + 'That parent ruleset decides whether and when this new configuration can take effect. '
-      + 'The “Ruleset approval condition” you set below governs <em>later</em> changes after the new rules begin.';
+      + 'The “Rule change deadline” you set below governs <em>later</em> changes after the new rules begin.';
   }
 
   // Resolve the data hook and the 721 hook as two different identities. REVOwner and JBOmnichainDeployer are
@@ -27851,7 +27851,7 @@ export function openDistributionAcrossChains(project, mode, acctKind) {
   var submit = el('button', 'operator-cta');
   var refresh = el('button', 'operator-cta'); refresh.textContent = 'Reload balances';
   function sync() {
-    submit.textContent = saved ? 'Resume distribution' : label + ' on selected chains';
+    submit.textContent = saved ? 'Resume' : label + ' on selected chains';
     submit.disabled = busy || (!saved && !rows.some(function (row) { return row.check.checked; }));
     refresh.disabled = busy || saved;
     rows.forEach(function (row) {
@@ -28319,7 +28319,7 @@ export function buildClaimModal(project, creditRows) {
   var status = el('div', 'claim-row-status'); wrap.appendChild(status);
   var setStatus = makeStatusSetter(status, 'claim-row-status');
   var submit = document.createElement('button'); submit.className = 'ops-action-btn claim-selected-btn';
-  function updateButton() { submit.textContent = hasSelectedProjectAction(scope) ? 'Resume saved credit claims' : 'Claim selected credits'; }
+  function updateButton() { submit.textContent = hasSelectedProjectAction(scope) ? 'Resume' : 'Claim selected credits'; }
   updateButton(); wrap.appendChild(submit);
   var busy = false;
   submit.addEventListener('click', async function () {
