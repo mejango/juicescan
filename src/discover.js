@@ -13498,6 +13498,13 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
     if (restored) {
       if (directBatchStatus(confirmOpts.pendingScope, account) === 'pending') throw new Error('Both direct transaction receipts and a Relayr request are saved for this action. Verify the original transactions before submitting either request again.');
       var quoted = restored.paymentState === 'quoted' && relayrResumeQuotedBundle(confirmOpts.pendingScope);
+      // After a reload its exact quote is gone and nothing can pay it: stop, so the action can say when to start over.
+      if (restored.paymentState === 'quoted' && !quoted) {
+        renderRelayrRecoveryPanel(setStatus, restored, 'waiting');
+        var unpayable = new Error('This signed request was never paid, and its quote is gone after a reload. Nothing was paid.');
+        unpayable.code = 'RELAYR_QUOTE_RECOVERY_PENDING'; unpayable.relayrSession = restored;
+        throw unpayable;
+      }
       setStatus(quoted ? 'Resuming funding for the previously reviewed Relayr request.' : 'Checking the saved Relayr request for this action…', 'pending');
       var resumed = quoted
         ? await fundRelayrQuotedSession(quoted, restored, setStatus, Object.assign({}, confirmOpts, { resumeQuoted: true }))
