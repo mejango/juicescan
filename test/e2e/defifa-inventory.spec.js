@@ -71,7 +71,7 @@ test('protocol identification gates visible controls and preserves ordinary paym
   await expect(page.getByRole('button', { name: '+ Add manager', exact: true })).toBeHidden();
 });
 
-test('failed NFT identity leaves intentional balance funding and Retry available without offering mint', async ({page})=>{
+test('failed NFT identity leaves intentional balance funding and Try again available without offering mint', async ({page})=>{
  await page.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
  await page.route('**/inventory-controls.js',async route=>route.fulfill({contentType:'text/javascript',body:await controlsSource()}));
  await page.goto('/index.html#learn');await page.addScriptTag({url:'/inventory-controls.js',type:'module'});
@@ -81,7 +81,7 @@ test('failed NFT identity leaves intentional balance funding and Retry available
  await expect(page.locator('.paybox-mode')).toHaveValue('addbalance');
  await expect(page.locator('.paybox-mode option[value="pay"]')).toHaveCount(0);
  await expect(page.locator('.paybox-memo')).toBeVisible();
- await expect(page.locator('.paybox-status').getByRole('button',{name:'Retry',exact:true})).toBeVisible();
+ await expect(page.locator('.paybox-status').getByRole('button',{name:'Try again',exact:true})).toBeVisible();
  await expect(page.getByRole('button',{name:'Add',exact:true})).toBeVisible();
 });
 
@@ -101,9 +101,9 @@ test('initial Tokens keeps failed identity unverified and retries Defifa guidanc
   await expect(page.getByRole('button', { name: 'Deploy ERC-20', exact: true })).toHaveCount(0);
   await page.evaluate(() => window.rejectIdentity(new Error('Identity unavailable')));
   await expect(page.locator('[data-project-flavor]')).toHaveText('Unverified');
-  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
   await page.evaluate(() => { window.inventoryPromise = Promise.resolve({ protocol: 'defifa' }); });
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page.locator('[data-project-flavor]')).toHaveText('Defifa');
   await expect(page.getByText('Defifa NFTs', { exact: true })).toBeVisible();
   await expect(page.getByText(/Defifa uses NFTs for participation and payouts/)).toBeVisible();

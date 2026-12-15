@@ -44,7 +44,7 @@ test('malformed creator artwork falls back without rewriting it or breaking vali
     window.renderMedia(good, { image: valid }, 'Orange Team', 'thumb');
   }, longName);
   for (const mode of ['preview', 'full', 'detail']) {
-    await expect(page.locator(`[data-mode="${mode}"] button`)).toHaveText('Retry image');
+    await expect(page.locator(`[data-mode="${mode}"] button`)).toHaveText('Try again');
     await expect(page.locator(`[data-mode="${mode}"] img`)).toHaveCount(0);
   }
   available = true;
