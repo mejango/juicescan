@@ -1,6 +1,7 @@
 // src/learn-build.js
 // Learn & Build tab content — engaging walkthrough of the Juicebox protocol
 
+import { copyPlainText } from './copy-text.js';
 import { LEARN_SECTIONS } from './learn-sections.js';
 import { BUILD_SECTIONS } from './build-sections.js';
 
@@ -162,22 +163,8 @@ export function renderBuildTab() {
       'Deliver: (1) a plain-language product flow, (2) the onchain architecture, (3) a threat model and trust assumptions, (4) an incremental implementation plan, (5) test cases and invariants, and (6) the first working vertical slice. Keep the interface branded as my product; treat Juicebox as open infrastructure, not a hosted dependency.'
     ].join('\n');
   agentPromptButton.addEventListener('click', function () {
-    var copied = function () {
-      agentPromptButton.textContent = 'Build prompt copied';
-      setTimeout(function () { agentPromptButton.textContent = 'Copy the Juicebox build prompt'; }, 1600);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(prompt).then(copied, copied);
-    else {
-      try {
-        var textarea = document.createElement('textarea');
-        textarea.value = prompt;
-        document.body.appendChild(textarea);
-        textarea.select();
-        document.execCommand('copy');
-        document.body.removeChild(textarea);
-      } catch (_) {}
-      copied();
-    }
+    copyPlainText(prompt).then(function () { agentPromptButton.textContent = 'Build prompt copied'; }, function () { agentPromptButton.textContent = 'Couldn’t copy'; });
+    setTimeout(function () { agentPromptButton.textContent = 'Copy the Juicebox build prompt'; }, 1600);
   });
   agentPrompt.appendChild(agentPromptButton);
   agentPrompt.appendChild(document.createTextNode('.'));
@@ -300,9 +287,8 @@ function sectionLinkButton(id) {
   btn.addEventListener('click', function (e) {
     e.preventDefault(); e.stopPropagation();
     var url = location.origin + location.pathname + location.search + '#' + id;
-    var ok = function () { btn.classList.add('guide-copy-link--ok'); btn.title = 'Copied'; setTimeout(function () { btn.classList.remove('guide-copy-link--ok'); btn.title = 'Copy a link to this section'; }, 1300); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(ok, ok);
-    else { try { var ta = document.createElement('textarea'); ta.value = url; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); } catch (_) {} ok(); }
+    copyPlainText(url).then(function () { btn.classList.add('guide-copy-link--ok'); btn.title = 'Copied'; }, function () { btn.title = 'Couldn’t copy'; });
+    setTimeout(function () { btn.classList.remove('guide-copy-link--ok'); btn.title = 'Copy a link to this section'; }, 1300);
   });
   return btn;
 }

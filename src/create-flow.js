@@ -11,6 +11,7 @@
 // Project metadata (name/logo/description/links) is pinned to IPFS through Juicebox Center (src/ipfs-pin.js); the
 // JWT lives in localStorage only.
 
+import { copyPlainText } from './copy-text.js';
 import { keccak256, stringToHex, parseEther, parseUnits, encodeFunctionData, decodeFunctionData, formatEther, formatUnits, decodeEventLog } from 'viem';
 import { deriveStartFrom, orderedRulesetSchedule, assertScheduleFresh, scheduleIsFresh, assertOrderedRulesetReceipt } from './ruleset-schedule.js';
 export { deriveStartFrom } from './ruleset-schedule.js';
@@ -3608,12 +3609,8 @@ function renderDeploy(state, render) {
   auditLink.addEventListener('click', function (e) {
     e.preventDefault();
     var p = getAuditPrompt();
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(p).then(function () {
-        auditLink.textContent = '[copied to clipboard]';
-        setTimeout(function () { auditLink.textContent = '[copy system audit prompt]'; }, 2000);
-      }).catch(function () {});
-    }
+    copyPlainText(p).then(function () { auditLink.textContent = '[copied to clipboard]'; }, function () { auditLink.textContent = '[couldn’t copy]'; });
+    setTimeout(function () { auditLink.textContent = '[copy system audit prompt]'; }, 2000);
   });
   tosContent.appendChild(auditLink);
   var risks = el('ul', 'create-tos-risks');

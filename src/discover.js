@@ -1,3 +1,4 @@
+import { copyPlainText } from './copy-text.js';
 import { getProjectAuditPrompt } from './prompts.js';
 import {
   COMMUNITY_CATEGORY,
@@ -28,7 +29,7 @@ import { createHookMetadata, hookMetadataId } from './hook-metadata.js';
 import { readProjectNftIdentity, clearProjectNftIdentity, projectFlavor, projectTokenType, rememberProjectInventory, readProjectNftInventory, isNativeInventory, nativeActionUnavailable, renderNativeInventory, requireGenericInventory } from './nft-inventory.js';
 import { createPublicClient, http, keccak256, stringToHex, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodePacked, formatEther, parseEventLogs, toEventSelector } from 'viem';
 import { RELAYR_SIGNING_INTRO, RELAYR_PAYMENT_INTRO } from './relayr-lines.js';
-import { valueShimmer, copyPlainText, busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
+import { valueShimmer, busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
 import { CHAINS, chainNameFor, getChainTokens, IPFS_PATH_GATEWAYS, usdcByChain, equivalentTokenAddress } from './chain.js';
 import { splitHookProblem } from './split-hook-check.js';
 import { bucketPoolReserves, downsampleTimeSeries, smoothPriceSeries } from './time-series.js';
@@ -15716,7 +15717,7 @@ export function renderActivityCard(project, opts) {
   var allRows = [];
   var cap = ACTIVITY_FETCH_PAGE, hasMore = false;
   var moreWrap = el('div', 'activity-more'); moreWrap.style.display = 'none';
-  var moreBtn = el('button', 'activity-more-btn'); moreBtn.type = 'button'; moreBtn.textContent = 'more';
+  var moreBtn = el('button', 'activity-more-btn'); moreBtn.type = 'button'; moreBtn.textContent = 'More activity';
   var moreErr = el('div', 'activity-more-error');
   moreWrap.appendChild(moreBtn); moreWrap.appendChild(moreErr);
   card.appendChild(moreWrap);
@@ -15728,7 +15729,7 @@ export function renderActivityCard(project, opts) {
     moreWrap.classList.remove('failed');
     return load(true).then(function (rows) {
       if (!rows) { cap = previous; moreErr.textContent = 'Could not load more activity. Try again.'; moreWrap.classList.add('failed'); }
-      moreBtn.disabled = false; moreBtn.textContent = 'more';
+      moreBtn.disabled = false; moreBtn.textContent = 'More activity';
       return !!rows;
     });
   }
@@ -15761,7 +15762,7 @@ export function renderActivityCard(project, opts) {
     body.innerHTML = '';
     if (!rows.length) {
       body.className = 'detail-card-body activity-empty';
-      body.textContent = allRows.length ? 'No activity matches this filter.' : 'No indexed V6 activity yet.';
+      body.textContent = allRows.length ? 'No activity matches this filter.' : 'No activity yet.';
       return;
     }
     body.className = 'activity-feed';
@@ -15799,7 +15800,7 @@ export function renderActivityCard(project, opts) {
         filters.style.display = 'none';
         body.innerHTML = '';
         body.className = 'detail-card-body activity-empty';
-        body.textContent = 'No indexed V6 activity yet.';
+        body.textContent = 'No activity yet.';
         return rows;
       }
       allRows = rows;
@@ -29598,12 +29599,12 @@ function buildCashOutModal(project, requestClose) {
     var cid = state.chainId;
     var seq = ++cashBalanceSeq;
     state.balance = null;
-    availLine.textContent = getEffectiveAccount() ? 'Your ' + sym + ' available on ' + chainNameOf(cid) + ': Loading…' : 'Connect a wallet to cash out.';
+    availLine.textContent = getEffectiveAccount() ? 'Balance: …' : 'Connect a wallet to cash out.';
     readUserBalance(project, cid).then(function (b) {
       if (seq !== cashBalanceSeq || state.chainId !== cid) return;
       state.balance = b;
       if (!getEffectiveAccount()) { availLine.textContent = 'Connect a wallet to cash out.'; return; }
-      availLine.textContent = 'Your ' + sym + ' available on ' + chainNameOf(cid) + ': ' + (b == null ? '—' : (formatTokens(b) + ' ' + sym));
+      availLine.textContent = 'Balance: ' + (b == null ? '—' : (formatTokens(b) + ' ' + sym));
     });
   }
   // The reclaim token for the current chain — the picked accounting kind if any, else the primary token.

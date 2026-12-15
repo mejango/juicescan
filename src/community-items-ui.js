@@ -43,6 +43,9 @@ const PERM_ADJUST_721_TIERS = 24;
 const DECIMAL_INPUT = /^(?:\d+\.?\d*|\.\d+)$/;
 const SHOP_MEDIA_ACCEPT = 'image/*,video/*,audio/*,application/pdf,text/*,.md,.markdown';
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+// The SDK's item limits, which juicebox.money and revnet.money also use.
+const SHOP_ITEM_NAME_MAX = 200;
+const SHOP_ITEM_DESCRIPTION_MAX = 20000;
 
 function mediaAllowed(file) {
   const type = mediaTypeForFile(file);
@@ -649,7 +652,7 @@ export function openPostCommunityItemModal({
   // Fields column (right): Name + Price / Supply / Your share
   const fieldsCol = el('div', 'community-item-fields');
   const nameInput = document.createElement('input');
-  nameInput.type = 'text'; nameInput.maxLength = 80; nameInput.placeholder = 'Item name';
+  nameInput.type = 'text'; nameInput.maxLength = SHOP_ITEM_NAME_MAX; nameInput.placeholder = 'Item name';
   nameInput.setAttribute('aria-label', 'Item name');
   nameInput.className = 'field create-input';
 
@@ -692,7 +695,7 @@ export function openPostCommunityItemModal({
   topRow.append(mediaCol, fieldsCol);
 
   const descInput = document.createElement('textarea');
-  descInput.rows = 2; descInput.maxLength = 500; descInput.placeholder = 'Short description (optional)';
+  descInput.rows = 2; descInput.maxLength = SHOP_ITEM_DESCRIPTION_MAX; descInput.placeholder = 'Short description (optional)';
   descInput.setAttribute('aria-label', 'Short description (optional)');
   descInput.className = 'field create-input';
 

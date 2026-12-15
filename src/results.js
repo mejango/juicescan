@@ -1,6 +1,7 @@
 // src/results.js
 // Renders read/simulate return values with smart annotations
 
+import { copyPlainText } from './copy-text.js';
 import { truncAddr } from './component-base.js';
 
 export function renderResult(outputs, rawResult) {
@@ -83,9 +84,10 @@ function renderResultValue(name, type, components, value) {
     primVal.className += ' copyable';
     primVal.title = 'Click to copy';
     primVal.addEventListener('click', function() {
-      navigator.clipboard.writeText(String(value));
-      primVal.classList.add('copied');
-      setTimeout(function() { primVal.classList.remove('copied'); }, 1000);
+      copyPlainText(String(value)).then(function() {
+        primVal.classList.add('copied');
+        setTimeout(function() { primVal.classList.remove('copied'); }, 1000);
+      }, function() {});
     });
   }
 
