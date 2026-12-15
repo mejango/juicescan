@@ -98,15 +98,15 @@ describe('Learn, Build, and Why guides', () => {
     await vi.waitFor(() => expect(button.textContent).toBe('Build prompt copied'));
   });
 
-  it('copies the agent build prompt without a clipboard API', () => {
+  it.each([[true, 'Build prompt copied'], [false, 'Couldn’t copy']])('without a clipboard API, reports whether the copy worked: %s', async (copied, label) => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
-    document.execCommand = vi.fn();
+    document.execCommand = vi.fn(() => copied);
     renderBuildTab();
 
     document.querySelector('.guide-agent-prompt button').click();
 
     expect(document.execCommand).toHaveBeenCalledWith('copy');
-    expect(document.querySelector('.guide-agent-prompt button').textContent).toBe('Build prompt copied');
+    await vi.waitFor(() => expect(document.querySelector('.guide-agent-prompt button').textContent).toBe(label));
   });
 
   it('tolerates the optional Why surface being absent', () => {

@@ -597,7 +597,7 @@ function renderActivityCard(address, isOwn, live) {
   card.appendChild(status);
   var more = el('button', 'account-load-more');
   more.type = 'button';
-  more.textContent = 'Load more';
+  more.textContent = 'More activity';
   more.style.display = 'none';
   card.appendChild(more);
 
@@ -680,7 +680,7 @@ function renderActivityCard(address, isOwn, live) {
       status.style.display = 'none';
       if (!loadedAny) {
         status.style.display = '';
-        status.textContent = 'No indexed V6 activity for this account yet.';
+        status.textContent = 'No activity yet.';
       }
       more.style.display = loadedCount < totalCount ? '' : 'none';
       more.disabled = false;

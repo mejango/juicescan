@@ -8,7 +8,7 @@ import { BENDYSTRAW_MAINNET_HOST, BENDYSTRAW_TESTNET_HOST } from './bendystraw-e
 import { FORMATTERS } from './bendystraw-format.js';
 import { getManifestChains } from './chain.js';
 import { setDiscoverNetwork } from './discover.js';
-import { copyPlainText } from './component-base.js';
+import { copyPlainText } from './copy-text.js';
 import { isAddress } from 'viem';
 
 // DATA-tab chain picker follows the Discover network toggle (jb-network), like the rest of the app.

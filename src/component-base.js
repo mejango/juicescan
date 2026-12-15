@@ -1,3 +1,4 @@
+import { copyPlainText } from './copy-text.js';
 import { assertShopCallPolicy } from './shop-policy.js';
 import { mountFeeBuybackReview } from './fee-buyback-review.js';
 // src/component-base.js
@@ -905,17 +906,6 @@ export function buildTxLinkEntries(payload) {
     entries.push({ chainId: chainId, chain: tx.chain || chainNameFor(chainId), url: url.toString() });
   }
   return entries;
-}
-
-export function copyPlainText(text) {
-  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
-  return new Promise(function (resolve, reject) {
-    try {
-      var area = document.createElement('textarea'); area.value = text; area.setAttribute('readonly', '');
-      area.style.position = 'fixed'; area.style.opacity = '0'; document.body.appendChild(area); area.select();
-      var copied = document.execCommand('copy'); area.remove(); copied ? resolve() : reject(new Error('copy failed'));
-    } catch (error) { reject(error); }
-  });
 }
 
 export function appendTxLinkCopy(container, payload) {
@@ -2330,9 +2320,8 @@ export function promptLinkButton(buildText, label, title) {
   btn.addEventListener('click', function (e) {
     e.preventDefault(); e.stopPropagation();
     var text = buildText();
-    var ok = function () { btn.classList.add('comp-prompt-link--ok'); btn.textContent = '[copied]'; setTimeout(function () { btn.classList.remove('comp-prompt-link--ok'); btn.textContent = label; }, 1400); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, ok);
-    else { try { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); } catch (_) {} ok(); }
+    copyPlainText(text).then(function () { btn.classList.add('comp-prompt-link--ok'); btn.textContent = '[copied]'; }, function () { btn.textContent = '[couldn’t copy]'; });
+    setTimeout(function () { btn.classList.remove('comp-prompt-link--ok'); btn.textContent = label; }, 1400);
   });
   return btn;
 }

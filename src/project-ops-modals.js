@@ -105,14 +105,14 @@ export function buildMoveModal(project) {
     var from = state.from;
     var seq = ++moveBalanceSeq;
     state.balance = null; state.balanceVerified = false; state.token = null;
-    bal.textContent = 'Your balance: …';
+    bal.textContent = 'Balance: …';
     readBridgeableBalance(project, from).then(function (r) {
       if (seq !== moveBalanceSeq || state.from !== from) return;
       state.balance = r.balance; state.balanceVerified = !!r.verified; state.token = r.token;
       if (!getEffectiveAccount()) { bal.textContent = 'Connect a wallet to see your balance.'; updateMoveBtn(); return; }
       if (!r.verified) { bal.textContent = 'Could not verify your bridgeable balance on ' + moveChainName(from) + '. Try again shortly.'; updateMoveBtn(); return; }
       if (!r.token) { bal.textContent = 'No ERC-20 ' + sym + ' on ' + moveChainName(from) + ', claim your tokens there first to bridge.'; updateMoveBtn(); return; }
-      bal.textContent = 'Your ' + sym + ' available on ' + moveChainName(from) + ': ' + formatTokens(r.balance) + ' ' + sym;
+      bal.textContent = 'Balance: ' + formatTokens(r.balance) + ' ' + sym;
       updateMoveBtn();
     });
   }
