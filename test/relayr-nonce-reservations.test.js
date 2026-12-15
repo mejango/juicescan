@@ -299,6 +299,21 @@ describe('expired unpaid schedule retirement', () => {
     expect(loadRelayrPendingSession('payouts')).toBeNull();
     expect(relayrUnpaidUntil('payouts', { ...session, paymentHash: '0x01' })).toBeNull();
   });
+  it('still starts over an expired unpaid quote after another action pruned its reservation', async () => {
+    const tx = await buildForwardedTx(8453, ACCOUNT, TARGET, '0x12345678', 500000n);
+    await relayrPostBundle([tx], { scope: 'payouts', account: ACCOUNT });
+    const session = loadRelayrPendingSession('payouts');
+    const until = relayrUnpaidUntil('payouts', session);
+    vi.spyOn(Date, 'now').mockReturnValue(until + 1000);
+    state.timestamp = BigInt(until / 1000 + 1);
+    // Another action publishes at the same nonce: the expired reservation is pruned, its proof kept.
+    await relayrPostBundle([await entry()], journal('other'));
+    expect(reservations().map(row => row.scope)).toEqual(['other']);
+    expect(relayrUnpaidUntil('payouts', session)).toBe(until);
+    state.nonce = 8n;
+    await retireExpiredUnpaidRelayrSession('payouts', session);
+    expect(loadRelayrPendingSession('payouts')).toBeNull();
+  });
   it('archives proven expired unused requests while retaining their nonce reservations', async () => {
     const session = await published(); state.timestamp = BigInt(NOW + 61);
     const before = reservations();
