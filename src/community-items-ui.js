@@ -1628,6 +1628,15 @@ export function openCommunitySettingsModal({
     return availableTargets.filter((t) => selectedChainIds.has(t.chainId));
   }
 
+  // A fresh read: a project that replaced its shop must not have the retired one updated.
+  async function assertActiveShop(target) {
+    if (typeof loadChainShop !== 'function') return;
+    const fresh = await loadChainShop(target.chainId, true);
+    if (!fresh || !sameAddress(fresh.hook, target.hook)) {
+      throw new Error(`The shop on ${target.name} changed. Reopen settings to review again.`);
+    }
+  }
+
   const body = el('div', 'community-modal-body');
   const subtitle = el('p', 'community-modal-sub');
   subtitle.textContent = 'Anyone can add an item to your shop and keep up to this share of each sale. You can remove any item at any time.';
@@ -2030,6 +2039,7 @@ export function openCommunitySettingsModal({
     try {
       // Single active chain keeps the existing single-chain reviewed flow.
       if (!savedRows && activeTargets.length === 1 && activeTargets[0].chainId === chainId) {
+        await assertActiveShop(currentTarget);
         const live = await readCommunityStatus(client(), { chainId, projectId, hook: shop.hook, viewer: account });
         const needGrant = turnOn && !live.publisherAllowed;
         if (needGrant && (isRevnet || !live.viewerCanGrant)) {
@@ -2082,6 +2092,7 @@ export function openCommunitySettingsModal({
               if (!liveAccount || liveAccount.toLowerCase() !== account.toLowerCase()) {
                 throw new Error('The connected wallet changed. Review again.');
               }
+              await assertActiveShop(currentTarget);
               const liveBitmap = await client().readContract({
                 address: grantReq.address,
                 abi: grantReq.abi,
@@ -2151,6 +2162,7 @@ export function openCommunitySettingsModal({
             if (!liveAccount || liveAccount.toLowerCase() !== account.toLowerCase()) {
               throw new Error('The connected wallet changed. Review again.');
             }
+            await assertActiveShop(currentTarget);
           },
           onStatus: (m) => setPending(m),
         });
@@ -2173,6 +2185,7 @@ export function openCommunitySettingsModal({
       }
       setPending('Checking permissions across selected chains…');
       const liveRows = await Promise.all(activeTargets.map(async (target) => {
+        await assertActiveShop(target);
         const live = await readCommunityStatus(clientForChain(target.chainId), {
           chainId: target.chainId,
           projectId: target.projectId,
@@ -2243,6 +2256,7 @@ export function openCommunitySettingsModal({
           }
           const checkRows = targetCid != null ? [grantRowsByChain.get(Number(targetCid))].filter(Boolean) : grantRows;
           await Promise.all(checkRows.map(async ({ target, live, grantReq }) => {
+            await assertActiveShop(target);
             const c = clientForChain(target.chainId);
             const [freshStatus, liveBitmap] = await Promise.all([
               readCommunityStatus(c, { chainId: target.chainId, projectId: target.projectId, hook: target.hook, viewer: account }),
@@ -2337,6 +2351,7 @@ export function openCommunitySettingsModal({
         }
         const checkRows = targetCid != null ? [liveRowsByChain.get(Number(targetCid))].filter(Boolean) : liveRows;
         await Promise.all(checkRows.map(async ({ target, live }) => {
+          await assertActiveShop(target);
           const freshStatus = await readCommunityStatus(clientForChain(target.chainId), {
             chainId: target.chainId,
             projectId: target.projectId,

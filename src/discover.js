@@ -1926,7 +1926,7 @@ export function renderShopSection(project, shop, cart) {
             container: body, project: project, projectId: pidOn(project, project.chainId), shop: s,
             communityTiers: tiers, renderTier: renderTier, formatShopPrice: formatShopPrice,
             linkedChains: shopChainsOf(project).map(function (c) { return { id: c.id, name: c.name, projectId: pidOn(project, c.id) }; }),
-            loadChainShop: function (chainId) { return fetchProjectTiers(Object.assign({}, project, { chainId: chainId })); },
+            loadChainShop: function (chainId, fresh) { var p = Object.assign({}, project, { chainId: chainId }); if (fresh) bustTiersCache(p); return fetchProjectTiers(p); },
             runMultichain: runRelayrAcrossChains, runAuth: runAuthorityActionAcrossChains, loadPendingRelayr: loadRelayrPendingSession,
             hasPendingDirect: function (scope, acct) { return directBatchStatus(scope, acct) === 'pending'; },
             splitTools: { addRow: addSplitRecipientRow, resolveProject: resolveSplitProject, shares: tierSplitShares, materialize: materializeChainValue, requireHook: requireSplitHook, isZeroish: isZeroishAddress },
