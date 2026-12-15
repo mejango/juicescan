@@ -35,7 +35,7 @@ vi.mock('../src/component-base.js', async importOriginal => {
 });
 vi.mock('../src/ipfs-pin.js', async importOriginal => ({
   ...await importOriginal(),
-  pinFile: async file => { runtime.files.push(file); return 'ipfs://uploaded-file'; },
+  pinMedia: async file => { runtime.files.push(file); return 'ipfs://uploaded-file'; },
   pinJson: async json => { runtime.pinned.push(json); return encodedIpfsCandidates(`0x${String(runtime.pinned.length + 40).repeat(32)}`)[0]; },
 }));
 // Exercise the real editor and selected-call adapter, stopping at the durable-plan boundary.
@@ -123,8 +123,8 @@ describe('shop media editor', () => {
     URL.revokeObjectURL = vi.fn();
     openShopMediaEditor(project, tier());
     const file = new File(['png'], 'new.png', { type: 'image/png' });
-    Object.defineProperty(field('Replacement file (up to 25 MB)'), 'files', { value: [file] });
-    field('Replacement file (up to 25 MB)').dispatchEvent(new Event('change'));
+    Object.defineProperty(field('Replacement file (up to 500 MB)'), 'files', { value: [file] });
+    field('Replacement file (up to 500 MB)').dispatchEvent(new Event('change'));
     expect(document.querySelector('.shop-media-replacement-preview img').src).toBe('blob:local-selected-file');
     submit().click();
     expect(field('Or replacement image URI').disabled).toBe(true);

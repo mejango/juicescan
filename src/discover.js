@@ -58,7 +58,7 @@ import { isPendingPaymentTransaction, pendingPaymentTransactionGasCap } from './
 import { proposeSafeTx, getSafeNextNonce, listPendingSafeTxs, confirmSafeTx, executeSafeTx, safeExecRelayrTx, decodeSafeExecRelayrTx, safeQueueLink, safeHomeLink, safeTxLink, hasSafeService, safeOnChainContext, safeTxHashForCall, safeTxHashForQueuedTx, safeApprovalsOf, approveSafeHashOnChain, safeUsableConfirmationCount, fetchSafeCreation, deploySafeSameAddress, SAFE_MAX_OWNERS, readSafeOwnersBounded, readSafeUintBounded, readSafeMasterCopyBounded, readSafeVersionBounded, readSafeModulesBounded, findSavedSafeExecution } from './safe.js';
 import { buildStep, loadTray, saveTray, upsertStep, registerPowerKinds, multiSendBatchCalls, simulateBatchCalls } from './safe-batch.js';
 import { proposeSafeTransactions, txHashForSafeTx } from './safe-app.js';
-import { pinJson, pinFile, encodeIpfsUriToBytes32, base58Decode } from './ipfs-pin.js';
+import { MEDIA_MAX_BYTES, MEDIA_MAX_MB, pinJson, pinFile, pinMedia, encodeIpfsUriToBytes32, base58Decode } from './ipfs-pin.js';
 import { memoMedia, memoWithMedia } from './memo-media.js';
 import { toggleRow, deploySalt, DEPLOY_721_COMPONENTS, PAY_DATA_HOOK_RULESET_COMPONENTS, fillSplits, SPLIT_SALES_TOKEN_CREDIT_TITLE, CALLER_RECIPIENT_LABEL as DISTRIBUTION_CALLER_LABEL, callerRecipientHint } from './create-shared.js';
 import { isEnsName } from './ens.js';
@@ -1635,44 +1635,11 @@ export function renderTierMediaInto(container, m, alt, mode) {
   container.appendChild(tierMediaBadge('FILE', alt, media)); return true;
 }
 
-// Recommended max upload size — keeps IPFS-gateway load times reasonable. Over-limit images can be
-// compressed client-side; other media can't (state the limit and ask for a smaller file).
-var MAX_MEDIA_MB = 25;
-var MAX_MEDIA_BYTES = MAX_MEDIA_MB * 1024 * 1024;
 function formatFileSize(bytes) {
   if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1) + ' MB';
   if (bytes >= 1024) return Math.round(bytes / 1024) + ' KB';
   return bytes + ' B';
 }
-// Downscale + re-encode an image File until it fits under `maxBytes` (best effort). Returns a new File.
-function compressImageFile(file, maxBytes) {
-  return new Promise(function (resolve, reject) {
-    var url = URL.createObjectURL(file);
-    var img = new Image();
-    img.onload = function () {
-      var w = img.naturalWidth, h = img.naturalHeight;
-      var canvas = document.createElement('canvas'); var ctx = canvas.getContext('2d');
-      var attempts = [[1, 0.82], [1, 0.6], [0.8, 0.7], [0.8, 0.5], [0.6, 0.6], [0.6, 0.4], [0.45, 0.5], [0.35, 0.45]];
-      var i = 0, last = null;
-      var toFile = function (blob) { return new File([blob], (file.name.replace(/\.[^.]+$/, '') || 'image') + '.jpg', { type: 'image/jpeg' }); };
-      function next() {
-        if (i >= attempts.length) { URL.revokeObjectURL(url); return resolve(last ? toFile(last) : null); }
-        var a = attempts[i++];
-        canvas.width = Math.max(1, Math.round(w * a[0])); canvas.height = Math.max(1, Math.round(h * a[0]));
-        ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob(function (blob) {
-          if (!blob) return next();
-          last = blob;
-          if (blob.size <= maxBytes) { URL.revokeObjectURL(url); resolve(toFile(blob)); } else next();
-        }, 'image/jpeg', a[1]);
-      }
-      next();
-    };
-    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not read image for compression')); };
-    img.src = url;
-  });
-}
-
 // Shared NFT "cart" for one project detail: selection (tierId→qty) + resolved names, with subscribers so
 // the Overview strip and the Shop tab stay in sync (selecting in either place updates both). Qty changes
 // notify `subscribe` listeners; name resolutions notify `onName` listeners (kept separate so a late name
@@ -2356,7 +2323,7 @@ function openAddTierModal(project, shop) {
   var descriptionInput = el('textarea', 'operator-edit-textarea'); descriptionInput.rows = 3; descriptionInput.placeholder = 'What is this item?'; content.appendChild(descriptionInput);
 
   var ilbl = el('div', 'operator-edit-label'); ilbl.style.marginTop = '10px'; ilbl.textContent = 'Media'; content.appendChild(ilbl);
-  var isub = el('div', 'operator-edit-sub'); isub.textContent = 'Image, gif, video, audio, PDF, text… up to ' + MAX_MEDIA_MB + ' MB.'; content.appendChild(isub);
+  var isub = el('div', 'operator-edit-sub'); isub.textContent = 'Image, gif, video, audio, PDF, text… up to ' + MEDIA_MAX_MB + ' MB.'; content.appendChild(isub);
   var imgRow = el('div', 'operator-edit-logo');
   var imgPrev = document.createElement('img'); imgPrev.className = 'operator-edit-logo-prev'; imgPrev.style.display = 'none'; imgRow.appendChild(imgPrev);
   var videoPrev = document.createElement('video'); videoPrev.className = 'operator-edit-logo-prev'; videoPrev.style.display = 'none';
@@ -2401,29 +2368,9 @@ function openAddTierModal(project, shop) {
   }
   function checkSize() {
     var f = selectedMedia; if (!f) { mediaMsg.style.display = 'none'; return; }
-    if (f.size <= MAX_MEDIA_BYTES) { mediaMsg.style.display = 'none'; return; }
-    mediaMsg.style.display = ''; mediaMsg.className = 'operator-edit-mediamsg warn'; mediaMsg.innerHTML = '';
-    var over = document.createTextNode('This file is ' + formatFileSize(f.size) + ', over the ' + MAX_MEDIA_MB + ' MB max. ');
-    mediaMsg.appendChild(over);
-    if (mediaTypeForFile(f).indexOf('image') === 0) {
-      var comp = el('button', 'operator-cta'); comp.textContent = 'Compress to fit';
-      comp.addEventListener('click', function (e) {
-        e.preventDefault();
-        mediaMsg.className = 'operator-edit-mediamsg'; mediaMsg.textContent = 'Compressing…';
-        compressImageFile(f, MAX_MEDIA_BYTES).then(function (cf) {
-          if (cf && cf.size <= MAX_MEDIA_BYTES) {
-            setMedia(cf);
-            mediaMsg.className = 'operator-edit-mediamsg ok'; mediaMsg.textContent = 'Compressed to ' + formatFileSize(cf.size) + '';
-          } else {
-            setMedia(cf || f); checkSize();
-            if (cf) mediaMsg.innerHTML = 'Compressed to ' + formatFileSize(cf.size) + ', still over the limit, try a smaller source.';
-          }
-        }).catch(function () { mediaMsg.className = 'operator-edit-mediamsg warn'; mediaMsg.textContent = 'Could not compress this image, choose a smaller file.'; });
-      });
-      mediaMsg.appendChild(comp);
-    } else {
-      mediaMsg.appendChild(document.createTextNode('Video/audio/other files can’t be compressed here, choose a smaller file.'));
-    }
+    if (f.size <= MEDIA_MAX_BYTES) { mediaMsg.style.display = 'none'; return; }
+    mediaMsg.style.display = ''; mediaMsg.className = 'operator-edit-mediamsg warn';
+    mediaMsg.textContent = 'This file is ' + formatFileSize(f.size) + ', over the ' + MEDIA_MAX_MB + ' MB max. Choose a smaller file.';
   }
   imgFile.addEventListener('change', function () {
     var f = imgFile.files && imgFile.files[0];
@@ -3118,11 +3065,11 @@ async function prepareAddTiers(project, selectedChains, operatorAddr, forms, set
         splitDefs[di].byChain = info.byChain;
       }
     }
-    if (form.imageFile && form.imageFile.size > MAX_MEDIA_BYTES) { throw new Error(label + 'media is over the ' + MAX_MEDIA_MB + ' MB max'); }
+    if (form.imageFile && form.imageFile.size > MEDIA_MAX_BYTES) { throw new Error(label + 'media is over the ' + MEDIA_MAX_MB + ' MB max'); }
     var mediaUri = '', mediaType = '';
     if (form.imageFile) {
       setStatus(label + 'pinning media…', 'pending');
-      mediaUri = await pinFile(form.imageFile, name);
+      mediaUri = await pinMedia(form.imageFile, name);
       mediaType = mediaTypeForFile(form.imageFile);
     }
     var tierMeta = build721TierMetadata({
@@ -3800,7 +3747,7 @@ export function openShopMediaEditor(project, tier) {
     if (type !== 'textarea') input.type = type;
     input.className = 'field create-input'; input.setAttribute('aria-label', labelText); wrap.appendChild(input); content.appendChild(wrap); return input;
   }
-  var file = field('Replacement file (up to 25 MB)', 'file');
+  var file = field('Replacement file (up to ' + MEDIA_MAX_MB + ' MB)', 'file');
   var imageUri = field('Or replacement image URI', 'text'); imageUri.placeholder = 'ipfs://… or https://…';
   var replacementPreview = el('div', 'tier-detail-art shop-media-replacement-preview'); replacementPreview.style.display = 'none'; content.appendChild(replacementPreview);
   var previewUrl;
@@ -3808,7 +3755,7 @@ export function openShopMediaEditor(project, tier) {
     if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
     replacementPreview.replaceChildren();
     var selected = file.files && file.files[0];
-    if (selected && selected.size <= MAX_MEDIA_BYTES) {
+    if (selected && selected.size <= MEDIA_MAX_BYTES) {
       previewUrl = URL.createObjectURL(selected);
       var type = mediaTypeForFile(selected) || 'application/octet-stream';
       // These object URLs are created from this local file selection. The remote-media renderer deliberately
@@ -3865,7 +3812,7 @@ export function openShopMediaEditor(project, tier) {
         if (changeName.checked) edits.name = name.value;
         if (changeDescription.checked) edits.description = description.value;
         setStatus('Preserving each chain’s metadata and uploading the replacement…', 'pending');
-        var updates = await prepareShopMediaMetadata(current, edits, { pinFile: pinFile, pinJson: pinJson, encodeUri: encodeIpfsUriToBytes32 });
+        var updates = await prepareShopMediaMetadata(current, edits, { pinMedia: pinMedia, pinJson: pinJson, encodeUri: encodeIpfsUriToBytes32 });
         var calls = updates.map(function (update) {
           var args = shopMediaMetadataArgs(update.hook, update.tierId, update.encodedUri);
           return { chainId: update.chainId, chainName: update.chainName, to: update.hook, abi: SHOP_MEDIA_METADATA_ABI,

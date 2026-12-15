@@ -3011,7 +3011,6 @@ input[type="checkbox"].field {
 .operator-edit-logo-clear:hover { color: var(--c-pink); }
 .operator-edit-mediamsg { font-size: 11px; color: var(--muted-2); margin-top: 6px; line-height: 1.45; }
 .operator-edit-mediamsg.warn { color: var(--c-orange); }
-.operator-edit-mediamsg.ok { color: var(--c-green); }
 .operator-adv-toggle { display: inline-block; margin-top: 12px; font-size: 11px; }
 .operator-cat-select {
   display: block; width: 100%; box-sizing: border-box; font-family: inherit; font-size: 12px;

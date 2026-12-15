@@ -31,12 +31,18 @@ function getPinataJwt() {
 
 var CENTER_PINS = 'https://juicebox.center/v1/pins/';
 var PIN_TIMEOUT_MS = 30_000;
+// A large video on a slow connection needs minutes to upload.
+var MEDIA_TIMEOUT_MS = 10 * 60_000;
+// Center's limits: its image route takes images up to 25 MB, its media route everything else up to 500 MB.
+var IMAGE_MAX_BYTES = 25 * 1024 * 1024;
+export var MEDIA_MAX_MB = 500;
+export var MEDIA_MAX_BYTES = MEDIA_MAX_MB * 1024 * 1024;
 // The CID of zero bytes: a file that uploaded as empty.
 var EMPTY_FILE_CID = 'QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH';
 
-function pinSignal() {
+function pinSignal(ms) {
   return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-    ? AbortSignal.timeout(PIN_TIMEOUT_MS)
+    ? AbortSignal.timeout(ms || PIN_TIMEOUT_MS)
     : undefined;
 }
 
@@ -59,7 +65,7 @@ async function pinThroughCenter(path, init) {
 // Settings strip for the DATA tab — mirrors renderBendystrawSettings. Lets the user paste a Pinata
 // JWT used by the Create flow to pin logos/metadata. Stored in this browser only.
 // Pin a File/Blob. Returns "ipfs://<cid>". Throws on misconfig or HTTP error (caller shows the message).
-export async function pinFile(file, name) {
+export async function pinFile(file, name, timeoutMs) {
   var jwt = getPinataJwt();
   var fname = (file && file.name) || name || 'upload';
   if (file && file.size === 0) throw new Error('"' + fname + '" is empty (0 bytes). Choose the file again.');
@@ -72,21 +78,23 @@ export async function pinFile(file, name) {
   form.append('file', file, fname);
   form.append('network', 'public');
   form.append('name', name || fname);
-  var res = await fetch(UPLOAD_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + jwt }, body: form, signal: pinSignal() });
+  var res = await fetch(UPLOAD_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + jwt }, body: form, signal: pinSignal(timeoutMs) });
   return await readPinResponse(res);
 }
 
-// Pin non-image media (video, audio, PDF, text, or images over the image limit) via Center's /v1/pins/media.
+// Pin a shop item's media: an image within the image limit as an image, anything else (video, audio, PDF, text or a
+// larger image) through Center's media route.
 export async function pinMedia(file, name) {
+  if (file && /^image\//.test(file.type) && file.size <= IMAGE_MAX_BYTES) return pinFile(file, name);
   var jwt = getPinataJwt();
   var fname = (file && file.name) || name || 'upload';
   if (file && file.size === 0) throw new Error('"' + fname + '" is empty (0 bytes). Choose the file again.');
   if (!jwt) {
     var centerForm = new FormData();
     centerForm.append('file', file, fname);
-    return pinThroughCenter('media', { method: 'POST', body: centerForm });
+    return pinThroughCenter('media', { method: 'POST', body: centerForm, signal: pinSignal(MEDIA_TIMEOUT_MS) });
   }
-  return pinFile(file, name);
+  return pinFile(file, name, MEDIA_TIMEOUT_MS);
 }
 
 // Pin a JSON object. Returns a CIDv0 URI which can safely be reduced to the bytes32 digest used by

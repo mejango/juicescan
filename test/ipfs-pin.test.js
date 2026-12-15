@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { encodeIpfsUriToBytes32, pinFile, pinJson, unixFsFileBlock } from '../src/ipfs-pin.js';
+import { encodeIpfsUriToBytes32, pinFile, pinMedia, pinJson, unixFsFileBlock } from '../src/ipfs-pin.js';
 
 const DIGEST = '0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
 const CIDV0 = 'QmNLfbof5rLekrACjeuLk9JmGZD2HDBHCU4z16iYKmx5SE';
@@ -79,6 +79,24 @@ describe('pinning through Juicebox Center with no key', () => {
     await expect(pinFile(new File([new Uint8Array([1])], 'logo.png', { type: 'image/png' }))).resolves.toBe('ipfs://' + CIDV0);
     expect(fetchMock.mock.calls[0][0]).toBe('https://juicebox.center/v1/pins/file');
     expect(fetchMock.mock.calls[0][1].body.get('file').name).toBe('logo.png');
+  });
+
+  it('sends item media to the route that takes it', async () => {
+    const fetchMock = vi.fn(async () => reply(201, { cid: CIDV0 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const bigImage = new File([new Uint8Array([1])], 'big.png', { type: 'image/png' });
+    Object.defineProperty(bigImage, 'size', { value: 26 * 1024 * 1024 });
+    for (const [file, route] of [
+      [new File(['a'], 'a.png', { type: 'image/png' }), 'file'],
+      [new File(['a'], 'a.mp4', { type: 'video/mp4' }), 'media'],
+      [new File(['a'], 'a.pdf', { type: 'application/pdf' }), 'media'],
+      [new File(['a'], 'a.md'), 'media'],
+      [bigImage, 'media'],
+    ]) {
+      fetchMock.mockClear();
+      await expect(pinMedia(file)).resolves.toBe('ipfs://' + CIDV0);
+      expect(fetchMock.mock.calls[0][0]).toBe('https://juicebox.center/v1/pins/' + route);
+    }
   });
 
   it('stops on an empty file, a spent budget, a refusal and a reply with no CID', async () => {

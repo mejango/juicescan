@@ -1,4 +1,5 @@
 import { isAddress } from 'viem';
+import { MEDIA_MAX_BYTES, MEDIA_MAX_MB } from './ipfs-pin.js';
 
 export var SHOP_MEDIA_METADATA_ABI = [{ type: 'function', name: 'setMetadata', stateMutability: 'nonpayable',
   inputs: [{ name: 'name', type: 'string' }, { name: 'symbol', type: 'string' }, { name: 'baseUri', type: 'string' },
@@ -76,8 +77,8 @@ export async function prepareShopMediaMetadata(rows, edits, services) {
   });
   var applied = Object.assign({}, edits);
   if (edits.file) {
-    if (!Number.isFinite(edits.file.size) || edits.file.size <= 0 || edits.file.size > 25 * 1024 * 1024) throw new Error('Choose a media file between 1 byte and 25 MB.');
-    applied.mediaUri = await services.pinFile(edits.file, name);
+    if (!Number.isFinite(edits.file.size) || edits.file.size <= 0 || edits.file.size > MEDIA_MAX_BYTES) throw new Error('Choose a media file between 1 byte and ' + MEDIA_MAX_MB + ' MB.');
+    applied.mediaUri = await services.pinMedia(edits.file, name);
     applied.mediaType = edits.mediaType || 'application/octet-stream';
   }
   var prepared = rows.map(function (row) {
