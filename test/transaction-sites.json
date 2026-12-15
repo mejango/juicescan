@@ -213,7 +213,7 @@
     },
     "src/relayr.js": {
       "counts": {
-        "providerRequest": 5,
+        "providerRequest": 6,
         "relayrPay": 2,
         "relayrPostBundle": 4,
         "sendTransaction": 1,

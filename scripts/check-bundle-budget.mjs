@@ -18,7 +18,8 @@ import { gzipSync } from 'node:zlib';
 // gzip 743_000 -> 744_000: Signal mode and the note's picture field (743_044 measured).
 // gzip 744_000 -> 746_500: the link-icon Share, each feed row's share sheet and its ?activity= link (745_724 measured).
 // gzip 746_500 -> 750_000: Community added ranking, Overview/Shop/detail value callout, Poster share review and Croptop feed cleanup (748_894 measured; modals stay lazy).
-const startupBudget = { raw: 3_930_000, gzip: 750_000 };
+// raw 3_930_000 -> 3_935_000, gzip 750_000 -> 751_500: several calls on one chain in one Relayr bundle (batch merge, its pre-payment log check and proof; 3,930,198 raw, 750,593 gzip measured).
+const startupBudget = { raw: 3_935_000, gzip: 751_500 };
 
 const budgets = {
   // Open-first states (pending review rows, busy buttons, stale-while-refreshing marks) measure 248,424 B raw, 50,173 B gzip.

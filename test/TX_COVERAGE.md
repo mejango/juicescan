@@ -157,6 +157,18 @@ queue replacement boundaries, monotonic IDs, fractional-day Revnet intervals and
 `transaction-receipt-verifier.test.js` and `create-direct-recovery.test.js` keep failed semantic receipts held
 through reload and restore proven pre-wallet aborts to a discardable state.
 
+### Several calls on one chain in one bundle
+
+A change with more than one forwarded call on a chain signs each call one forwarder nonce after the last, and
+`batchForwardedTxs` merges them into one `executeBatch` entry that refunds no one, so the bundle keeps one
+entry, one quote and one payment per chain. A batch runs through a failing call without reverting, so both
+checks read `ExecutedForwardRequest` logs: `verifyRelayrQuotedRequests` simulates the batch with
+`eth_simulateV1` before any payment (the additional public-RPC `providerRequest` occurrence in
+`src/relayr.js`, not a wallet RPC) and refuses a node that cannot report them, and
+`verifyDestinationReceipts` accepts a destination only when every request logged success. Tests in
+`test/relayr-forwarding.test.js` and `test/discover-relayr-routing.test.js` cover the signing order, the
+merge, the pre-payment refusal and the proof.
+
 ### Expired unpaid schedule retirement
 
 The additional `providerRequest` occurrence in `src/relayr.js` is the existing account payment lock used
