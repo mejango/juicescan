@@ -54,7 +54,7 @@ import { openDistributionAcrossChains } from '../src/discover.js';
 
 const project = { id: 12, chainId: 8453, idByChain: { 8453: 12, 10: 99 }, tokenSymbol: 'TEST',
   chains: [{ id: 8453, name: 'Base' }, { id: 10, name: 'Optimism' }] };
-const submit = () => Array.from(document.querySelectorAll('button')).find(button => /on selected chains|Resume distribution/.test(button.textContent));
+const submit = () => Array.from(document.querySelectorAll('button')).find(button => /on selected chains|^Resume$/.test(button.textContent));
 
 beforeEach(() => {
   document.body.innerHTML = '';
@@ -93,7 +93,7 @@ describe('aggregate distribution controls', () => {
   it('resumes a saved payout action without reading changed balances or requiring new amounts', async () => {
     runtime.saved = true;
     openDistributionAcrossChains(project, 'payouts');
-    expect(submit().textContent).toBe('Resume distribution');
+    expect(submit().textContent).toBe('Resume');
     expect(runtime.reads).toEqual([]);
     submit().click();
     await vi.waitFor(() => expect(runtime.saved).toBe(false));

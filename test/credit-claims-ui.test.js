@@ -72,7 +72,7 @@ it('resumes a saved action before reading changed balances, including when no po
   const modal = buildClaimModal(project, []);
   document.body.appendChild(modal);
   const button = modal.querySelector('.claim-selected-btn');
-  expect(button.textContent).toBe('Resume saved credit claims');
+  expect(button.textContent).toBe('Resume');
   button.click();
   await vi.waitFor(() => expect(mocks.acknowledge).toHaveBeenCalled());
   expect(mocks.read).not.toHaveBeenCalled();

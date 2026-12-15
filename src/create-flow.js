@@ -3723,7 +3723,7 @@ function renderDeploy(state, render) {
         });
       }); directNote.appendChild(releaseDirect);
     }
-    var resumeDirect = el('button', 'create-btn primary'); resumeDirect.textContent = state.deploying ? 'Checking launch…' : 'Resume saved launch'; resumeDirect.disabled = state.deploying;
+    var resumeDirect = el('button', 'create-btn primary'); resumeDirect.textContent = state.deploying ? 'Checking launch…' : 'Resume'; resumeDirect.disabled = state.deploying;
     resumeDirect.addEventListener('click', function () { deploy(state, render); }); directNote.appendChild(resumeDirect);
     if (savedDirect.plans.every(function (plan) { return plan.status === 'ready' && !plan.hash && !(plan.failedHashes || []).length; })) {
       var discardDirect = el('button', 'create-btn ghost'); discardDirect.textContent = 'Discard unsubmitted launch'; discardDirect.disabled = state.deploying;
@@ -3822,7 +3822,7 @@ function renderDeploy(state, render) {
   if (feeds.status === 'bad') {
     feeds.issues.forEach(function (issue) { wrap.appendChild(warnNote(issue)); });
     var feedRetry = el('button', 'create-io-btn');
-    feedRetry.type = 'button'; feedRetry.textContent = 'Retry';
+    feedRetry.type = 'button'; feedRetry.textContent = 'Try again';
     feedRetry.addEventListener('click', function () { resetLaunchFeedGate(); render(); });
     wrap.appendChild(feedRetry);
   }

@@ -615,7 +615,7 @@ export function openPostCommunityItemModal({
   const pendingText = el('div');
   const resumeBtn = el('button', 'create-btn');
   resumeBtn.type = 'button';
-  resumeBtn.textContent = 'Resume pending submission';
+  resumeBtn.textContent = 'Resume';
   resumeBtn.style.marginTop = '8px';
   pendingBanner.append(pendingText, resumeBtn);
   body.appendChild(pendingBanner);
@@ -1647,7 +1647,7 @@ export function openCommunitySettingsModal({
   const pendingText = el('span', 'community-pending-text');
   const resumeBtn = el('button', 'operator-cta community-pending-btn');
   resumeBtn.type = 'button';
-  resumeBtn.textContent = 'Resume pending update';
+  resumeBtn.textContent = 'Resume';
   pendingBanner.append(pendingText, resumeBtn);
   body.appendChild(pendingBanner);
 
