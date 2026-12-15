@@ -14,6 +14,7 @@ import { assertShopCallPolicy } from './shop-policy.js';
 // No API key. Host confirmed from juice-sdk-v4: https://api.relayr.ba5ed.com
 
 import { decodeFunctionData, encodeFunctionData, isAddress, keccak256, stringToHex } from 'viem';
+import { RELAYR_PAYMENT_INTRO } from './relayr-lines.js';
 import { getWalletClient, invokeWallet, isSafeConnected, getAccount, createPublicClientForChain, getAddress, switchChain, getViewAs, VIEW_AS_TX_ERROR, waitForTrackedTransactionReceipt, confirmTransactionModal } from './component-base.js';
 import { CHAINS, chainNameFor } from './chain.js';
 import { decodeSafeExecRelayrTx, hasExactSafeExecutionSuccess, readSafeUintBounded } from './safe.js';
@@ -800,7 +801,7 @@ export async function relayrPay(payment, expectedAccount, onSubmitted, expectedB
     args: { bundleUuid: details.bundleUuid, paymentDeadline: details.deadline.toString(), selector: RELAYR_PAYMENT_SELECTOR },
     calldata: details.calldata, value: details.amount,
   }, {
-    title: 'Review Relayr payment', confirmText: 'Agree & pay Relayr',
+    title: 'Review Relayr payment', confirmText: 'Agree & pay Relayr', steps: ['Pay the relay fee once'], stepsIntro: RELAYR_PAYMENT_INTRO,
     description: 'This separate native payment funds the already-reviewed Relayr bundle. Verify the exact destination, value, bundle ID, deadline, selector, and raw calldata before opening your wallet.',
   });
   if (!approved) throw new Error('Cancelled');

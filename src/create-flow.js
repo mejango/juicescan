@@ -23,6 +23,7 @@ import {
   createPublicClientForChain, getWalletClient, switchChain, truncAddr, ZERO_ADDRESS as ZERO, errMessage, isAddr, addrOrZero, promptFoot,
   resolveContractName, getChainTokens, txExplorerUrl,
 } from './component-base.js';
+import { RELAYR_SIGNING_INTRO } from './relayr-lines.js';
 import {
   launchProjectAbi, buildRulesetConfigs, createDefaultRuleset,
 } from './launch-component.js';
@@ -5195,6 +5196,7 @@ async function runDeploy(state, owner) {
     return {
       title: relayr ? 'Review the raw data sent to Relayr' : 'Review the transaction' + (multi ? 's' : ''),
       confirmText: multi ? 'Confirm & simulate' : (isRev ? 'Confirm & deploy' : 'Confirm & launch'),
+      stepsIntro: relayr ? RELAYR_SIGNING_INTRO : undefined,
       steps: relayr
         ? state.chainIds.map(function (cid) { return 'Sign for ' + chainName(cid); }).concat(['Pay the relay fee once'])
         : state.chainIds.map(function (cid) { return (isRev ? 'Deploy the revnet' : 'Launch the project') + ' on ' + chainName(cid); }),
@@ -5206,7 +5208,7 @@ async function runDeploy(state, owner) {
   }
   var opening = reviewOptions();
   var review = openPendingReview({ action: (isRev ? 'Deploy revnet' : 'Launch project') + ' on ' + chainNames, rows: knownRows.concat([['Creation fee', null]]) },
-    { title: opening.title, confirmText: opening.confirmText, steps: opening.steps });
+    { title: opening.title, confirmText: opening.confirmText, steps: opening.steps, stepsIntro: opening.stepsIntro });
   function cancelled() { push('Launch cancelled: nothing was simulated or sent.'); return false; }
   if (review.closed) return cancelled();
   // The deploy charges msg.value == JBProjects.creationFee() on each chain. Read alongside the feed check and the pins.
@@ -5374,7 +5376,7 @@ async function runDeploy(state, owner) {
   // each chain server-side and only returns a quote if every leg would succeed. Sign one request per chain,
   // post the bundle for a quote, let the user CHOOSE which chain to pay gas on, then pay once.
   for (var safeIndex = 0; safeIndex < plans.length; safeIndex++) await checkSafeCreation(plans[safeIndex], signer);
-  push('Sign one request per chain, gas is paid once at the end.');
+  push(RELAYR_SIGNING_INTRO);
   var gases = await Promise.all(plans.map(function (plan) { return estimateLaunchGas(plan, signer); }));
   // The exact calls are kept in this browser so a chain the bundle does not finish can be signed again unchanged.
   var launchCalls = plans.map(function (plan, index) {
