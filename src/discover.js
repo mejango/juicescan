@@ -6843,8 +6843,9 @@ export function appendHeaderStats(statLine, project) {
     var rWrap = el('span', 'usd-balance');
     var rStrong = el('strong', 'usd-balance-fig'); rStrong.textContent = formatUsd(raised); rWrap.appendChild(rStrong);
     rWrap.appendChild(document.createTextNode(' raised'));
-    var rows = raisedByChainRows(stats.byChain, (project.chains || []).map(function (c) { return Number(c.id); }));
-    if (rows.length) {
+    var addBreakdown = function (byChain) {
+      var rows = raisedByChainRows(byChain, (project.chains || []).map(function (c) { return Number(c.id); }));
+      if (!rows.length) return;
       // The same hover the balance has: what each chain raised, then the total.
       var pop = el('div', 'usd-balance-pop');
       rows.concat([{ name: 'All chains', text: formatUsd(raised), total: true }]).forEach(function (r) {
@@ -6856,7 +6857,9 @@ export function appendHeaderStats(statLine, project) {
         row.appendChild(name); row.appendChild(val); pop.appendChild(row);
       });
       rWrap.classList.add('usd-balance--has-pop'); rWrap.appendChild(pop);
-    }
+    };
+    if (stats.byChain) addBreakdown(stats.byChain);
+    else if (stats.groupId) fetchRaisedByChain(stats.groupId).then(function (byChain) { stats.byChain = byChain; addBreakdown(byChain); });
     statLine.appendChild(rWrap);
     statLine.appendChild(headSep());
   }
@@ -8596,8 +8599,17 @@ function mountProjectRouteSkeleton() {
   // is mounted. The numeric load below will install a fresh connected controller.
   _activeDetail = null;
   if (!_container) return;
-  _container.appendChild(renderDetailSkeleton());
+  var skeleton = renderDetailSkeleton();
+  _container.appendChild(skeleton);
+  // The indexer allows each visitor so many requests a minute, and a read over that waits for the next one.
+  setTimeout(function () {
+    if (!skeleton.isConnected) return;
+    var note = el('p', 'backoffice-intro'); note.setAttribute('role', 'status');
+    note.textContent = 'Still loading. This can take up to a minute when there are many requests.';
+    skeleton.insertBefore(note, skeleton.children[1] || null);
+  }, SLOW_ROUTE_MS);
 }
+var SLOW_ROUTE_MS = 8000;
 
 // A route that names no project: say so, as juicebox.money's 404 does, instead of silently showing the grid.
 export var ROUTE_NOT_FOUND_TITLE = 'This juicebox is empty';
@@ -8606,7 +8618,7 @@ function renderRouteNotFound() { renderRouteMessage(ROUTE_NOT_FOUND_TITLE, ROUTE
 
 function renderHandleRouteError(handle, message) { renderRouteMessage(handle ? ('@' + handle) : 'Project handle', message); }
 
-function renderRouteMessage(heading, message) {
+function renderRouteMessage(heading, message, retry) {
   if (!_container) return;
   if (_gridWrapper) _gridWrapper.style.display = 'none';
   removeProjectDetails();
@@ -8618,6 +8630,10 @@ function renderRouteMessage(heading, message) {
   var card = el('div', 'detail-card');
   var title = el('div', 'detail-card-title'); title.textContent = heading; card.appendChild(title);
   var body = el('div', 'detail-card-body backoffice-intro'); body.textContent = message; card.appendChild(body);
+  if (retry) {
+    var again = el('button', 'operator-cta'); again.type = 'button'; again.textContent = 'Try again';
+    again.addEventListener('click', retry); card.appendChild(again);
+  }
   wrap.appendChild(card);
   _container.appendChild(wrap);
 }
@@ -8886,7 +8902,7 @@ export function applyDiscoverRoute(route, routeContext) {
     }).catch(function (error) {
       if (seq !== _discoverRouteSeq) return;
       if (routeContext && routeContext.handle) renderHandleRouteError(routeContext.handle, errMessage(error, 'Could not refresh this verified project.'));
-      else showProjectGrid(true);
+      else renderLoadFailed();
     });
     subscribeProjectRefresh(id, urlChain, applyFreshProject, shown);
   }
@@ -8917,9 +8933,18 @@ export function applyDiscoverRoute(route, routeContext) {
   ensureGroups().then(function (groups) {
     if (seq !== _discoverRouteSeq) return;
     var g = projectGroupForDeployment(groups, chainId, id);
-    if (!g) { renderRouteNotFound(); return; }
-    loadProjectGroup(g);
-  }).catch(function () { if (seq === _discoverRouteSeq) showProjectGrid(true); });
+    if (g) { loadProjectGroup(g); return; }
+    // The list above skips a project whose read failed, so ask for this one before calling it missing.
+    return read(chainId, 'JBDirectory', controllerOfAbi, 'controllerOf', [BigInt(id)]).then(function (controller) {
+      if (seq !== _discoverRouteSeq) return;
+      if (!controller || controller === ZERO_ADDRESS) renderRouteNotFound();
+      else loadProjectGroup(verifiedHandleProjectGroup([], chainId, id));
+    });
+  }).catch(function () { if (seq === _discoverRouteSeq) renderLoadFailed(); });
+
+  function renderLoadFailed() {
+    renderRouteMessage('Could not load this project', 'The project could not be read right now. Try again in a minute.', function () { applyDiscoverRoute(route, routeContext); });
+  }
 }
 
 // Pure: classify the primary-search query. A full 0x address or an ENS-looking name surfaces an
@@ -9375,15 +9400,18 @@ function renderProjectCard(project) {
     // the real current-holder count (same aggregation the detail header uses).
     var ownersVal = el('span', ''); ownersVal.textContent = '…';
     stats.appendChild(statItem(projectParticipantStatLabel(project.isRevnet), ownersVal));
-    fetchOwnersCount(project).then(function (result) {
-      if (!ownersVal.isConnected) return;
-      ownersVal.textContent = ownerCountText(result);
-      ownersVal.title = result && !result.exact
-        ? project.isRevnet
-          ? 'At least this many unique owners were found before the indexer result cap.'
-          : 'At least this many unique token holders were found before the indexer result cap.'
-        : '';
-    }).catch(function () { if (ownersVal.isConnected) ownersVal.textContent = '—'; });
+    // Each count pages through the project's holders, so a card reads it only once it is near the screen.
+    onceNear(card, function () {
+      fetchOwnersCount(project).then(function (result) {
+        if (!ownersVal.isConnected) return;
+        ownersVal.textContent = ownerCountText(result);
+        ownersVal.title = result && !result.exact
+          ? project.isRevnet
+            ? 'At least this many unique owners were found before the indexer result cap.'
+            : 'At least this many unique token holders were found before the indexer result cap.'
+          : '';
+      }).catch(function () { if (ownersVal.isConnected) ownersVal.textContent = '—'; });
+    });
   }
   card.appendChild(stats);
 
@@ -15594,6 +15622,15 @@ export function loadOnReach(node, load) {
   }
   rearm();
   return rearm;
+}
+
+// Run `load` once, when `node` comes near the screen.
+function onceNear(node, load) {
+  if (typeof IntersectionObserver !== 'function') { load(); return; }
+  var observer = new IntersectionObserver(function (entries) {
+    if (entries.some(function (entry) { return entry.isIntersecting; })) { observer.disconnect(); load(); }
+  }, { rootMargin: '200px' });
+  observer.observe(node);
 }
 
 // The project's feed rows in one transaction on one chain, as the feed merges them.
@@ -24017,6 +24054,13 @@ function poolHistoryCounts(pool, chainId) {
     .then(function (data) { return poolHistoryKey(pool, [data.swapEvents, data.buybackPoolEvents, data.buybackPoolLiquidityEvents]); });
 }
 
+// What each chain of a group raised. Its absence only removes the hover.
+function fetchRaisedByChain(groupId) {
+  return optionalWithin(bendystrawQuery(BENDYSTRAW_RAISED_BY_CHAIN_QUERY, { suckerGroupId: groupId, version: BENDYSTRAW_VERSION, limit: 20 })
+    .then(function (data) { return (data && data.projects && data.projects.items) || []; })
+    .catch(function () { return []; }), INDEXED_STATS_TIMEOUT_MS, []);
+}
+
 // Indexed project stats (volume / payments / contributors) from Bendystraw. Prefers the
 // cross-chain sucker-group aggregate (the honest omnichain total) over the single-chain
 // project row. Returns null on any failure — never fabricates.
@@ -24033,14 +24077,10 @@ async function fetchProjectIndexedStats(id, chainId) {
     if (p.suckerGroupId) {
       var agg = await optionalWithin(loadBendystrawSuckerGroupStats(p.suckerGroupId, p.suckerGroupId)
         .catch(function () { return null; }), INDEXED_STATS_TIMEOUT_MS, null);
-      // Each chain's share, for the raised hover. Its absence only removes the hover.
-      stats.byChain = await optionalWithin(bendystrawQuery(BENDYSTRAW_RAISED_BY_CHAIN_QUERY, { suckerGroupId: p.suckerGroupId, version: BENDYSTRAW_VERSION, limit: 20 })
-        .then(function (data) { return (data && data.projects && data.projects.items) || []; })
-        .catch(function () { return []; }), INDEXED_STATS_TIMEOUT_MS, []);
-      // Without the group total the headline is this chain's own figure: no breakdown beside it.
-      if (!agg) stats.byChain = [];
       if (agg) {
         stats.volumeUsd = agg.volumeUsd;
+        // Only a group total has a breakdown by chain, which the project page reads for its hover.
+        stats.groupId = p.suckerGroupId;
         stats.paymentsCount = Number(agg.paymentsCount) || 0;
         stats.contributorsCount = Number(agg.contributorsCount) || 0;
       }
