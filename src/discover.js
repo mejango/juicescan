@@ -13499,8 +13499,8 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
       if (directBatchStatus(confirmOpts.pendingScope, account) === 'pending') throw new Error('Both direct transaction receipts and a Relayr request are saved for this action. Verify the original transactions before submitting either request again.');
       var quoted = restored.paymentState === 'quoted' && relayrResumeQuotedBundle(confirmOpts.pendingScope);
       // After a reload its exact quote is gone and nothing can pay it: stop, so the action can say when to start over.
-      // A schedule keeps its own Rebuild recovery in monitorRelayrSession.
-      if (restored.paymentState === 'quoted' && !quoted && !restored.scheduleValidUntil) {
+      // An expired schedule keeps its own Rebuild recovery in monitorRelayrSession.
+      if (restored.paymentState === 'quoted' && !quoted && !relayrScheduleCanBeRetired(restored)) {
         renderRelayrRecoveryPanel(setStatus, restored, 'waiting');
         var unpayable = new Error('This signed request was never paid, and its quote is gone after a reload. Nothing was paid.');
         unpayable.code = 'RELAYR_QUOTE_RECOVERY_PENDING'; unpayable.relayrSession = restored;
