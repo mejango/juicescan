@@ -1549,7 +1549,7 @@ export function openPostCommunityItemModal({
               ['Supply', count >= TIER_UNLIMITED_SUPPLY ? 'Unlimited' : String(count)],
               ['Sale splits', splitSummary],
               ...entries.map(({ target, quote }) => [`${target.name} first copy`, postPaymentSummary(quote)]),
-              ['Total (before relay fee)', `${exactEth(totalEth)} (buy first copy on each chain)`],
+              ['Total (before network fee)', `${exactEth(totalEth)} (buy first copy on each chain)`],
             ],
           },
           reverify: async (targetCid) => {
