@@ -15,14 +15,14 @@ vi.mock('../src/component-base.js', async original => ({ ...await original(), ge
   } }),
 }));
 vi.mock('../src/ipfs-pin.js', async original => ({ ...await original(),
-  pinJson: vi.fn(async () => 'ipfs://QmYwAPJzv5CZsnAzt8auVZRnGiULpZfw3xrYbWyR3kzLQx'), pinFile: vi.fn() }));
+  pinJson: vi.fn(async () => 'ipfs://QmYwAPJzv5CZsnAzt8auVZRnGiULpZfw3xrYbWyR3kzLQx'), pinFile: vi.fn(), pinMedia: vi.fn(), MEDIA_MAX_BYTES: 500 * 1024 * 1024, MEDIA_MAX_MB: 500 }));
 vi.mock('../src/action-plan.js', () => ({ hasSavedActionPlan: () => state.saved, acknowledgeSavedActionPlan: vi.fn(),
   runSavedActionPlan: async options => {
     if (state.saved) return { completed: true, resumed: true, rounds: 1, results: [{ relayr: true, session: { expectedCount: 2, records: [] } }] };
     state.prepared = await options.prepare(); return { cancelled: true };
   } }));
 import { submitAddTiers, reverifyShopAddCalls } from '../src/discover.js';
-import { pinJson, pinFile } from '../src/ipfs-pin.js';
+import { pinJson, pinMedia } from '../src/ipfs-pin.js';
 const project = { id: 11, chainId: 8453, isRevnet: true, operator: A, idByChain: { 8453: 11, 10: 42 } };
 const chains = [{ id: 8453, name: 'Base' }, { id: 10, name: 'Optimism' }];
 const form = { name: 'One item', price: '1.5', priceDecimals: 18, supply: '20', category: 0, flags: {}, splitOn: false };
@@ -30,7 +30,7 @@ beforeEach(() => { localStorage.clear(); state.prepared = null; state.saved = fa
 describe('shop additions through frozen selected action plans', () => {
   it('pins each item once and preserves all items in one adjustTiers call per destination', async () => {
     await submitAddTiers(project, chains, A, [form, { ...form, name: 'Second item' }], vi.fn(), { pendingScope: 'shop-add-test' });
-    expect(pinJson).toHaveBeenCalledTimes(2); expect(pinFile).not.toHaveBeenCalled();
+    expect(pinJson).toHaveBeenCalledTimes(2); expect(pinMedia).not.toHaveBeenCalled();
     const calls = state.prepared.rounds[0]; expect(calls).toHaveLength(2);
     calls.forEach(call => {
       expect(call.to).toBe(HOOKS[call.chainId]);

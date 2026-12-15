@@ -28,7 +28,7 @@ import { RELAYR_SIGNING_INTRO } from './relayr-lines.js';
 import {
   launchProjectAbi, buildRulesetConfigs, createDefaultRuleset,
 } from './launch-component.js';
-import { pinFile, pinJson, encodeIpfsUriToBytes32 } from './ipfs-pin.js';
+import { MEDIA_MAX_BYTES, MEDIA_MAX_MB, pinFile, pinMedia, pinJson, encodeIpfsUriToBytes32 } from './ipfs-pin.js';
 import { getAuditPrompt } from './prompts.js';
 import { clientFor, mountIssuancePriceChart } from './discover.js';
 import { STICKY_MAX_CRITERIA_WEEKS, STICKY_NEW_PROJECT_RESERVED, decodeStickyGroupId, isStickyRecipient, isStickySplit, stickyDistributorAddress, stickyEncodedProblem, stickyGroupFromFields, stickyRecipientIssue, stickyRecipientLabel } from './sticky.js';
@@ -3253,10 +3253,10 @@ function itemMediaPicker(state, nft, render) {
     var f = file.files && file.files[0];
     if (!f) return;
     function fail(msg) { nft._mediaBusy = false; nft._mediaError = msg; render(); alert(msg); }
-    if (f.size > ITEM_MAX_MEDIA_BYTES) { fail('That file is ' + itemFileSize(f.size) + ', over the ' + ITEM_MAX_MEDIA_MB + ' MB max.'); return; }
+    if (f.size > MEDIA_MAX_BYTES) { fail('That file is ' + itemFileSize(f.size) + ', over the ' + MEDIA_MAX_MB + ' MB max.'); return; }
     var picked = startLocalPreview(nft, 'media', f);
     nft._mediaBusy = true; nft._mediaError = ''; render();
-    pinFile(f, nft.name || f.name).then(function (uri) {
+    pinMedia(f, nft.name || f.name).then(function (uri) {
       if (picked) picked.uri = uri;
       nft.imageUri = uri; nft.mediaType = mediaTypeForFile(f); nft._mediaBusy = false; nft._mediaError = ''; render();
     }).catch(function (e) {
@@ -3278,7 +3278,7 @@ function itemEditor(state, nft, idx, render) {
 
   c.appendChild(fieldBlock('Name', false, textInput(nft.name, 'My juicy thing', function (v) { nft.name = v; })));
   c.appendChild(fieldBlock('Media', false, itemMediaPicker(state, nft, render)));
-  var mediaHint = el('div', 'create-hint'); mediaHint.textContent = 'Image, gif, video, audio, PDF, text… up to ' + ITEM_MAX_MEDIA_MB + ' MB.'; c.appendChild(mediaHint);
+  var mediaHint = el('div', 'create-hint'); mediaHint.textContent = 'Image, gif, video, audio, PDF, text… up to ' + MEDIA_MAX_MB + ' MB.'; c.appendChild(mediaHint);
   c.appendChild(fieldBlock('Description', true, textArea(nft.description, '', function (v) { nft.description = v; })));
 
   // Split/discount gating only changes when price crosses zero. Re-rendering after every positive-to-positive
@@ -4514,9 +4514,6 @@ function draftLaunchPlan(state, chainId) {
 // ---------------------------------------------------------------------------
 // NFT modal
 // ---------------------------------------------------------------------------
-
-var ITEM_MAX_MEDIA_MB = 25;
-var ITEM_MAX_MEDIA_BYTES = ITEM_MAX_MEDIA_MB * 1024 * 1024;
 
 function itemDraft() {
   return {

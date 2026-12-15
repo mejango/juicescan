@@ -19,7 +19,7 @@ vi.mock('../src/component-base.js', async (original) => ({
   createPublicClientForChain: mocks.client,
 }));
 vi.mock('../src/wallet.js', async (original) => ({ ...await original(), isSafeConnected: () => false }));
-vi.mock('../src/ipfs-pin.js', async (original) => ({ ...await original(), pinJson: mocks.pinJson, pinFile: mocks.pinFile }));
+vi.mock('../src/ipfs-pin.js', async (original) => ({ ...await original(), pinJson: mocks.pinJson, pinFile: mocks.pinFile, pinMedia: mocks.pinFile }));
 
 import { __test } from '../src/create-flow.js';
 

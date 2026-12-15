@@ -21,7 +21,7 @@ import {
   openDialog,
   ZERO_ADDRESS,
 } from './component-base.js';
-import { encodeIpfsUriToBytes32, pinFile, pinJson, pinMedia } from './ipfs-pin.js';
+import { MEDIA_MAX_BYTES, MEDIA_MAX_MB, encodeIpfsUriToBytes32, pinJson, pinMedia } from './ipfs-pin.js';
 import { build721TierMetadata, mediaTypeForFile, TIER_UNLIMITED_SUPPLY } from './nft721-build.js';
 import { splitHookProblem } from './split-hook-check.js';
 import {
@@ -42,7 +42,6 @@ const PERM_ROOT = 1;
 const PERM_ADJUST_721_TIERS = 24;
 const DECIMAL_INPUT = /^(?:\d+\.?\d*|\.\d+)$/;
 const SHOP_MEDIA_ACCEPT = 'image/*,video/*,audio/*,application/pdf,text/*,.md,.markdown';
-const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
 // The SDK's item limits, which juicebox.money and revnet.money also use.
 const SHOP_ITEM_NAME_MAX = 200;
 const SHOP_ITEM_DESCRIPTION_MAX = 20000;
@@ -1099,11 +1098,11 @@ export function openPostCommunityItemModal({
       setError('Choose an image, video, audio, PDF, or text file.');
       return;
     }
-    if (pickedFile.size > MAX_MEDIA_BYTES) {
+    if (pickedFile.size > MEDIA_MAX_BYTES) {
       picInput.value = '';
       chosenFile = null;
       renderMediaState();
-      setError('Media must be 25 MB or smaller.');
+      setError('Media must be ' + MEDIA_MAX_MB + ' MB or smaller.');
       return;
     }
     chosenFile = pickedFile;
@@ -1385,10 +1384,7 @@ export function openPostCommunityItemModal({
       if (!pinnedDigest || pinnedKey !== metaKey) {
         setPending('Uploading media…');
         const resolvedType = mediaTypeForFile(chosenFile);
-        const isImage = resolvedType.startsWith('image/');
-        const mediaUri = isImage
-          ? await pinFile(chosenFile, chosenFile.name || 'community-item')
-          : await pinMedia(chosenFile, chosenFile.name || 'community-item');
+        const mediaUri = await pinMedia(chosenFile, chosenFile.name || 'community-item');
         const metaUri = await pinJson(build721TierMetadata({
           name: itemName,
           description: descInput.value.trim() || undefined,
