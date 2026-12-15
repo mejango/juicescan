@@ -1,3 +1,4 @@
+import { formatDateTime } from './time-format.js';
 // src/funding-chart.js
 // Volume and balance history for custom projects: the Overview counterpart to the revnet price chart.
 // The same series juicebox.money draws (FundingChart.tsx), ported by hand.
@@ -105,7 +106,7 @@ function select(options, value, label) {
 }
 
 function pointLabel(point) {
-  return usd(point.valueUsd) + ', ' + new Date(point.timestamp * 1000).toLocaleString();
+  return usd(point.valueUsd) + ', ' + formatDateTime(point.timestamp);
 }
 
 // Bars plus a text readout of the inspected bar. Pointer hover, or focus and the arrow keys, pick the bar, so the

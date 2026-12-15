@@ -1,3 +1,4 @@
+import { formatDateTime } from './time-format.js';
 import { pendingPaymentKey } from './pending-payments.js';
 
 function node(tag, className, text) {
@@ -54,7 +55,7 @@ export function renderPendingPayments(options) {
       detail.appendChild(node('div', '', options.describe(state.row)));
       detail.appendChild(node('div', '', 'To project #' + state.row.projectId + ' | ' + options.chainName(state.row.chainId)));
       if (state.error) detail.appendChild(node('div', '', 'Could not verify this payment: ' + state.error));
-      else if (!state.eligible) detail.appendChild(node('div', '', 'Available ' + new Date(Number(state.nextAttemptAt) * 1000).toLocaleString()));
+      else if (!state.eligible) detail.appendChild(node('div', '', 'Available ' + formatDateTime(state.nextAttemptAt)));
       else if (state.finalizes) detail.appendChild(node('div', '', 'A final attempt may return this payment to its source project if the route still fails.'));
       row.appendChild(detail);
       var submit = node('button', 'ops-action-btn', state.finalizes ? 'Review final attempt' : 'Review payment');

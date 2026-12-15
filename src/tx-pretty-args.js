@@ -6,6 +6,7 @@
 // instead — a pretty rendering must never paper over bytes it can't fully
 // account for. Mirrors the revnet.money / juicebox.money review decoders.
 
+import { formatDateTime } from './time-format.js';
 import { decodeFunctionData, encodeFunctionData } from 'viem';
 import { getABI } from './abi-registry.js';
 import { PERMISSION_IDS } from './permission-ids.js';
@@ -220,7 +221,7 @@ export function describeSplitGroups(value) {
       if (hooked && !hookOnly && !sticky) parts.push('via hook ' + split.hook);
       if (split.preferAddToBalance === true) parts.push('prefers add-to-balance');
       if (typeof split.lockedUntil === 'number' && split.lockedUntil > 0) {
-        parts.push('locked until ' + new Date(split.lockedUntil * 1000).toLocaleString());
+        parts.push('locked until ' + formatDateTime(split.lockedUntil));
       }
       rows.push(['Split ' + (i + 1) + ': ' + splitPercent(split.percent), parts.join(' | ')]);
     }

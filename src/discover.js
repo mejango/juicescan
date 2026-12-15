@@ -1,3 +1,4 @@
+import { formatDateTime, formatDuration } from './time-format.js';
 import { copyPlainText } from './copy-text.js';
 import { getProjectAuditPrompt } from './prompts.js';
 import {
@@ -5395,7 +5396,7 @@ function directSwapPermit2ApprovalPayload(plan) {
       ['Token', knownPaymentTokenAddress(plan.chainId, plan.token)],
       ['Spender', 'Uniswap Universal Router | ' + plan.router],
       ['Amount', plan.amountIn.toString() + ' token units'],
-      ['Expires', new Date(Number(plan.onchainExpiration) * 1000).toLocaleString()],
+      ['Expires', formatDateTime(plan.onchainExpiration)],
     ] },
   };
 }
@@ -5426,7 +5427,7 @@ function directSwapPermit2SignaturePayload(plan) {
       ['Token', knownPaymentTokenAddress(plan.chainId, plan.token)],
       ['Spender', 'Uniswap Universal Router | ' + plan.router],
       ['Amount', plan.amountIn.toString() + ' token units'],
-      ['Expires', new Date(plan.expiration * 1000).toLocaleString()],
+      ['Expires', formatDateTime(plan.expiration)],
       ['Gas', 'No transaction fee: this is an EIP-712 signature'],
     ] },
   };
@@ -7026,14 +7027,6 @@ export function renderSplitsInto(box, splits, opts) {
   }
   if (zeroRate) box.appendChild(zeroReservedRateNote());
   return box;
-}
-
-function formatDuration(secs) {
-  var s = Number(secs);
-  if (s === 0) return 'No expiry';
-  if (s >= 86400) return (s / 86400).toFixed(s % 86400 === 0 ? 0 : 1) + ' days';
-  if (s >= 3600) return (s / 3600).toFixed(1) + ' hours';
-  return s + ' seconds';
 }
 
 // -- ENS reverse resolution (mainnet only; primary names live on mainnet even for
@@ -16590,7 +16583,7 @@ export function rulesetRows(r, m, project) {
   var baseUnit = currencyUnitLabel(m.baseCurrency, project);
   var itemTransfersPaused = decode721RulesetMetadata(Number(m.metadata || 0)).pauseTransfers;
   return [
-    ['CYCLE', 'Duration', Number(r.duration) ? formatDuration(r.duration) : 'Flexible'],
+    ['CYCLE', 'Duration', formatDuration(r.duration)],
     ['CYCLE', 'Start time', formatStartTime(r.start)],
     ['CYCLE', 'Rule change deadline', ruleChangeDeadlineText(r.approvalHook, project && project.chainId)],
     ['TOKEN', 'Issuance', (Number(r.weight) === 0 ? '0' : formatAmount(r.weight, 18)) + ' / ' + baseUnit],
@@ -16616,11 +16609,6 @@ export function rulesetRows(r, m, project) {
     ['EXTENSION', 'Use data hook for cash outs', m.useDataHookForCashOut ? 'Enabled' : 'Disabled'],
     ['EXTENSION', 'Data hook', (m.dataHook && m.dataHook !== ZERO_ADDRESS) ? truncAddr(m.dataHook) : 'None'],
   ];
-}
-
-function formatDateTime(sec) {
-  try { return new Date(Number(sec) * 1000).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }); }
-  catch (e) { return '—'; }
 }
 
 // Coarse single-unit relative time, word form: "2 days" / "3 hours" / "1 minute".
@@ -26324,7 +26312,7 @@ function renderQueueRulesetModal(project, preferredQueueAction) {
   }
 
   function formatQueueDate(seconds) {
-    return Number(seconds) > 0 ? new Date(Number(seconds) * 1000).toLocaleString() : 'the next eligible cycle';
+    return Number(seconds) > 0 ? formatDateTime(seconds) : 'the next eligible cycle';
   }
 
   function applyQueueActionCopy(situation, option) {
@@ -27161,7 +27149,7 @@ async function submitQueueRuleset(project, state, selected, operatorAddr, setSta
   var queueCounts = Object.fromEntries(selected.map(function (chain) { return [chain.id, state.queueSchedules[chain.id].starts.length]; }));
   var limits = selected.map(function (chain) { return state.queueSchedules[chain.id].validUntil; }).filter(function (limit) { return limit != null; });
   var validUntil = limits.length ? Math.min.apply(Math, limits) : null;
-  var scheduleRows = validUntil == null ? [] : [['Execute before', new Date(validUntil * 1000).toLocaleString() + ' to preserve this schedule. Rebuild if it expires; pending Safe/wallet transactions cannot be expired by this page.']];
+  var scheduleRows = validUntil == null ? [] : [['Execute before', formatDateTime(validUntil) + ' to preserve this schedule. Rebuild if it expires; pending Safe/wallet transactions cannot be expired by this page.']];
   scheduleRows = scheduleRows.concat(createFlow.queueChangeRows(state)); // then what changes, old and new
   function checkSchedule() { assertScheduleFresh(validUntil); }
   async function reverifySchedule() {

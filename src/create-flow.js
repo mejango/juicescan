@@ -11,6 +11,7 @@
 // Project metadata (name/logo/description/links) is pinned to IPFS through Juicebox Center (src/ipfs-pin.js); the
 // JWT lives in localStorage only.
 
+import { formatDateTime } from './time-format.js';
 import { copyPlainText } from './copy-text.js';
 import { keccak256, stringToHex, parseEther, parseUnits, encodeFunctionData, decodeFunctionData, formatEther, formatUnits, decodeEventLog } from 'viem';
 import { deriveStartFrom, orderedRulesetSchedule, assertScheduleFresh, scheduleIsFresh, assertOrderedRulesetReceipt } from './ruleset-schedule.js';
@@ -2111,7 +2112,7 @@ function setBulletSummary(elx, parts) {
 
 function startLabel(stage, idx) {
   if (stage.startMode === 'date') {
-    return stage.startDate ? 'Starts ' + new Date(Number(stage.startDate) * 1000).toLocaleString() + ', snapped to Ruleset #' + idx + '’s cycle' : 'Starts on a date';
+    return stage.startDate ? 'Starts ' + formatDateTime(stage.startDate) + ', snapped to Ruleset #' + idx + '’s cycle' : 'Starts on a date';
   }
   var n = Number(stage.startCycles) || 1;
   return 'Starts after ' + n + ' cycle' + (n === 1 ? '' : 's') + ' of Ruleset #' + idx;
@@ -4268,7 +4269,7 @@ function reviewSummary(state) {
   c.appendChild(row('Name', state.details.name || '—'));
   c.appendChild(row('Accounting token', surplusTokenLabel(state) + (state.swapRouter ? ' (+ any via router)' : '')));
   c.appendChild(row('Launch', state.stages[0] && state.stages[0].schedule
-    ? new Date(Number(state.stages[0].schedule) * 1000).toLocaleString() : (resolveStages(state).length > 1 || state.chainIds.length > 1 ? 'About 10 minutes after preparation' : 'Immediately')));
+    ? formatDateTime(state.stages[0].schedule) : (resolveStages(state).length > 1 || state.chainIds.length > 1 ? 'About 10 minutes after preparation' : 'Immediately')));
   var simple = state.projectType === 'simple';
   if (simple) c.appendChild(row('Launching', 'Simple project'));
   else c.appendChild(row('Rulesets', String(state.stages.length)));
@@ -4324,7 +4325,7 @@ function reviewSplitLines(splits, chainId, amountOf, remainder, shopSale) {
       if (BigInt(split.projectId || 0)) destination += ', project #' + split.projectId;
       if (split.beneficiary !== ZERO) destination += ', beneficiary ' + split.beneficiary;
     }
-    if (Number(split.lockedUntil) > now) destination += ' until ' + new Date(Number(split.lockedUntil) * 1000).toLocaleString();
+    if (Number(split.lockedUntil) > now) destination += ' until ' + formatDateTime(split.lockedUntil);
     return '→ ' + destination
       + (market && String(split.hook).toLowerCase() === market ? ' (Fund market)' : '') + (amountOf ? ', ' + amountOf(split.percent) : '');
   });
@@ -4369,7 +4370,7 @@ export function launchChainReview(state, chainId, plan) {
     var description = conf.description, ticker = description.ticker || 'tokens';
     return [['Setup', [description.name, 'Metadata ' + description.uri, 'Operator ' + who(conf.operator), reviewAcceptsLine(state, chainId, plan.args[2], !!getAddress('JBRouterTerminalRegistry', chainId))].concat(bridgeReviewLines(chainId, plan.args[3]))]]
       .concat(conf.stageConfigurations.map(function (stage, i) {
-        var lines = ['Starts ' + new Date(Number(stage.startsAtOrAfter) * 1000).toLocaleString(),
+        var lines = ['Starts ' + formatDateTime(stage.startsAtOrAfter),
           (stage.initialIssuance === 1n && i ? 'Keeps the previous stage’s issuance' : 'Issues ' + formatUnits(stage.initialIssuance, 18) + ' ' + ticker + ' per ' + unit)
             + (stage.issuanceCutPercent ? ', cut ' + stage.issuanceCutPercent / 1e7 + '% every ' + secondsLabel(stage.issuanceCutFrequency) : ''),
           'Cash out tax ' + cashOutTaxValue(stage.cashOutTaxRate)];
@@ -4390,7 +4391,7 @@ export function launchChainReview(state, chainId, plan) {
   var sections = [['Setup', ['Owner ' + who(plan.args[0]), 'Metadata ' + plan.args[1], reviewAcceptsLine(state, chainId, contexts, terminals.length > 1)].concat(bridgeReviewLines(chainId, plan.args[shop ? 6 : 5]))]];
   rulesets.forEach(function (rs, i) {
     var m = rs.metadata, lines = [rs.mustStartAtOrAfter
-      ? 'Starts at or after ' + new Date(Number(rs.mustStartAtOrAfter) * 1000).toLocaleString()
+      ? 'Starts at or after ' + formatDateTime(rs.mustStartAtOrAfter)
       : i ? 'Starts at the next eligible cycle' : 'Starts when the launch is mined'];
     if (m.metadata) lines.push('Ruleset flags ' + m.metadata);
     lines.push(!rs.duration ? 'Flexible: lasts until changed by the owner' : rs.duration === FOREVER_SECONDS ? 'Lasts forever' : 'Lasts ' + secondsLabel(rs.duration));
@@ -4493,7 +4494,7 @@ export function launchConfirmationRows(plans) {
     sections.forEach(function (section) { rows.push([chainName(plan.chainId) + ', ' + section[0], section[1].join('; ').replace(/:; /g, ': ')]); });
   });
   var limit = launchScheduleLimit(plans);
-  if (limit != null) rows.push(['Execute before', new Date(limit * 1000).toLocaleString() + ' to preserve this schedule; rebuild if it expires. Pending wallet or Safe transactions cannot be expired by this page.']);
+  if (limit != null) rows.push(['Execute before', formatDateTime(limit) + ' to preserve this schedule; rebuild if it expires. Pending wallet or Safe transactions cannot be expired by this page.']);
   return rows;
 }
 function reviewGroupLabel(state, group) {
