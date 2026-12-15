@@ -71,8 +71,8 @@ describe('funding chart card', () => {
     const failed = renderFundingChart(() => Promise.reject(new Error('indexer down')));
     const now = Math.floor(Date.now() / 1000);
     const card = renderFundingChart(() => Promise.resolve({
-      moments: [{ timestamp: now - 60, volumeUsd: usd(12) }], adds: [],
-      held: [{ chainId: 1, projectId: 2, token: '0xusdc', decimals: 6, balance: '7000000', timestamp: now - 60, tokenUsdRate: usd(1) }],
+      moments: [{ timestamp: now - 7200, volumeUsd: usd(12) }], adds: [],
+      held: [{ chainId: 1, projectId: 2, token: '0xusdc', decimals: 6, balance: '7000000', timestamp: now - 7200, tokenUsdRate: usd(1) }],
     }));
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(empty.style.display).toBe('none');

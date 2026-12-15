@@ -1,4 +1,5 @@
 // Add-liquidity and move-between-chains modals. Loaded on demand from a project's actions menu.
+import { formatDuration } from './time-format.js';
 import { el, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, openPendingReview, onEffectiveAccountChange, ZERO_ADDRESS, NATIVE_TOKEN, errMessage } from './component-base.js';
 import { quotedOutputFloor } from './slippage.js';
 import { txHashForSafeTx } from './safe-app.js';
@@ -519,12 +520,6 @@ function renderLpRangeSvg(floor, ceiling, poolP, pa, pb) {
   return { html: svg, maxV: maxV, W: W, padL: padL, padR: padR };
 }
 
-function lpFmtDuration(secs) {
-  if (secs % 86400 === 0) return (secs / 86400) + (secs === 86400 ? ' day' : ' days');
-  if (secs % 3600 === 0) return (secs / 3600) + (secs === 3600 ? ' hour' : ' hours');
-  return Math.round(secs / 60) + ' minutes';
-}
-
 // Build the "exact transaction" preview payload (mirrors the Pay confirm), for openTxConfirm.
 // What each side of a market being made holds: project tokens above the price, pair tokens below it.
 export function marketSidesLine(prep, sym) {
@@ -554,7 +549,7 @@ function buildAddLiquidityPayload(chainId, chainName, sym, prep) {
         prep.pa > 0 && prep.pb > prep.pa ? [prep.market ? 'Floor to ceiling' : 'Price range', formatPrice(prep.pa) + ' – ' + formatPrice(prep.pb) + ' ' + pair.symbol + ' per ' + sym] : null,
         prep.market ? ['Positions', marketSidesLine(prep, sym)] : null,
         [prep.market && prep.market.tokenSide && prep.market.pairSide ? 'Position NFTs to' : 'Position NFT to', prep.acct],
-        ['Mint deadline', lpFmtDuration(lpDeadlineSecs(prep)) + (prep.smartWallet ? ', survives a multisig signing queue' : '')],
+        ['Mint deadline', formatDuration(lpDeadlineSecs(prep)) + (prep.smartWallet ? ', survives a multisig signing queue' : '')],
       ].concat(approvalRows).filter(Boolean),
     },
     chain: chainName,
@@ -589,7 +584,7 @@ function buildAddLiquidityPayload(chainId, chainName, sym, prep) {
       maxToken: formatTokens(tokenMax) + ' ' + sym,
       recipient: prep.acct,
     },
-    args: { unlockData: prep.unlockData, deadline: 'set at signing (~' + lpFmtDuration(lpDeadlineSecs(prep)) + ')' },
+    args: { unlockData: prep.unlockData, deadline: 'set at signing (~' + formatDuration(lpDeadlineSecs(prep)) + ')' },
   };
 }
 
