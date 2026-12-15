@@ -101,6 +101,15 @@ describe('Discover routing after testnet Relayr enablement', () => {
     expect(buildForwardedTx).not.toHaveBeenCalled(); expect(relayrPostBundle).not.toHaveBeenCalled();
   });
 
+  it('sends an ordered array of value-carrying calls for one chain directly, in order, never through Relayr', async () => {
+    runtime.wallet = { getChainId: vi.fn(async () => 84532), sendTransaction: vi.fn(async ({ data }) => (data === '0x12345678' ? A : B)) };
+    const batch = [{ to: TARGET, data: '0x12345678', value: 1n, step: 'First' }, { to: TARGET, data: '0x87654321', step: 'Second' }];
+    const result = await runRelayrAcrossChains([CHAINS[0]], ACCOUNT, () => batch, 500000n, vi.fn(), { pendingScope: 'paid-batch-scope' });
+    expect(result).toMatchObject({ direct: true, expectedCount: 2 });
+    expect(runtime.wallet.sendTransaction.mock.calls.map(call => call[0].data)).toEqual(['0x12345678', '0x87654321']);
+    expect(buildForwardedTx).not.toHaveBeenCalled(); expect(relayrPostBundle).not.toHaveBeenCalled();
+  });
+
   it('relays an ordered array of calls for one chain, each signed one nonce after the last', async () => {
     const batch = [{ to: TARGET, data: '0x12345678', step: 'Set buyback hook' }, { to: TARGET, data: '0x87654321', step: 'Set router terminal' }];
     await expect(runRelayrAcrossChains([CHAINS[0]], ACCOUNT, () => batch, 500000n, vi.fn(), { pendingScope: 'batch-scope' }))

@@ -13514,7 +13514,13 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
       });
     }
   }
-  var useRelayr = !confirmOpts.forceDirect && !hasDirectBatch(confirmOpts.pendingScope, account, calls) && shouldUseRelayrForChains(chains, calls.length);
+  // The forwarder sends a failed batched call's value to no one, so a call that carries value never shares its
+  // chain's entry: on one chain those calls go direct, in order.
+  var payableBatch = calls.some(function (call) {
+    return call.value > 0n && calls.filter(function (other) { return other.cid === call.cid; }).length > 1;
+  });
+  var useRelayr = !confirmOpts.forceDirect && !hasDirectBatch(confirmOpts.pendingScope, account, calls) && shouldUseRelayrForChains(chains, payableBatch ? 0 : calls.length);
+  if (useRelayr && payableBatch) throw new Error('Calls that send the network\'s native token run one per chain in a bundle. Send these one chain at a time.');
   if (useRelayr) {
     var trustedTargets = await Promise.all(calls.map(function (call) { return relayrSupportsForwarding(call.cid, call.to); }));
     useRelayr = trustedTargets.every(function (trusted) { return trusted; });

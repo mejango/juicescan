@@ -52,8 +52,8 @@ describe('Relayr preserves the original wallet identity', () => {
   });
 
   it('runs a chain\'s requests as one batch, signed at consecutive nonces, and proves each one\'s success', async () => {
-    const first = await buildForwardedTx(8453, state.account, TARGET, DATA, 400000n, 1n);
-    const second = await buildForwardedTx(8453, state.account, TARGET, '0x87654321', 400000n, 2n, undefined, undefined, null, 1);
+    const first = await buildForwardedTx(8453, state.account, TARGET, DATA, 400000n, 0n);
+    const second = await buildForwardedTx(8453, state.account, TARGET, '0x87654321', 400000n, 0n, undefined, undefined, null, 1);
     const raw = { chain: 10, target: TARGET, data: DATA, value: '0' };
     expect(state.wallet.signTypedData.mock.calls.map(([typed]) => typed.message.nonce)).toEqual([7n, 8n]);
     const txs = batchForwardedTxs([first, raw, second]);
@@ -65,12 +65,15 @@ describe('Relayr preserves the original wallet identity', () => {
     expect(decoded.functionName).toBe('executeBatch');
     expect(decoded.args[0].map(request => request.data)).toEqual([DATA, '0x87654321']);
     expect(decoded.args[1]).toBe('0x0000000000000000000000000000000000000000');
-    expect(txs[0]).toMatchObject({ chain: 8453, target: state.forwarder, value: '3' });
+    expect(txs[0]).toMatchObject({ chain: 8453, target: state.forwarder, value: '0' });
     // The batch is reserved at its first request's nonce.
     expect(relayrSignedProofOf(txs[0])).toMatchObject({ nonce: '7' });
     // Signed out of order, the requests cannot run as a batch.
     const stale = await buildForwardedTx(8453, state.account, TARGET, '0x99999999', 400000n, 0n, undefined, undefined, null, 5);
     expect(() => batchForwardedTxs([first, stale])).toThrow(/consecutive nonces/);
+    // A failed batched call's value would go to no one: a request that carries value never joins a batch.
+    const paid = await buildForwardedTx(8453, state.account, TARGET, '0x77777777', 400000n, 5n, undefined, undefined, null, 1);
+    expect(() => batchForwardedTxs([first, paid])).toThrow(/native token/);
 
     const hash = '0x' + 'cd'.repeat(32), blockHash = '0x' + 'ef'.repeat(32);
     const log = success => ({ address: state.forwarder, topics: ['0x842fb24a83793558587a3dab2be7674da4a51d09c5542d6dd354e5d0ea70813c'],
@@ -79,7 +82,7 @@ describe('Relayr preserves the original wallet identity', () => {
       [{ chain: 8453, requestHash: 'bound' }],
       [{ request: txs[0] }],
       () => ({
-        getTransaction: async () => ({ hash, to: state.forwarder, input: txs[0].data, value: 3n, blockNumber: 5n, blockHash }),
+        getTransaction: async () => ({ hash, to: state.forwarder, input: txs[0].data, value: 0n, blockNumber: 5n, blockHash }),
         getTransactionReceipt: async () => ({ status: 'success', transactionHash: hash, blockNumber: 5n, blockHash, logs }),
         getBlock: async () => ({ number: 5n, hash: blockHash }),
       }),

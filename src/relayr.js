@@ -382,9 +382,12 @@ export function batchForwardedTxs(txs) {
     if (proofs.some(function (proof, index) { return !proof || BigInt(proof.nonce) !== BigInt(proofs[0].nonce) + BigInt(index); })) {
       throw new Error('These same-chain requests were not signed at consecutive nonces. Review the action again.');
     }
+    if (group.some(function (item) { return BigInt(item.tx.value || 0) > 0n; })) {
+      throw new Error('Calls that send the network\'s native token run one per chain in a bundle.');
+    }
     var entry = { chain: tx.chain, target: tx.target,
       data: encodeFunctionData({ abi: FORWARDER_ABI, functionName: 'executeBatch', args: [group.map(function (item) { return item.request; }), '0x0000000000000000000000000000000000000000'] }),
-      value: group.reduce(function (total, item) { return total + BigInt(item.tx.value || 0); }, 0n).toString() };
+      value: '0' };
     // The batch is reserved at its first request's nonce and lives until its earliest deadline.
     RELAYR_SIGNED_FORWARD_REQUESTS.set(relayrRequestFingerprint(Object.assign({}, entry, { virtual_nonce: 0 })), Object.assign({}, proofs[0], {
       deadline: String(Math.min.apply(Math, proofs.map(function (proof) { return Number(proof.deadline); }))) }));
