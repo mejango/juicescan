@@ -556,12 +556,12 @@ describe('new creation network routing', () => {
     const [review, options] = mocks.review.mock.calls[0];
     expect(options.title).toBe('Review the raw data sent to Relayr');
     expect(options.steps).toHaveLength(5);
-    expect(options.steps[4]).toBe('Pay the relay fee once');
+    expect(options.steps[4]).toBe('Pay the network fee once');
     expect(new Set(review.transactions.map(call => String(call.args[3][0].mustStartAtOrAfter))).size).toBe(1);
     review.transactions.forEach((call, index) => {
       expect(mocks.forward.mock.calls[index]).toEqual([call.chainId, ALICE, call.address, call.calldata, 5000000n, 7n, null]);
     });
-    expect(draft.quoteChoice.options[0]).toMatchObject({ eth: '0.000000000000000001', opt: quote.payment_info[0] });
+    expect(draft.quoteChoice.options[0]).toMatchObject({ opt: quote.payment_info[0] });
     expect(mocks.execute).not.toHaveBeenCalled(); expect(mocks.simulate).not.toHaveBeenCalled();
     draft.quoteChoice.resolve(null);
     await expect(deploying).resolves.toBe(false);
@@ -591,7 +591,7 @@ describe('new creation network routing', () => {
     expect(draft._push).toHaveBeenCalledWith('2 of 2 requests signed.');
     quoted.resolve({ bundle_uuid: 'explicit-fee', payment_info: [{ chain: 1, amount: '5' }] });
     await vi.waitFor(() => expect(draft.quoteChoice).toBeTruthy());
-    expect(view().querySelector('[aria-label="Funding chain"]').value).toBe('');
+    expect(view().querySelector('[aria-label="Payment chain"]').value).toBe('');
     expect(mocks.pay).not.toHaveBeenCalled();
     draft.quoteChoice.resolve(null);
     await expect(run).resolves.toBe(false);
@@ -688,7 +688,7 @@ describe('creation funding selection', () => {
     });
     try {
       const run = __test.runDeploy(draft, ALICE);
-      const funding = host.querySelector('[aria-label="Funding chain"]');
+      const funding = host.querySelector('[aria-label="Payment chain"]');
       const pay = [...host.querySelectorAll('button')].find(btn => btn.textContent === 'Pay & deploy');
       expect(pay.disabled).toBe(true);
       expect(mocks.pay).not.toHaveBeenCalled();
@@ -733,9 +733,9 @@ describe('creation funding selection', () => {
   it('requires an explicit choice even with one quote and preserves the full ETH amount', () => {
     const draft = state();
     const opt = { chain: 1, amount: '1' };
-    draft.quoteChoice = { options: [{ chain: 'Ethereum', eth: '0.000000000000000001', opt }], resolve: vi.fn() };
+    draft.quoteChoice = { options: [{ opt }], resolve: vi.fn() };
     const view = __test.renderDeploy(draft, vi.fn());
-    const select = view.querySelector('[aria-label="Funding chain"]');
+    const select = view.querySelector('[aria-label="Payment chain"]');
     const pay = [...view.querySelectorAll('button')].find((button) => button.textContent === 'Pay & deploy');
     expect(select.value).toBe('');
     expect(pay.disabled).toBe(true);

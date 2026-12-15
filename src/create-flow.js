@@ -34,7 +34,7 @@ import { STICKY_MAX_CRITERIA_WEEKS, STICKY_NEW_PROJECT_RESERVED, decodeStickyGro
 import { CREATE_BATCH_ABI, MAX_SAFE_SIGNERS, MIN_SAFE_SIGNERS, bundleSafeLaunch, resolveSafePlan, safePolicyIssue, safeSignerAddress, verifySafe, verifySafeSimulation } from './safe-create.js';
 import { clearLaunchCalls, launchCallsFor, loadLaunchCalls, provesLaunch, saveLaunchCalls, unfinishedLaunchOutcome } from './launch-retry.js';
 import { relayrForwarderState, relayrSignedProofOf, decodeForwardedRequest, buildForwardedTx, relayrSupportsChains, relayrDestinationHash, relayrPostBundle, relayrResumeQuotedBundle, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifyRelayrDestinationRecords, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession, requireUnpaidRelayrSession, restoreUnsentRelayrPayment, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession } from './relayr.js';
-import { renderRelayrReceiptInto } from './relayr-ui.js';
+import { relayrPaymentPicker, renderRelayrReceiptInto } from './relayr-ui.js';
 import { DEADLINE_OPTIONS, DEADLINE_SECONDS } from './deadline-options.js';
 import { checkJbDraft, jbDraftFileName, jbDraftUnsupported, serializeJbDraft } from './jb-draft-format.js';
 import { fromJbDraft, toJbDraft } from './jb-draft.js';
@@ -3745,13 +3745,8 @@ function renderDeploy(state, render) {
   if (state.quoteChoice) {
     var qc = el('div', 'create-quote-choice');
     var qh = el('div', 'create-label'); qh.textContent = 'Pay gas once to deploy on every chain'; qc.appendChild(qh);
-    var qSel = el('select', 'field create-input'); qSel.style.width = 'auto'; qSel.style.minWidth = '0';
-    qSel.setAttribute('aria-label', 'Funding chain');
-    var qPlaceholder = el('option'); qPlaceholder.value = ''; qPlaceholder.textContent = 'Choose a funding chain'; qPlaceholder.disabled = true; qPlaceholder.selected = true; qSel.appendChild(qPlaceholder);
-    state.quoteChoice.options.forEach(function (o, i) {
-      var op = el('option'); op.value = String(i); op.textContent = o.chain + ': ' + o.eth + ' ETH'; qSel.appendChild(op);
-    });
-    qc.appendChild(qSel);
+    var qPicker = relayrPaymentPicker(state.quoteChoice.options.map(function (o) { return o.opt; })); var qSel = qPicker.select;
+    qc.appendChild(qPicker.node);
     var qFoot = el('div', 'create-modal-foot'); qFoot.style.marginTop = '10px';
     var qPay = el('button', 'create-btn primary'); qPay.textContent = 'Pay & deploy'; qPay.disabled = true;
     qSel.addEventListener('change', function () { qPay.disabled = qSel.value === ''; });
@@ -5033,7 +5028,7 @@ function createRelayrReceiptNode(session, checking, onCheck, onClear, onFinish) 
       if (onClear) onClear();
     });
   } else {
-    action.disabled = !!checking; action.textContent = session.paymentState === 'quoted' ? 'Choose funding chain' : 'Check Relayr status';
+    action.disabled = !!checking; action.textContent = session.paymentState === 'quoted' ? 'Choose payment chain' : 'Check Relayr status';
     action.addEventListener('click', onCheck);
   }
   // A paid bundle that left chains unfinished can sign the same launch again for those chains.
@@ -5198,7 +5193,7 @@ async function runDeploy(state, owner) {
       confirmText: multi ? 'Confirm & simulate' : (isRev ? 'Confirm & deploy' : 'Confirm & launch'),
       stepsIntro: relayr ? RELAYR_SIGNING_INTRO : undefined,
       steps: relayr
-        ? state.chainIds.map(function (cid) { return 'Sign for ' + chainName(cid); }).concat(['Pay the relay fee once'])
+        ? state.chainIds.map(function (cid) { return 'Sign for ' + chainName(cid); }).concat(['Pay the network fee once'])
         : state.chainIds.map(function (cid) { return (isRev ? 'Deploy the revnet' : 'Launch the project') + ' on ' + chainName(cid); }),
       note: relayr
         ? 'This is the exact per-chain calldata that will be wrapped into ERC-2771 forward requests and sent to Relayr for a quote. Nothing is signed or sent until you confirm, simulation runs next, then you pay once.'
@@ -5499,7 +5494,7 @@ async function finishCreateRelayr(state, session) {
     return;
   }
   var names = retry.map(function (item) { return chainName(item.call.chainId); }).join(', ');
-  if (!window.confirm('Sign the same launch again for ' + names + '? Chains that launched are kept. The relay fee is paid again for ' + (retry.length === 1 ? 'this chain' : 'these chains') + '.')) return false;
+  if (!window.confirm('Sign the same launch again for ' + names + '? Chains that launched are kept. The network fee is paid again for ' + (retry.length === 1 ? 'this chain' : 'these chains') + '.')) return false;
   var txs = await signLaunchRequests(state, retry.map(function (entry) { return entry.call; }), function (item, index) {
     return buildForwardedTx(item.chainId, signer, item.to, item.data, item.gas == null ? undefined : BigInt(item.gas), BigInt(item.value),
       item.scheduleValidUntil, undefined, retry[index].nonce);
@@ -5532,7 +5527,7 @@ async function fundCreateRelayrQuote(state, signer, quote, chains) {
   // Step 2: let the user pick a pay option from the quote (cheapest first), then pay it.
   var pay = await new Promise(function (resolve) {
     state.quoteChoice = {
-      options: options.map(function (o) { return { opt: o, chain: chainName(o.chain), eth: formatEther(BigInt(o.amount)) }; }),
+      options: options.map(function (o) { return { opt: o }; }),
       resolve: function (o) { state.quoteChoice = null; resolve(o); },
     };
     push('Relayr quoted ' + options.length + ' pay option' + (options.length > 1 ? 's' : '') + ', choose where to pay gas once to fund all chains.');

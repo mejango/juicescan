@@ -1290,7 +1290,7 @@ export function confirmStepsFor(payload, opts) {
   var steps = [];
   if (Array.isArray(payload.chains) && payload.chains.length > 1) {
     payload.chains.forEach(function (c) { steps.push('Sign for ' + (c.chain || ('chain ' + c.chainId))); });
-    steps.push('Pay the relay fee once');
+    steps.push('Pay the network fee once');
     return steps;
   }
   if (Array.isArray(payload.transactions) && payload.transactions.length > 1) {

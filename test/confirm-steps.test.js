@@ -29,7 +29,7 @@ describe('stepped confirm dialog', () => {
     expect(confirmStepsFor(Object.assign({ summary: { action: 'Distribute reserved tokens', rows: [] } }, call))).toEqual(['Distribute reserved tokens']);
     expect(confirmStepsFor(Object.assign({ erc20Approval: { token: '0x2', spender: '0x3', amount: 1n }, action: 'Pay' }, call)))
       .toEqual(['Approve token access if needed', 'Pay']);
-    expect(confirmStepsFor({ chains: [{ chain: 'Base' }, { chain: 'Optimism' }] })).toEqual(['Sign for Base', 'Sign for Optimism', 'Pay the relay fee once']);
+    expect(confirmStepsFor({ chains: [{ chain: 'Base' }, { chain: 'Optimism' }] })).toEqual(['Sign for Base', 'Sign for Optimism', 'Pay the network fee once']);
   });
 
   it('renders the step list first, the friendly rows, and advances through showNext in one dialog', async () => {

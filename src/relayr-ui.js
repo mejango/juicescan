@@ -9,6 +9,20 @@ import { el, openDialog, truncAddr, txExplorerUrl } from './component-base.js';
 import { chainNameFor } from './chain.js';
 import { relayrPaymentOptions, relayrProgress, verifiedRelayrCount, relayrDestinationVerified, relayrStateIsSuccess, relayrStateIsFailed, relayrDestinationHash } from './relayr.js';
 
+// The one picker for where a Relayr quote is paid: every quoted chain with its price, none preselected.
+export function relayrPaymentPicker(options) {
+  var label = el('label'); label.textContent = 'Payment chain';
+  var select = el('select', 'field create-input'); select.setAttribute('aria-label', 'Payment chain');
+  var placeholder = el('option'); placeholder.value = ''; placeholder.textContent = 'Choose a chain'; select.appendChild(placeholder);
+  options.forEach(function (payment, index) {
+    var option = el('option'); option.value = String(index);
+    option.textContent = chainNameFor(payment.chain) + ': ' + formatEther(BigInt(payment.amount)) + ' ETH';
+    select.appendChild(option);
+  });
+  label.appendChild(select);
+  return { node: label, select: select };
+}
+
 // Choosing a funding chain never signs or pays. The shared payment boundary still reviews the exact quote.
 export function chooseRelayrPayment(quote) {
   var options = relayrPaymentOptions(quote);
@@ -17,15 +31,7 @@ export function chooseRelayrPayment(quote) {
     var body = el('div', 'modal-body');
     var note = el('p'); note.textContent = 'One payment funds these transactions on every selected chain through Relayr. Choose where to pay with ETH.';
     body.appendChild(note);
-    var label = el('label'); label.textContent = 'Payment chain';
-    var select = el('select', 'field create-input'); select.setAttribute('aria-label', 'Payment chain');
-    var placeholder = el('option'); placeholder.value = ''; placeholder.textContent = 'Choose a chain'; select.appendChild(placeholder);
-    options.forEach(function (payment, index) {
-      var option = el('option'); option.value = String(index);
-      option.textContent = chainNameFor(payment.chain) + ': ' + formatEther(BigInt(payment.amount)) + ' ETH';
-      select.appendChild(option);
-    });
-    label.appendChild(select); body.appendChild(label);
+    var picker = relayrPaymentPicker(options); var select = picker.select; body.appendChild(picker.node);
     var foot = el('div', 'create-modal-foot');
     var cancel = el('button', 'create-btn ghost'); cancel.type = 'button'; cancel.textContent = 'Cancel';
     var next = el('button', 'create-btn primary'); next.type = 'button'; next.textContent = 'Review payment'; next.disabled = true;

@@ -45,7 +45,7 @@ import { encodeCalldata, cashOutTaxValue, omnichainTokenSalt, legacyTokenSalt, m
 import { buildForwardedTx, batchForwardedTxs, relayrSupportsChain, relayrSupportsChains, relayrSupportsForwarding, relayrPostBundle, relayrRequestFingerprint, relayrResumeQuotedBundle, relayrPendingRecordExists, restoreUnsentRelayrPayment, requireUnpaidRelayrSession, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifiedRelayrCount, relayrErrorIsUncertain, relayrDestinationHash, verifyRelayrDestinationRecords, bindRelayrSafeExecutions, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from './relayr.js';
 import { generationAddresses, generationNames, getABI } from './abi-registry.js';
 import { resolveBuybackHook, cashOutCountAfterRevnetFee } from './project-hooks.js';
-import { chooseRelayrPayment, relayrReceiptStateLabel, renderRelayrReceiptInto } from './relayr-ui.js';
+import { chooseRelayrPayment, relayrPaymentPicker, relayrReceiptStateLabel, renderRelayrReceiptInto } from './relayr-ui.js';
 import { renderFundingChart } from './funding-chart.js';
 import { runDirectBatch, hasDirectBatch, directBatchStatus, clearUnsubmittedDirectBatch } from './direct-batch.js';
 import { runSavedActionPlan, hasSavedActionPlan, acknowledgeSavedActionPlan, discardUnsubmittedActionPlan } from './action-plan.js';
@@ -690,7 +690,7 @@ async function buildPayPermit2Metadata(chainId, token, owner, spender, amount, o
   //    the 30-minute sigDeadline stamped below. It approves the entry directly and pays with NO permit metadata.
   var multisig = isSafeConnected() || await lpIsSmartWallet(chainId, owner);
   if (multisig || await accountHasCode(chainId, owner)) {
-    if (onStatus) onStatus(multisig ? 'Proposing the token approval to your multisig, sign & execute it in your Safe, then confirm the payment again.' : 'Approve token access in your wallet…', 'pending');
+    if (onStatus) onStatus(multisig ? 'Proposing the token approval to your Safe. Sign and execute it there, then confirm the payment again.' : 'Approve token access in your wallet…', 'pending');
     await lpSendTx(chainId, { account: owner, address: token, abi: lpErc20Abi, functionName: 'approve', args: [spender, amount], smartWallet: multisig, beforeAuthorization: beforeAuthorization });
     return null;
   }
@@ -2850,7 +2850,7 @@ function openAddTierModal(project, shop) {
     var canCheck = session.paymentState !== 'publication' && session.paymentState !== 'quoted';
     retryRelayr.style.display = canFund || canCheck ? '' : 'none';
     retryRelayr.disabled = !!checking;
-    retryRelayr.textContent = canFund ? 'Choose funding chain' : checking ? 'Checking…' : 'Check Relayr status';
+    retryRelayr.textContent = canFund ? 'Choose payment chain' : checking ? 'Checking…' : 'Check Relayr status';
     clearRelayr.style.display = progress.failed ? '' : 'none';
   }
   function rememberPendingSession(session, records) {
@@ -13459,7 +13459,7 @@ export function shouldUseRelayrForChains(chains, parts) {
 // A relayed call runs as the signer (ERC-2771), so it is simulated from the signer before any signature is asked
 // for: a change that would revert is refused with its chain, not relayed and paid for.
 // ponytail: only each chain's first call is simulated; a later call in the same chain's batch may depend on an
-// earlier one. Simulate the batch in order with eth_simulateV1 if a later-step revert ever costs a relay fee.
+// earlier one. Simulate the batch in order with eth_simulateV1 if a later-step revert ever costs a network fee.
 export async function simulateRelayedCalls(calls, account, gasLimit, clientOf) {
   var seen = {};
   var firsts = calls.filter(function (call) { if (seen[call.cid]) return false; seen[call.cid] = true; return true; });
@@ -13646,7 +13646,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
         abi: c.abi, functionName: c.functionName, rawArgs: c.args,
       };
     }),
-  }, { title: confirmOpts.title || 'Confirm cross-chain transaction', confirmText: 'Confirm & send', steps: confirmOpts.steps || signatureSteps.concat('Pay the relay fee once'), stepsIntro: confirmOpts.stepsIntro || RELAYR_SIGNING_INTRO });
+  }, { title: confirmOpts.title || 'Confirm cross-chain transaction', confirmText: 'Confirm & send', steps: confirmOpts.steps || signatureSteps.concat('Pay the network fee once'), stepsIntro: confirmOpts.stepsIntro || RELAYR_SIGNING_INTRO });
   if (!ok || (typeof ok === 'object' && !ok.ok)) { setStatus('Cancelled', ''); throw new Error('Cancelled'); }
 
   if (confirmOpts.reverify) await confirmOpts.reverify();
@@ -13717,7 +13717,7 @@ export async function fundRelayrQuotedSession(bundle, session, setStatus, confir
   setStatus(confirmOpts.resumeQuoted ? 'Choose where to fund the previously reviewed bundle.' : 'Choose the chain to fund this bundle…', 'pending');
   var payment = await chooseRelayrPayment(bundle);
   if (!payment) {
-    setStatus('Payment cancelled. The existing quote is saved in this window; resume it to choose a funding chain.', '');
+    setStatus('Payment cancelled. The existing quote is saved in this window; resume it to choose a payment chain.', '');
     var cancelled = new Error('Payment cancelled. Resume the saved quote; no new signatures or bundle are needed.');
     cancelled.relayrSession = session;
     throw cancelled;
@@ -14352,9 +14352,9 @@ function runRelayrBundle(entries, opts) {
       });
       wrap.appendChild(pv);
     }
-    var fundingStep = showReview && buildTransactionSequence(['Pay the relay fee once'], RELAYR_PAYMENT_INTRO);
+    var fundingStep = showReview && buildTransactionSequence(['Pay the network fee once'], RELAYR_PAYMENT_INTRO);
     if (fundingStep) wrap.appendChild(fundingStep.node);
-    var status = el('div', 'modal-status pending'); status.textContent = 'Requesting a Relayr quote…'; wrap.appendChild(status);
+    var status = el('div', 'modal-status pending'); status.textContent = 'Requesting Relayr quote…'; wrap.appendChild(status);
     var setStatus = makeStatusSetter(status, 'modal-status');
     var choiceWrap = el('div', 'relayr-choice'); choiceWrap.style.display = 'none'; wrap.appendChild(choiceWrap);
     var foot = el('div', 'modal-foot');
@@ -14417,10 +14417,7 @@ function runRelayrBundle(entries, opts) {
       status.className = 'modal-status';
       status.textContent = 'Pay gas once on a chain of your choice, relayers then execute on all ' + entries.length + ' chains.';
       choiceWrap.style.display = '';
-      var sel = el('select', 'field create-input'); sel.setAttribute('aria-label', 'Payment chain');
-      var placeholder = el('option'); placeholder.value = ''; placeholder.textContent = 'Choose a chain'; sel.appendChild(placeholder);
-      options.forEach(function (o, i) { var op = el('option'); op.value = String(i); op.textContent = chainNameOf(o.chain) + ': ' + formatEther(BigInt(o.amount)) + ' ETH'; sel.appendChild(op); });
-      choiceWrap.appendChild(sel);
+      var picker = relayrPaymentPicker(options); var sel = picker.select; choiceWrap.appendChild(picker.node);
       var pay = el('button', 'modal-submit'); pay.textContent = 'Pay & execute'; pay.disabled = true; foot.appendChild(pay);
       sel.addEventListener('change', function () { pay.disabled = sel.value === ''; });
       pay.addEventListener('click', function () {
@@ -17310,7 +17307,7 @@ export async function runProjectPayerRelayrDeploys(calls, setStatus, pendingScop
     summary: { action: 'Deploy payer address', rows: [
       ['Deploys', 'a forwarding address that pays this project'],
       ['Chains', calls.map(function (c) { return chainNameOf(c.chainId); }).join(', ')],
-      ['Relay', 'no per-chain signature: the deployer is permissionless; you pay the relay fee once'],
+      ['Relay', 'no per-chain signature: the deployer is permissionless; you pay the network fee once'],
     ] },
     chains: calls.map(function (c) {
       var nm = resolveContractName(c.to, c.chainId);
@@ -17318,7 +17315,7 @@ export async function runProjectPayerRelayrDeploys(calls, setStatus, pendingScop
         ? { chain: chainNameOf(c.chainId), chainId: c.chainId, contract: nm, address: c.to, calldata: c.data }
         : { chain: chainNameOf(c.chainId), chainId: c.chainId, contract: c.to, calldata: c.data };
     }),
-  }, { title: 'Confirm payer address deployment', confirmText: 'Confirm & send', steps: ['Pay the relay fee once'], stepsIntro: RELAYR_PAYMENT_INTRO });
+  }, { title: 'Confirm payer address deployment', confirmText: 'Confirm & send', steps: ['Pay the network fee once'], stepsIntro: RELAYR_PAYMENT_INTRO });
   if (!ok || (typeof ok === 'object' && !ok.ok)) { setStatus('Cancelled', ''); throw new Error('Cancelled'); }
   if (!sameAddr(getAccount(), account)) throw new Error('Connected account changed. Review the payer deployment again.');
 
@@ -31992,7 +31989,7 @@ async function lpSendTx(chainId, p) {
     // giving up is expected there, not a failure: stop gracefully and tell the user how the flow resumes.
     if (shouldKeepSubmittedTransactionPending(hash, e)) {
       var pending = new Error(p.smartWallet
-        ? 'Proposed to your multisig: confirmation tracking stopped before execution was visible. Execute it in your Safe, then confirm here again; completed steps are skipped.'
+        ? 'Proposed to your Safe: confirmation tracking stopped before execution was visible. Execute it in your Safe, then confirm here again; completed steps are skipped.'
         : 'Transaction submitted, but confirmation tracking is temporarily unavailable. Check the transaction before trying again.');
       pending.txStatusKind = 'pending';
       pending.hash = hash;
@@ -32842,7 +32839,7 @@ export async function runAddLiquidityTxs(chainId, prep, onStatus, plan) {
     var queued = await lpQueuedSafeStep(chainId, prep.acct, to, dataPrefix);
     if (queued) throw new Error(label + ' is already queued in your Safe (nonce ' + queued.nonce + '). Execute (or reject) it there, then confirm here again, completed steps are skipped.');
   }
-  function proposeMsg(label) { return 'Proposing ' + label + ' to your multisig: sign & execute it in your Safe. Keep this page open to continue automatically, or come back and confirm again later; completed and queued steps are skipped.'; }
+  function proposeMsg(label) { return 'Proposing ' + label + ' to your Safe: sign and execute it there. Keep this page open to continue automatically, or come back and confirm again later; completed and queued steps are skipped.'; }
   // Attach an on-chain effect probe to a pending stop, so the modal can watch for the Safe executing the
   // step and prompt the user to continue (the proposal hash itself never gets a receipt).
   function withRecheck(side, probe) {

@@ -801,7 +801,7 @@ export async function relayrPay(payment, expectedAccount, onSubmitted, expectedB
     args: { bundleUuid: details.bundleUuid, paymentDeadline: details.deadline.toString(), selector: RELAYR_PAYMENT_SELECTOR },
     calldata: details.calldata, value: details.amount,
   }, {
-    title: 'Review Relayr payment', confirmText: 'Agree & pay Relayr', steps: ['Pay the relay fee once'], stepsIntro: RELAYR_PAYMENT_INTRO,
+    title: 'Review Relayr payment', confirmText: 'Agree & pay Relayr', steps: ['Pay the network fee once'], stepsIntro: RELAYR_PAYMENT_INTRO,
     description: 'This separate native payment funds the already-reviewed Relayr bundle. Verify the exact destination, value, bundle ID, deadline, selector, and raw calldata before opening your wallet.',
   });
   if (!approved) throw new Error('Cancelled');
