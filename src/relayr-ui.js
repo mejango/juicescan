@@ -109,6 +109,12 @@ export function renderRelayrReceiptInto(panel, session, opts) {
     value.className = 'relayr-pending-chain-state ' + state.kind; value.textContent = state.text;
     if (destinationHref) { value.href = destinationHref; value.target = '_blank'; value.rel = 'noopener'; }
     row.appendChild(value); rows.appendChild(row);
+    // The calls this chain's one transaction runs, in order.
+    if (chain && Array.isArray(chain.calls) && chain.calls.length) {
+      var list = el('ul', 'relayr-pending-calls');
+      chain.calls.forEach(function (label) { var item = el('li'); item.textContent = String(label); list.appendChild(item); });
+      rows.appendChild(list);
+    }
   }
   panel.appendChild(rows);
   if (opts.noteText) {

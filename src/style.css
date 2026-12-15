@@ -3056,6 +3056,7 @@ input[type="checkbox"].field {
 .relayr-pending-chains { margin-top: 8px; border-top: 1px solid var(--c-orange-light); }
 .relayr-pending-chain { display: flex; justify-content: space-between; gap: 12px; padding-top: 6px; }
 .relayr-pending-chain-state { text-align: right; }
+.relayr-pending-calls { margin: 4px 0 0 2px; padding-left: 12px; border-left: 1px solid var(--muted-2); list-style: none; font-size: 12px; color: var(--muted-2); }
 .relayr-pending-chain-state.ok { color: var(--c-green); }
 .relayr-pending-chain-state.err { color: var(--c-pink); }
 .relayr-pending-chain-state.pending { color: var(--c-teal); }

@@ -2030,7 +2030,7 @@ export function renderLinkedShopItem(project, shop, cart, initialKey) {
         if (linkedRaised > 0n) {
           var valueBox = el('div', 'tier-detail-contribution shop-linked-contribution');
           var valueK = el('div', 'tier-detail-contribution-label');
-          valueK.textContent = (linkedCommunityRank ? '#' + linkedCommunityRank + ' in Community added, ' : '') + (project.isRevnet ? 'Contributed to revnet' : 'Contributed to campaign');
+          valueK.textContent = (linkedCommunityRank ? '#' + linkedCommunityRank + ' in Community added, ' : '') + (project.isRevnet ? 'Generated for revnet' : 'Generated for campaign');
           var valueV = el('div', 'tier-detail-contribution-val');
           valueV.textContent = formatShopPrice(inventory, linkedRaised, project.chainId) + (linkedSold > 0 ? ' from ' + linkedSold.toLocaleString('en-US') + (linkedSold === 1 ? ' sale' : ' sales') : '');
           valueBox.append(valueK, valueV);
@@ -3474,7 +3474,7 @@ function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
   if (isCommunity && communityRaised > 0n) {
     var contribBox = el('div', 'tier-detail-contribution');
     var contribLabel = el('div', 'tier-detail-contribution-label');
-    contribLabel.textContent = project.isRevnet ? 'Contributed to revnet' : 'Contributed to campaign';
+    contribLabel.textContent = project.isRevnet ? 'Generated for revnet' : 'Generated for campaign';
     var contribVal = el('div', 'tier-detail-contribution-val');
     contribVal.textContent = formatShopPrice(shop, communityRaised, project.chainId);
     if (communitySold > 0) {
@@ -13690,6 +13690,14 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
   }
   var signedCount = txs.length;
   txs = batchForwardedTxs(txs);
+  // One entry per chain, its calls in order: Relayr reports one destination per entry.
+  var entryChains = [];
+  calls.forEach(function (call) {
+    var entry = entryChains.find(function (item) { return item.id === call.cid; });
+    if (!entry) entryChains.push(entry = { id: call.cid, name: call.name, calls: [] });
+    var action = String(call.step || confirmOpts.label || call.functionName || 'change');
+    entry.calls.push(action.endsWith(' on ' + call.name) ? action.slice(0, -(' on ' + call.name).length) : action);
+  });
   setStatus('Signed ' + signedCount + ' of ' + calls.length + ' requests. Requesting the Relayr quote…', 'pending');
   if (confirmOpts.reverify) await confirmOpts.reverify();
   var scheduleLimits = calls.map(function (call) { return call.scheduleValidUntil; }).filter(function (limit) { return limit != null; });
@@ -13697,7 +13705,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
   var rulesetParents = Object.fromEntries(calls.filter(function (call) { return call.rulesetParentId != null; }).map(function (call) { return [call.cid, String(call.rulesetParentId)]; }));
   var rulesetCounts = Object.fromEntries(calls.filter(function (call) { return call.rulesetCount; }).map(function (call) { return [call.cid, call.rulesetCount]; }));
   var bundle = await relayrPostBundle(txs, { scope: confirmOpts.pendingScope, account: account, locks: confirmOpts.locks, scheduleValidUntil: scheduleLimit, rulesetCountByChain: rulesetCounts, rulesetParentByChain: rulesetParents,
-    chains: calls.map(function (call) { return { id: call.cid, name: call.name }; }) });
+    chains: entryChains });
   var session = {
     bundleUuid: bundle.bundle_uuid,
     account: account,
@@ -13706,7 +13714,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
     expectedCount: txs.length,
     scheduleValidUntil: scheduleLimit, rulesetCountByChain: rulesetCounts, rulesetParentByChain: rulesetParents,
     expectedTransactions: bundle.expected_transactions,
-    chains: calls.map(function (call) { return { id: call.cid, name: call.name }; }),
+    chains: entryChains,
     records: [],
   };
   return fundRelayrQuotedSession(bundle, session, setStatus, confirmOpts);

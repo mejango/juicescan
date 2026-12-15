@@ -1076,7 +1076,8 @@ export function saveRelayrPendingSession(scope, session, paymentNotSent) {
     paymentChainId: Number(session.paymentChainId) || null,
     expectedCount: Math.max(0, Number(session.expectedCount) || 0),
     chains: (session.chains || []).map(function (chain) {
-      return { id: Number(chain.id || chain.cid), name: String(chain.name || '') };
+      return { id: Number(chain.id || chain.cid), name: String(chain.name || ''),
+        calls: Array.isArray(chain.calls) ? chain.calls.map(String) : undefined };
     }).filter(function (chain) { return Number.isSafeInteger(chain.id) && chain.id > 0; }),
     expectedTransactions: (session.expectedTransactions || []).map(function (expected) {
       var result = sanitizedRelayrSafeExecution(expected && expected.result);

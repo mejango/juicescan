@@ -148,6 +148,22 @@ describe('Relayr paid-receipt UI', () => {
     expect(panel.querySelector('.relayr-pending-count').textContent).toBe('0/2 confirmed');
   });
 
+  it('lists each chain once with the calls its one transaction runs', () => {
+    const panel = document.querySelector('#receipt');
+    const hash = `0x${'34'.repeat(32)}`;
+    renderRelayrReceiptInto(panel, {
+      bundleUuid: 'bundle', expectedCount: 2,
+      chains: [{ id: 1, name: 'Ethereum', calls: ['Open community items'] },
+        { id: 8453, name: 'Base', calls: ['Let Croptop add items', 'Open community items'] }],
+      records: [{ status: { state: 'Pending' } }, { status: { state: 'Success', data: { hash } } }],
+    });
+    const rows = panel.querySelectorAll('.relayr-pending-chain');
+    expect(rows).toHaveLength(2);
+    expect(rows[1].querySelector('a').href).toContain('basescan.org/tx/' + hash);
+    const lists = panel.querySelectorAll('.relayr-pending-calls');
+    expect([...lists[1].children].map(item => item.textContent)).toEqual(['Let Croptop add items', 'Open community items']);
+  });
+
   it('supports caller-specific state wording without creating a payment link on unknown chains', () => {
     const panel = document.querySelector('#receipt');
     renderRelayrReceiptInto(panel, {
