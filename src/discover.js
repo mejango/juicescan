@@ -27,6 +27,7 @@ import { confirmedProjectPayment } from './project-pay-receipt.js';
 import { createHookMetadata, hookMetadataId } from './hook-metadata.js';
 import { readProjectNftIdentity, clearProjectNftIdentity, projectFlavor, projectTokenType, rememberProjectInventory, readProjectNftInventory, isNativeInventory, nativeActionUnavailable, renderNativeInventory, requireGenericInventory } from './nft-inventory.js';
 import { createPublicClient, http, keccak256, stringToHex, decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodePacked, formatEther, parseEventLogs, toEventSelector } from 'viem';
+import { RELAYR_SIGNING_INTRO, RELAYR_PAYMENT_INTRO } from './relayr-lines.js';
 import { valueShimmer, copyPlainText, busyWhile, openPendingReview, confirmStatusSettles, offerRelease, payHoldScope, onDocumentWhileConnected, holdForWrite, heldWriteGate, sendHeldWrite, el, openDialog, getAddress, formatAmount, parseAmount, truncAddr, getAccount, getEffectiveAccount, getViewAs, VIEW_AS_TX_ERROR, connect, executeTransaction, confirmTransactionModal, getWalletClient, invokeWallet, switchChain, onEffectiveAccountChange, abiSignature, resolveContractName, renderTxReview, decodeCallForDisplay, createPublicClientForChain, ZERO_ADDRESS, NATIVE_TOKEN, errMessage, isAddr, renderConfirmBody, renderFriendlySummary, buildTransactionSequence, makeStatusSetter, promptFoot, promptLinkButton, componentReproPrompt, shouldKeepSubmittedTransactionPending, waitForErc20Approval, waitForTrackedTransactionReceipt, txExplorerUrl, isSafeConnected } from './component-base.js';
 import { CHAINS, chainNameFor, getChainTokens, IPFS_PATH_GATEWAYS, usdcByChain, equivalentTokenAddress } from './chain.js';
 import { splitHookProblem } from './split-hook-check.js';
@@ -13631,12 +13632,13 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
   }
   var signatureSteps = calls.map(function (call) {
     var action = call.step || confirmOpts.label || call.functionName || 'change';
-    return 'Sign ' + action + ' on ' + call.name;
+    // A caller's own step label may already name its chain.
+    return 'Sign ' + action + (String(action).endsWith(' on ' + call.name) ? '' : ' on ' + call.name);
   });
   var ok = await confirmTransactionModal({
     via: 'Relayr: one prepaid payment relays the same change to every chain below',
     action: confirmOpts.label || 'Cross-chain update',
-    summary: confirmOpts.summary ? Object.assign({ action: confirmOpts.label }, confirmOpts.summary, { rows: (confirmOpts.summary.rows || []).concat([chainsRow(chains), ['Relay', 'Sign each request, then pay the relay fee once']]) }) : undefined,
+    summary: confirmOpts.summary ? Object.assign({ action: confirmOpts.label }, confirmOpts.summary, { rows: (confirmOpts.summary.rows || []).concat([chainsRow(chains), ['Relay', RELAYR_SIGNING_INTRO]]) }) : undefined,
     chains: calls.map(function (c) {
       var nm = c.contract || resolveContractName(c.to, c.cid);
       return {
@@ -13644,14 +13646,14 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
         abi: c.abi, functionName: c.functionName, rawArgs: c.args,
       };
     }),
-  }, { title: confirmOpts.title || 'Confirm cross-chain transaction', confirmText: 'Confirm & send', steps: confirmOpts.steps || signatureSteps.concat('Pay the relay fee once'), stepsIntro: confirmOpts.stepsIntro || 'Review the requests in signing order.' });
+  }, { title: confirmOpts.title || 'Confirm cross-chain transaction', confirmText: 'Confirm & send', steps: confirmOpts.steps || signatureSteps.concat('Pay the relay fee once'), stepsIntro: confirmOpts.stepsIntro || RELAYR_SIGNING_INTRO });
   if (!ok || (typeof ok === 'object' && !ok.ok)) { setStatus('Cancelled', ''); throw new Error('Cancelled'); }
 
   if (confirmOpts.reverify) await confirmOpts.reverify();
   setStatus('Simulating the change on each chain…', 'pending');
   await simulateRelayedCalls(calls, account, gas || 400000n);
   var txs = [];
-  var sequence = setStatus.element && buildTransactionSequence(signatureSteps, 'Wallet signatures');
+  var sequence = setStatus.element && buildTransactionSequence(signatureSteps, RELAYR_SIGNING_INTRO);
   if (sequence) setStatus.element.before(sequence.node);
   try {
     for (var j = 0; j < calls.length; j++) {
@@ -14350,7 +14352,7 @@ function runRelayrBundle(entries, opts) {
       });
       wrap.appendChild(pv);
     }
-    var fundingStep = showReview && buildTransactionSequence(['Submit the relay fee payment'], 'Your wallet will ask for one payment.');
+    var fundingStep = showReview && buildTransactionSequence(['Pay the relay fee once'], RELAYR_PAYMENT_INTRO);
     if (fundingStep) wrap.appendChild(fundingStep.node);
     var status = el('div', 'modal-status pending'); status.textContent = 'Requesting a Relayr quote…'; wrap.appendChild(status);
     var setStatus = makeStatusSetter(status, 'modal-status');
@@ -17316,7 +17318,7 @@ export async function runProjectPayerRelayrDeploys(calls, setStatus, pendingScop
         ? { chain: chainNameOf(c.chainId), chainId: c.chainId, contract: nm, address: c.to, calldata: c.data }
         : { chain: chainNameOf(c.chainId), chainId: c.chainId, contract: c.to, calldata: c.data };
     }),
-  }, { title: 'Confirm payer address deployment', confirmText: 'Confirm & send', steps: ['Pay the relay fee once'] });
+  }, { title: 'Confirm payer address deployment', confirmText: 'Confirm & send', steps: ['Pay the relay fee once'], stepsIntro: RELAYR_PAYMENT_INTRO });
   if (!ok || (typeof ok === 'object' && !ok.ok)) { setStatus('Cancelled', ''); throw new Error('Cancelled'); }
   if (!sameAddr(getAccount(), account)) throw new Error('Connected account changed. Review the payer deployment again.');
 
