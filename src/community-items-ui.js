@@ -22,7 +22,7 @@ import {
   ZERO_ADDRESS,
 } from './component-base.js';
 import { encodeIpfsUriToBytes32, pinFile, pinJson, pinMedia } from './ipfs-pin.js';
-import { build721TierMetadata, mediaTypeForFile } from './nft721-build.js';
+import { build721TierMetadata, mediaTypeForFile, TIER_UNLIMITED_SUPPLY } from './nft721-build.js';
 import { splitHookProblem } from './split-hook-check.js';
 import {
   COMMUNITY_CATEGORY,
@@ -561,6 +561,7 @@ export function openPostCommunityItemModal({
   linkedChains = [],
   loadChainShop = null,
   runMultichain = null,
+  runAuth = null,
   loadPendingRelayr = null,
   hasPendingDirect = null,
   splitTools = null,
@@ -652,26 +653,42 @@ export function openPostCommunityItemModal({
   nameInput.setAttribute('aria-label', 'Item name');
   nameInput.className = 'field create-input';
 
-  const row = el('div', 'community-field-grid');
   const priceField = el('label', 'community-field');
   const priceLbl = el('span', 'community-field-label'); priceLbl.textContent = `Price (${pricing.symbol})`;
   const priceInput = document.createElement('input');
   priceInput.inputMode = 'decimal'; priceInput.className = 'field create-input';
   priceField.append(priceLbl, priceInput);
 
-  const supplyField = el('label', 'community-field');
-  const supplyLbl = el('span', 'community-field-label'); supplyLbl.textContent = 'Supply';
-  const supplyInput = document.createElement('input');
-  supplyInput.type = 'number'; supplyInput.min = '1'; supplyInput.step = '1'; supplyInput.className = 'field create-input';
-  supplyInput.value = String(
-    initialRules.maximumTotalSupply > 0
-      ? Math.max(initialRules.minimumTotalSupply, Math.min(10, initialRules.maximumTotalSupply))
-      : Math.max(10, initialRules.minimumTotalSupply),
-  );
-  supplyField.append(supplyLbl, supplyInput);
+  const supplyWrap = el('div', 'community-field');
+  const limitedLabel = document.createElement('label');
+  limitedLabel.className = 'community-field-label';
+  limitedLabel.style.cssText = 'display:inline-flex;align-items:center;gap:8px;cursor:pointer;margin-top:4px;';
+  const limitedCheck = document.createElement('input');
+  limitedCheck.type = 'checkbox';
+  const initialUnlimitedAllowed = initialRules.maximumTotalSupply === 0 || initialRules.maximumTotalSupply >= TIER_UNLIMITED_SUPPLY;
+  limitedCheck.checked = !initialUnlimitedAllowed;
+  const limitedText = document.createElement('span');
+  limitedText.textContent = 'Limited supply';
+  limitedLabel.append(limitedCheck, limitedText);
 
-  row.append(priceField, supplyField);
-  fieldsCol.append(nameInput, row);
+  const supplyCapLbl = el('span', 'community-field-label');
+  supplyCapLbl.style.display = 'none';
+
+  const supplyInput = document.createElement('input');
+  supplyInput.type = 'text';
+  supplyInput.inputMode = 'numeric';
+  supplyInput.maxLength = 10;
+  supplyInput.placeholder = '100';
+  supplyInput.setAttribute('aria-label', 'Quantity');
+  supplyInput.className = 'field create-input';
+  supplyInput.value = String(
+    initialRules.maximumTotalSupply > 0 && initialRules.maximumTotalSupply < TIER_UNLIMITED_SUPPLY
+      ? Math.max(initialRules.minimumTotalSupply, Math.min(100, initialRules.maximumTotalSupply))
+      : Math.max(100, initialRules.minimumTotalSupply),
+  );
+  supplyWrap.append(limitedLabel, supplyCapLbl, supplyInput);
+
+  fieldsCol.append(nameInput, priceField, supplyWrap);
   topRow.append(mediaCol, fieldsCol);
 
   const descInput = document.createElement('textarea');
@@ -813,6 +830,15 @@ export function openPostCommunityItemModal({
     const picked = chosenTargets();
     const rules = activeRules();
     const maxShare = Number(rules.maximumSplitPercent || 0) / 1e7;
+    const unlimitedAllowed = rules.maximumTotalSupply === 0 || rules.maximumTotalSupply >= TIER_UNLIMITED_SUPPLY;
+    if (!unlimitedAllowed) limitedCheck.checked = true;
+    limitedLabel.style.display = unlimitedAllowed ? 'inline-flex' : 'none';
+    limitedText.textContent = picked.length > 1 ? 'Limited supply (on each chain)' : 'Limited supply';
+    limitedCheck.disabled = busy || !!pendingSession;
+    supplyCapLbl.style.display = unlimitedAllowed ? 'none' : '';
+    if (!unlimitedAllowed) supplyCapLbl.textContent = `Limited supply (up to ${rules.maximumTotalSupply.toLocaleString()})`;
+    supplyInput.style.display = limitedCheck.checked || !unlimitedAllowed ? '' : 'none';
+    supplyInput.disabled = busy || !!pendingSession;
     priceInput.placeholder = rules.minimumPrice > 1n ? formatUnits(rules.minimumPrice, pricing.decimals) : '0.01';
     const hasSplitTools = !!(splitTools && typeof splitTools.addRow === 'function');
     splitsBox.style.display = hasSplitTools ? '' : 'none';
@@ -1087,6 +1113,10 @@ export function openPostCommunityItemModal({
   [nameInput, descInput, priceInput, supplyInput].forEach((input) => {
     input.addEventListener('input', () => clearStatus());
   });
+  limitedCheck.addEventListener('change', () => {
+    clearStatus();
+    refreshRuleUi();
+  });
   cancelBtn.addEventListener('click', () => { if (!busy) modal.close(); });
 
   submitBtn.addEventListener('click', async () => {
@@ -1128,10 +1158,22 @@ export function openPostCommunityItemModal({
       setError(`The price must be at least ${formatShopPrice(shop, rules.minimumPrice, chainId)}.`);
       return;
     }
-    const count = Number(supplyInput.value);
-    if (!Number.isSafeInteger(count) || count < 1 || count >= 1_000_000_000) {
-      setError('Enter how many can be sold.');
-      return;
+    const unlimitedAllowed = maxSupply === 0 || maxSupply >= TIER_UNLIMITED_SUPPLY;
+    const isUnlimited = unlimitedAllowed && !limitedCheck.checked;
+    let count;
+    if (isUnlimited) {
+      count = TIER_UNLIMITED_SUPPLY;
+    } else {
+      const rawSupply = supplyInput.value.trim();
+      if (!/^\d+$/.test(rawSupply)) {
+        setError('Enter a whole number for supply.');
+        return;
+      }
+      count = Number(rawSupply);
+      if (!Number.isSafeInteger(count) || count < 1 || count >= TIER_UNLIMITED_SUPPLY) {
+        setError(`Limited supply must be between 1 and ${(TIER_UNLIMITED_SUPPLY - 1).toLocaleString()}.`);
+        return;
+      }
     }
     if (count < minSupply) { setError(`Supply must be at least ${minSupply}.`); return; }
     if (maxSupply > 0 && count > maxSupply) { setError(`Supply can be at most ${maxSupply}.`); return; }
@@ -1442,7 +1484,7 @@ export function openPostCommunityItemModal({
             rows: [
               ['Item', itemName],
               ['Price', formatShopPrice(target.shop, parsedPrice, target.chainId)],
-              ['Supply', String(count)],
+              ['Supply', count >= TIER_UNLIMITED_SUPPLY ? 'Unlimited' : String(count)],
               ['Sale splits', splitSummary],
               ['You pay', postPaymentSummary(quote)],
             ],
@@ -1504,7 +1546,7 @@ export function openPostCommunityItemModal({
             rows: [
               ['Item', itemName],
               ['Price', formatShopPrice(shop, parsedPrice, chainId)],
-              ['Supply', String(count)],
+              ['Supply', count >= TIER_UNLIMITED_SUPPLY ? 'Unlimited' : String(count)],
               ['Sale splits', splitSummary],
               ...entries.map(({ target, quote }) => [`${target.name} first copy`, postPaymentSummary(quote)]),
               ['Total (before relay fee)', `${exactEth(totalEth)} (buy first copy on each chain)`],
@@ -1532,19 +1574,73 @@ export function openPostCommunityItemModal({
   });
 }
 
-export function openCommunitySettingsModal({ project, projectId: explicitProjectId, shop, status, formatShopPrice, onRefresh }) {
+export function openCommunitySettingsModal({
+  project,
+  projectId: explicitProjectId,
+  shop,
+  status,
+  formatShopPrice,
+  onRefresh,
+  linkedChains = [],
+  loadChainShop = null,
+  runAuth = null,
+  loadPendingRelayr = null,
+  hasPendingDirect = null,
+}) {
   const chainId = Number(project.chainId);
   const projectId = BigInt(explicitProjectId != null ? explicitProjectId : project.projectId);
   const isRevnet = !!project.isRevnet;
   const pricing = shop.pricing;
-  const open = communityOpen(status);
-  const grantNeeded = !status.publisherAllowed;
-  const client = () => createPublicClientForChain(chainId);
+  const clientForChain = (cid) => createPublicClientForChain(Number(cid));
+  const client = () => clientForChain(chainId);
+  const currentTarget = {
+    chainId,
+    projectId,
+    name: chainNameFor(chainId),
+    shop,
+    hook: shop.hook,
+    pricing,
+    status,
+  };
+  const allLinkedChains = [];
+  const seenLinked = new Set();
+  for (const entry of [{ id: chainId, name: chainNameFor(chainId), projectId }, ...(linkedChains || [])]) {
+    const cid = Number(entry.id != null ? entry.id : entry.chainId);
+    if (!cid || seenLinked.has(cid)) continue;
+    seenLinked.add(cid);
+    allLinkedChains.push({
+      chainId: cid,
+      projectId: BigInt(entry.projectId != null ? entry.projectId : projectId),
+      name: entry.name || chainNameFor(cid),
+    });
+  }
+  const safeConnected = isSafeConnected();
+  const hasPeers = !safeConnected && allLinkedChains.length > 1 && typeof loadChainShop === 'function' && typeof runAuth === 'function';
+  const showChainSection = allLinkedChains.length > 1 && typeof loadChainShop === 'function' && typeof runAuth === 'function';
+  let availableTargets = [currentTarget];
+  const unavailableReasons = new Map();
+  let checkingPeers = hasPeers;
+  let selectedChainIds = new Set([chainId]);
+  let touchedChains = false;
+  const settingsScope = `community-settings:${chainId}:${projectId.toString()}`;
+
+  function chosenTargets() {
+    return availableTargets.filter((t) => selectedChainIds.has(t.chainId));
+  }
 
   const body = el('div', 'community-modal-body');
   const subtitle = el('p', 'community-modal-sub');
   subtitle.textContent = 'Anyone can add an item to your shop and keep up to this share of each sale. You can remove any item at any time.';
   body.appendChild(subtitle);
+
+  const pendingBanner = el('div', 'community-pending-banner');
+  pendingBanner.style.display = 'none';
+  const pendingText = el('span', 'community-pending-text');
+  const resumeBtn = el('button', 'operator-cta community-pending-btn');
+  resumeBtn.type = 'button';
+  resumeBtn.textContent = 'Resume pending update';
+  pendingBanner.append(pendingText, resumeBtn);
+  body.appendChild(pendingBanner);
 
   const minField = el('label', 'community-field');
   const minLbl = el('span', 'community-field-label'); minLbl.textContent = `Minimum price (${pricing.symbol}, optional)`;
@@ -1564,42 +1660,360 @@ export function openCommunitySettingsModal({ project, projectId: explicitProject
   shareField.append(shareLbl, shareInput, shareHint);
   body.appendChild(shareField);
 
+  const chainsBox = el('div', 'community-chains-box');
+  const chainsHead = el('div', 'community-chains-head');
+  const chainsLbl = el('span', 'community-field-label'); chainsLbl.textContent = 'Apply on';
+  const chainsAllBtn = el('button', 'community-chains-all'); chainsAllBtn.type = 'button';
+  chainsAllBtn.style.display = 'none';
+  chainsHead.append(chainsLbl, chainsAllBtn);
+  const chainsPills = el('div', 'community-chain-pills');
+  chainsPills.setAttribute('role', 'group');
+  chainsPills.setAttribute('aria-label', 'Chains to update community items on');
+  const chainsStatus = el('p', 'community-modal-hint');
+  chainsBox.append(chainsHead, chainsPills, chainsStatus);
+  if (showChainSection) body.appendChild(chainsBox);
+
+  const chainButtons = new Map();
+  if (showChainSection) {
+    allLinkedChains.forEach((entry) => {
+      const pill = el('button', 'community-chain-pill');
+      pill.type = 'button';
+      pill.textContent = entry.name;
+      pill.addEventListener('click', () => {
+        const manageable = !safeConnected
+          ? availableTargets.some((t) => t.chainId === entry.chainId)
+          : entry.chainId === chainId;
+        if (!manageable || busy || findPendingRelayrScope()) return;
+        touchedChains = true;
+        if (selectedChainIds.has(entry.chainId)) {
+          if (selectedChainIds.size > 1) selectedChainIds.delete(entry.chainId);
+        } else {
+          selectedChainIds.add(entry.chainId);
+        }
+        clearStatus();
+        refreshSettingsUi();
+      });
+      chainsPills.appendChild(pill);
+      chainButtons.set(entry.chainId, pill);
+    });
+  }
+
   const statusBox = el('div', 'modal-status'); statusBox.style.display = 'none';
   body.appendChild(statusBox);
 
   const foot = el('div', 'community-modal-foot');
-  let offBtn = null;
-  if (open) {
-    offBtn = el('button', 'create-btn danger-link'); offBtn.textContent = 'Turn off';
-    foot.appendChild(offBtn);
-  }
+  const offBtn = el('button', 'create-btn danger-link'); offBtn.textContent = 'Turn off';
+  foot.appendChild(offBtn);
   const rightBtns = el('div', 'community-modal-foot-right');
   const cancelBtn = el('button', 'create-btn secondary'); cancelBtn.textContent = 'Cancel';
-  const saveBtn = el('button', 'create-btn'); saveBtn.textContent = open ? 'Save' : 'Turn on';
+  const saveBtn = el('button', 'create-btn');
   rightBtns.append(cancelBtn, saveBtn);
   foot.appendChild(rightBtns);
   body.appendChild(foot);
 
   let busy = false;
-  const modal = openDialog(open ? 'Community item settings' : 'Turn on community items', {
+  let closed = false;
+  const modal = openDialog(communityOpen(status) ? 'Community item settings' : 'Turn on community items', {
     canClose: () => !busy,
+    onClose: () => { closed = true; },
   });
   modal.panel.appendChild(body);
 
   function setError(msg) { statusBox.className = 'modal-status error'; statusBox.textContent = msg; statusBox.style.display = ''; }
-  function setPending(msg) { statusBox.className = 'modal-status pending'; statusBox.textContent = msg; statusBox.style.display = ''; }
+  function setPending(msg, level) {
+    statusBox.className = level === 'error' ? 'modal-status error' : level === 'success' ? 'modal-status ok' : 'modal-status pending';
+    statusBox.textContent = msg;
+    statusBox.style.display = '';
+  }
+  setPending.element = statusBox;
   function clearStatus() { statusBox.style.display = 'none'; statusBox.textContent = ''; }
+
+  // An update started from a linked chain's page is saved under that chain's scope.
+  const settingsScopes = allLinkedChains.map((c) => `community-settings:${c.chainId}:${c.projectId.toString()}`);
+  const pendingRelayrScopes = settingsScopes.flatMap((sc) => [
+    `${sc}:grant`,
+    `${sc}:criteria:open`,
+    `${sc}:criteria:close`,
+  ]);
+  // The scope an unfinished direct batch of this step is saved under, so a retry continues it.
+  function pendingDirectScope(suffix, acct) {
+    if (!acct || typeof hasPendingDirect !== 'function') return null;
+    for (const sc of settingsScopes) {
+      try { if (hasPendingDirect(sc + suffix, acct)) return sc + suffix; } catch (_) {}
+    }
+    return null;
+  }
+  function findPendingRelayrScope() {
+    if (typeof loadPendingRelayr !== 'function') return null;
+    for (const sc of pendingRelayrScopes) {
+      try { if (loadPendingRelayr(sc)) return sc; } catch (_) {}
+    }
+    return null;
+  }
+  function hasPendingDirectSettings() {
+    const acct = getAccount();
+    if (!acct || typeof hasPendingDirect !== 'function') return false;
+    for (const sc of pendingRelayrScopes) {
+      try { if (hasPendingDirect(sc, acct)) return true; } catch (_) {}
+    }
+    return false;
+  }
+
+  function refreshSettingsUi() {
+    const picked = chosenTargets();
+    const openSelected = picked.filter((t) => communityOpen(t.status));
+    const closedSelected = picked.filter((t) => !communityOpen(t.status));
+    const anyOpen = openSelected.length > 0;
+    const allOpen = picked.length > 0 && openSelected.length === picked.length;
+    const pendingRelayr = findPendingRelayrScope();
+    const pendingDirect = hasPendingDirectSettings();
+    pendingBanner.style.display = pendingRelayr || pendingDirect ? '' : 'none';
+    if (pendingRelayr) {
+      pendingText.textContent = 'A previous multi-chain community settings update is pending. Resume or clear it before starting another.';
+      resumeBtn.style.display = '';
+      resumeBtn.disabled = busy;
+    } else if (pendingDirect) {
+      pendingText.textContent = 'A previous multi-chain community settings update has unsettled direct transactions.';
+      resumeBtn.style.display = 'none';
+    }
+    offBtn.style.display = anyOpen && !pendingRelayr ? '' : 'none';
+    offBtn.disabled = busy || !!pendingRelayr;
+    saveBtn.disabled = busy || !!pendingRelayr;
+    saveBtn.textContent = allOpen
+      ? 'Save'
+      : anyOpen
+        ? 'Save and turn on'
+        : 'Turn on';
+    if (!showChainSection) return;
+    if (!safeConnected && availableTargets.length > 1) {
+      chainsAllBtn.style.display = '';
+      const allSel = availableTargets.every((t) => selectedChainIds.has(t.chainId));
+      chainsAllBtn.textContent = allSel ? `Only ${chainNameFor(chainId)}` : 'All chains';
+      chainsAllBtn.disabled = busy || !!pendingRelayr;
+    } else {
+      chainsAllBtn.style.display = 'none';
+    }
+    allLinkedChains.forEach((entry) => {
+      const pill = chainButtons.get(entry.chainId);
+      if (!pill) return;
+      const target = availableTargets.find((t) => t.chainId === entry.chainId);
+      const manageable = !safeConnected ? !!target : entry.chainId === chainId;
+      const active = manageable && selectedChainIds.has(entry.chainId);
+      const reason = unavailableReasons.get(entry.chainId);
+      pill.classList.toggle('active', active);
+      pill.setAttribute('aria-pressed', active ? 'true' : 'false');
+      pill.disabled = !manageable || busy || !!pendingRelayr;
+      pill.title = manageable
+        ? communityOpen(target.status)
+          ? `Community items are open on ${entry.name}.`
+          : `Community items are not open yet on ${entry.name}.`
+        : safeConnected
+          ? 'Safe wallets update one chain at a time.'
+          : checkingPeers
+            ? `Checking ${entry.name}…`
+            : reason === 'no-shop'
+              ? `No compatible shop on ${entry.name}.`
+              : reason === 'incompatible'
+                ? `${entry.name} uses a different shop currency.`
+                : reason === 'different-owner'
+                  ? `Different shop owner on ${entry.name}.`
+                  : reason === 'revnet-locked'
+                    ? `Community items cannot be turned on for ${entry.name}.`
+                    : reason === 'no-permission'
+                      ? `This wallet cannot manage community items on ${entry.name}.`
+                      : `Couldn’t read the shop on ${entry.name}.`;
+    });
+    const parts = [];
+    if (safeConnected) {
+      parts.push('Safe wallets update one chain at a time.');
+    }
+    if (checkingPeers) {
+      parts.push('Checking other chains…');
+    } else {
+      if (closedSelected.length && openSelected.length) {
+        parts.push(`Not open yet on ${closedSelected.map((t) => t.name).join(', ')}.`);
+      }
+      const byReason = (r) => allLinkedChains.filter((c) => unavailableReasons.get(c.chainId) === r).map((c) => c.name);
+      const diffOwner = byReason('different-owner');
+      const noPerm = byReason('no-permission');
+      const revLocked = byReason('revnet-locked');
+      const noShop = byReason('no-shop');
+      const incompat = byReason('incompatible');
+      const unread = byReason('unavailable');
+      if (diffOwner.length) parts.push(`Different shop owner on ${diffOwner.join(', ')}.`);
+      if (noPerm.length) parts.push(`This wallet cannot manage community items on ${noPerm.join(', ')}.`);
+      if (revLocked.length) parts.push(`Community items cannot be turned on for ${revLocked.join(', ')}.`);
+      if (noShop.length) parts.push(`No compatible shop on ${noShop.join(', ')}.`);
+      if (incompat.length) parts.push(`Different shop currency on ${incompat.join(', ')}.`);
+      if (unread.length) parts.push(`Couldn’t read the shop on ${unread.join(', ')}.`);
+    }
+    chainsStatus.textContent = parts.join(' ');
+    chainsStatus.style.display = parts.length ? '' : 'none';
+  }
+
+  chainsAllBtn.addEventListener('click', () => {
+    if (busy || availableTargets.length < 2) return;
+    touchedChains = true;
+    const allSel = availableTargets.every((t) => selectedChainIds.has(t.chainId));
+    selectedChainIds = new Set(allSel ? [chainId] : availableTargets.map((t) => t.chainId));
+    clearStatus();
+    refreshSettingsUi();
+  });
+
+  refreshSettingsUi();
+
+  if (hasPeers) {
+    const viewer = getEffectiveAccount();
+    const peerChains = allLinkedChains.filter((c) => c.chainId !== chainId);
+    Promise.all(peerChains.map(async (peer) => {
+      try {
+        const peerShop = await loadChainShop(peer.chainId);
+        if (!peerShop || !peerShop.hook || !peerShop.pricing) {
+          return { kind: 'unavailable', chainId: peer.chainId, reason: 'no-shop' };
+        }
+        if (peerShop.pricing.currency !== pricing.currency || peerShop.pricing.decimals !== pricing.decimals) {
+          return { kind: 'unavailable', chainId: peer.chainId, reason: 'incompatible' };
+        }
+        const peerStatus = await readCommunityStatus(clientForChain(peer.chainId), {
+          chainId: peer.chainId,
+          projectId: peer.projectId,
+          hook: peerShop.hook,
+          viewer,
+        });
+        if (peerStatus.owner.toLowerCase() !== status.owner.toLowerCase()) {
+          return { kind: 'unavailable', chainId: peer.chainId, reason: 'different-owner' };
+        }
+        if (!communitySwitchable(peerStatus, isRevnet)) {
+          return {
+            kind: 'unavailable',
+            chainId: peer.chainId,
+            reason: !peerStatus.publisherAllowed && isRevnet ? 'revnet-locked' : 'no-permission',
+          };
+        }
+        return {
+          kind: 'target',
+          target: {
+            chainId: peer.chainId,
+            projectId: peer.projectId,
+            name: peer.name,
+            shop: peerShop,
+            hook: peerShop.hook,
+            pricing: peerShop.pricing,
+            status: peerStatus,
+          },
+        };
+      } catch (_) {
+        return { kind: 'unavailable', chainId: peer.chainId, reason: 'unavailable' };
+      }
+    })).then((resolved) => {
+      if (closed) return;
+      checkingPeers = false;
+      unavailableReasons.clear();
+      const extras = [];
+      for (const item of resolved) {
+        if (item.kind === 'target') extras.push(item.target);
+        else unavailableReasons.set(item.chainId, item.reason);
+      }
+      availableTargets = [currentTarget, ...extras];
+      if (!touchedChains) {
+        selectedChainIds = new Set(availableTargets.map((t) => t.chainId));
+      }
+      refreshSettingsUi();
+    }).catch(() => {
+      if (closed) return;
+      checkingPeers = false;
+      refreshSettingsUi();
+    });
+  }
 
   cancelBtn.addEventListener('click', () => { if (!busy) modal.close(); });
 
+  resumeBtn.addEventListener('click', async () => {
+    if (busy || typeof runAuth !== 'function') return;
+    const pendingSc = findPendingRelayrScope();
+    if (!pendingSc) { refreshSettingsUi(); return; }
+    let account = getAccount();
+    if (!account) {
+      try { await connect(); account = getAccount(); } catch (e) { setError(errMessage(e, 'Connect a wallet to continue.')); return; }
+      if (!account) return;
+    }
+    busy = true;
+    cancelBtn.disabled = true;
+    refreshSettingsUi();
+    clearStatus();
+    try {
+      // The saved request's chains and permission let a delegated operator resume what it started.
+      const savedSession = loadPendingRelayr(pendingSc);
+      const savedIds = new Set((savedSession && Array.isArray(savedSession.chains) ? savedSession.chains : [])
+        .map((c) => Number(c && typeof c === 'object' ? (c.id != null ? c.id : c.chainId) : c)));
+      const resumeChains = allLinkedChains.filter((c) => savedIds.has(c.chainId)).map((c) => ({ id: c.chainId, name: c.name }));
+      const res = await runAuth(
+        project,
+        resumeChains,
+        status.owner,
+        () => { throw new Error('Saved request missing.'); },
+        {
+          label: 'Resume community settings', title: 'Resume community settings', gas: 300_000n, pendingScope: pendingSc,
+          permissionId: resumeChains.length ? (pendingSc.endsWith(':grant') ? 1n : 24n) : undefined,
+        },
+        setPending,
+      );
+      busy = false;
+      cancelBtn.disabled = false;
+      if (res && res.relayr) {
+        if (onRefresh) await onRefresh();
+        modal.close();
+        return;
+      }
+      refreshSettingsUi();
+    } catch (error) {
+      busy = false;
+      cancelBtn.disabled = false;
+      refreshSettingsUi();
+      setError(errMessage(error, 'Could not resume the pending update.'));
+    }
+  });
+
   async function submit(turnOn) {
     if (busy) return;
+    if (findPendingRelayrScope()) {
+      refreshSettingsUi();
+      setError('Resume or clear the pending multi-chain update before starting another.');
+      return;
+    }
     let account = getAccount();
     if (!account) {
       try { await connect(); account = getAccount(); } catch (e) { setError(errMessage(e, 'Connect a wallet to continue.')); return; }
       if (!account) return;
     }
     clearStatus();
+
+    // A partly sent direct batch only continues with the chains it was built for, so a retry reuses them.
+    const criteriaSuffix = `:criteria:${turnOn ? 'open' : 'close'}`;
+    const pendingGrantScope = turnOn ? pendingDirectScope(':grant', account) : null;
+    const pendingCriteriaScope = pendingDirectScope(criteriaSuffix, account);
+    const runBase = pendingGrantScope
+      ? pendingGrantScope.slice(0, -':grant'.length)
+      : pendingCriteriaScope ? pendingCriteriaScope.slice(0, -criteriaSuffix.length) : settingsScope;
+    const rowsKey = `juicescan:${runBase}:${turnOn ? 'open' : 'close'}:rows:${account.toLowerCase()}`;
+    let savedRows = null;
+    if (pendingGrantScope || pendingCriteriaScope) {
+      try { savedRows = JSON.parse(localStorage.getItem(rowsKey)); } catch (_) {}
+      if (!savedRows || !Array.isArray(savedRows.active) || !Array.isArray(savedRows.grants)) savedRows = null;
+    }
+    const picked = chosenTargets();
+    let activeTargets = turnOn ? picked : picked.filter((t) => communityOpen(t.status));
+    if (savedRows) {
+      activeTargets = savedRows.active.map((id) => availableTargets.find((t) => t.chainId === id));
+      if (activeTargets.some((t) => !t)) {
+        setError('An earlier update is unfinished on a chain this wallet cannot manage right now. Reconnect its wallet, then try again.');
+        return;
+      }
+    }
+    if (!activeTargets.length) {
+      setError(turnOn ? 'Select at least one chain.' : 'None of the selected chains have community items open.');
+      return;
+    }
 
     let minimumPrice = 0n;
     const shareValue = Number(shareInput.value);
@@ -1611,149 +2025,397 @@ export function openCommunitySettingsModal({ project, projectId: explicitProject
     }
 
     busy = true;
-    saveBtn.disabled = true; cancelBtn.disabled = true; if (offBtn) offBtn.disabled = true;
+    saveBtn.disabled = true; cancelBtn.disabled = true; offBtn.disabled = true;
+    refreshSettingsUi();
     try {
-      const live = await readCommunityStatus(client(), { chainId, projectId, hook: shop.hook, viewer: account });
-      const needGrant = turnOn && !live.publisherAllowed;
-      if (needGrant && (isRevnet || !live.viewerCanGrant)) {
-        throw new Error(isRevnet
-          ? 'This revnet was launched without community items, so they cannot be turned on.'
-          : 'Connect the project owner’s wallet or a root operator to turn this on.');
-      }
-      if (!needGrant && !live.viewerCanConfigure) {
-        throw new Error('This wallet does not have permission to change community item settings.');
-      }
+      // Single active chain keeps the existing single-chain reviewed flow.
+      if (!savedRows && activeTargets.length === 1 && activeTargets[0].chainId === chainId) {
+        const live = await readCommunityStatus(client(), { chainId, projectId, hook: shop.hook, viewer: account });
+        const needGrant = turnOn && !live.publisherAllowed;
+        if (needGrant && (isRevnet || !live.viewerCanGrant)) {
+          throw new Error(isRevnet
+            ? 'This revnet was launched without community items, so they cannot be turned on.'
+            : 'Connect the project owner’s wallet or a root operator to turn this on.');
+        }
+        if (!needGrant && !live.viewerCanConfigure) {
+          throw new Error('This wallet does not have permission to change community item settings.');
+        }
 
-      const steps = [];
-      if (needGrant) steps.push('Let Croptop add items to this shop');
-      steps.push(turnOn ? 'Open community items' : 'Close community items');
-      const scope = communityItemsScope(chainId, projectId);
-      const safeStepsIntro = isSafeConnected() && steps.length > 1
-        ? 'Your Safe will propose the permission grant first. Execute it in Safe, then return here to save the community item settings.'
-        : undefined;
+        const steps = [];
+        if (needGrant) steps.push('Let Croptop add items to this shop');
+        steps.push(turnOn ? 'Open community items' : 'Close community items');
+        const scope = communityItemsScope(chainId, projectId);
+        const safeStepsIntro = isSafeConnected() && steps.length > 1
+          ? 'Your Safe will propose the permission grant first. Execute it in Safe, then return here to save the community item settings.'
+          : undefined;
 
-      let session = null;
-      if (needGrant) {
-        const grantReq = await buildPublisherGrantRequest(client(), { chainId, owner: live.owner, projectId });
-        const grantResult = await runTx({
+        let session = null;
+        if (needGrant) {
+          const grantReq = await buildPublisherGrantRequest(client(), { chainId, owner: live.owner, projectId });
+          const grantResult = await runTx({
+            chainId,
+            address: grantReq.address,
+            abi: grantReq.abi,
+            functionName: grantReq.functionName,
+            args: grantReq.args,
+            value: 0n,
+            contractName: 'JBPermissions',
+            label: steps[0],
+            holdScope: `${scope}:grant:${grantReq.expectedBitmap.toString()}`,
+            confirmTitle: 'Turn on community items',
+            confirmText: 'Continue',
+            confirmDescription: 'Lets Croptop add items to this shop before opening the community category.',
+            confirmSteps: steps,
+            confirmStepIndex: 0,
+            confirmStepsIntro: safeStepsIntro,
+            keepConfirmOpen: !isSafeConnected(),
+            confirmSummary: {
+              action: 'Grant Croptop shop permission',
+              rows: [
+                ['Permission', 'Adjust shop items (ADJUST_721_TIERS)'],
+                ['Operator', 'CTPublisher (Croptop)'],
+                ['On chain', chainNameFor(chainId)],
+              ],
+            },
+            reverify: async () => {
+              const liveAccount = getAccount();
+              if (!liveAccount || liveAccount.toLowerCase() !== account.toLowerCase()) {
+                throw new Error('The connected wallet changed. Review again.');
+              }
+              const liveBitmap = await client().readContract({
+                address: grantReq.address,
+                abi: grantReq.abi,
+                functionName: 'permissionsOf',
+                args: [publisherAddress(chainId), live.owner, projectId],
+              });
+              if (BigInt(liveBitmap) !== grantReq.expectedBitmap) {
+                throw new Error('Croptop permissions changed while reviewing. Review again.');
+              }
+            },
+            onStatus: (m) => setPending(m),
+          });
+          if (grantResult.status === 'proposed') {
+            busy = false;
+            cancelBtn.disabled = false;
+            refreshSettingsUi();
+            setPending('Permission grant proposed to your Safe. Execute that proposal in Safe, then return here to finish turning on community items.');
+            return;
+          }
+          session = grantResult.meta && grantResult.meta.confirmSession ? grantResult.meta.confirmSession : null;
+        }
+
+        const criteriaReq = buildCommunityCriteriaRequest({
           chainId,
-          address: grantReq.address,
-          abi: grantReq.abi,
-          functionName: grantReq.functionName,
-          args: grantReq.args,
+          hook: shop.hook,
+          open: turnOn,
+          minimumPrice: turnOn ? minimumPrice : live.minimumPrice,
+          maximumSplitPct: turnOn ? shareValue : live.maximumSplitPercent / 1e7,
+          minimumTotalSupply: live.minimumTotalSupply || 1,
+          maximumTotalSupply: live.maximumTotalSupply,
+        });
+        const criteriaTag = turnOn
+          ? `open:${minimumPrice.toString()}:${Math.round(shareValue * 1e7)}:${live.minimumTotalSupply || 1}:${live.maximumTotalSupply || 0}`
+          : 'close';
+
+        const criteriaResult = await runTx({
+          chainId,
+          address: criteriaReq.address,
+          abi: criteriaReq.abi,
+          functionName: criteriaReq.functionName,
+          args: criteriaReq.args,
           value: 0n,
-          contractName: 'JBPermissions',
-          label: steps[0],
-          holdScope: `${scope}:grant:${grantReq.expectedBitmap.toString()}`,
-          confirmTitle: 'Turn on community items',
-          confirmText: 'Continue',
-          confirmDescription: 'Lets Croptop add items to this shop before opening the community category.',
+          contractName: 'CTPublisher',
+          label: steps[steps.length - 1],
+          holdScope: `${scope}:criteria:${criteriaTag}`,
+          confirmSession: session,
+          confirmTitle: turnOn ? 'Turn on community items' : 'Turn off community items',
+          confirmText: turnOn ? 'Confirm & save' : 'Confirm & turn off',
+          confirmDescription: turnOn
+            ? 'Opens the community category with these rules.'
+            : 'Closes the community category to new items. Items already added stay in the shop.',
           confirmSteps: steps,
-          confirmStepIndex: 0,
+          confirmStepIndex: steps.length - 1,
           confirmStepsIntro: safeStepsIntro,
-          keepConfirmOpen: !isSafeConnected(),
           confirmSummary: {
-            action: 'Grant Croptop shop permission',
-            rows: [
-              ['Permission', 'Adjust shop items (ADJUST_721_TIERS)'],
-              ['Operator', 'CTPublisher (Croptop)'],
-              ['On chain', chainNameFor(chainId)],
-            ],
+            action: turnOn ? 'Open community items' : 'Close community items',
+            rows: turnOn
+              ? [
+                ['Who can add items', 'Anyone'],
+                ['Minimum price', minimumPrice > 0n ? formatShopPrice(shop, minimumPrice, chainId) : 'None'],
+                ['Max poster share', `${shareValue}%`],
+              ]
+              : [['Who can add items', 'Nobody (existing items stay for sale)']],
           },
           reverify: async () => {
             const liveAccount = getAccount();
             if (!liveAccount || liveAccount.toLowerCase() !== account.toLowerCase()) {
               throw new Error('The connected wallet changed. Review again.');
             }
-            const liveBitmap = await client().readContract({
-              address: grantReq.address,
-              abi: grantReq.abi,
-              functionName: 'permissionsOf',
-              args: [publisherAddress(chainId), live.owner, projectId],
-            });
-            if (BigInt(liveBitmap) !== grantReq.expectedBitmap) {
-              throw new Error('Croptop permissions changed while reviewing. Review again.');
-            }
           },
           onStatus: (m) => setPending(m),
         });
-        if (grantResult.status === 'proposed') {
-          busy = false;
-          saveBtn.disabled = false; cancelBtn.disabled = false; if (offBtn) offBtn.disabled = false;
-          setPending('Permission grant proposed to your Safe. Execute that proposal in Safe, then return here to finish turning on community items.');
+
+        busy = false;
+        if (criteriaResult.status === 'proposed') {
+          cancelBtn.disabled = false;
+          refreshSettingsUi();
+          setPending('Proposed to your Safe.');
           return;
         }
-        session = grantResult.meta && grantResult.meta.confirmSession ? grantResult.meta.confirmSession : null;
+        if (criteriaResult.status === 'done' && onRefresh) await onRefresh();
+        modal.close();
+        return;
       }
 
-      const criteriaReq = buildCommunityCriteriaRequest({
-        chainId,
-        hook: shop.hook,
-        open: turnOn,
-        minimumPrice: turnOn ? minimumPrice : live.minimumPrice,
-        maximumSplitPct: turnOn ? shareValue : live.maximumSplitPercent / 1e7,
-        minimumTotalSupply: live.minimumTotalSupply || 1,
-        maximumTotalSupply: live.maximumTotalSupply,
-      });
-      const criteriaTag = turnOn
-        ? `open:${minimumPrice.toString()}:${Math.round(shareValue * 1e7)}:${live.minimumTotalSupply || 1}:${live.maximumTotalSupply || 0}`
-        : 'close';
+      // Multi-chain or non-active-chain update via Juicescan's regular authority omnichain runner.
+      if (typeof runAuth !== 'function') {
+        throw new Error('Multi-chain community settings are unavailable on this page.');
+      }
+      setPending('Checking permissions across selected chains…');
+      const liveRows = await Promise.all(activeTargets.map(async (target) => {
+        const live = await readCommunityStatus(clientForChain(target.chainId), {
+          chainId: target.chainId,
+          projectId: target.projectId,
+          hook: target.hook,
+          viewer: account,
+        });
+        if (turnOn && !live.publisherAllowed && (isRevnet || !live.viewerCanGrant)) {
+          throw new Error(`This wallet cannot grant Croptop access on ${target.name}.`);
+        }
+        if (!live.viewerCanConfigure) {
+          throw new Error(`This wallet cannot manage community items on ${target.name}.`);
+        }
+        const grantReq = turnOn && (savedRows ? savedRows.grants.includes(target.chainId) : !live.publisherAllowed)
+          ? await buildPublisherGrantRequest(clientForChain(target.chainId), {
+            chainId: target.chainId,
+            owner: live.owner,
+            projectId: target.projectId,
+          })
+          : null;
+        return { target, live, grantReq };
+      }));
 
-      const criteriaResult = await runTx({
-        chainId,
-        address: criteriaReq.address,
-        abi: criteriaReq.abi,
-        functionName: criteriaReq.functionName,
-        args: criteriaReq.args,
-        value: 0n,
-        contractName: 'CTPublisher',
-        label: steps[steps.length - 1],
-        holdScope: `${scope}:criteria:${criteriaTag}`,
-        confirmSession: session,
-        confirmTitle: turnOn ? 'Turn on community items' : 'Turn off community items',
-        confirmText: turnOn ? 'Confirm & save' : 'Confirm & turn off',
-        confirmDescription: turnOn
-          ? 'Opens the community category with these rules.'
-          : 'Closes the community category to new items. Items already added stay in the shop.',
-        confirmSteps: steps,
-        confirmStepIndex: steps.length - 1,
-        confirmStepsIntro: safeStepsIntro,
-        confirmSummary: {
-          action: turnOn ? 'Open community items' : 'Close community items',
-          rows: turnOn
-            ? [
-              ['Who can add items', 'Anyone'],
-              ['Minimum price', minimumPrice > 0n ? formatShopPrice(shop, minimumPrice, chainId) : 'None'],
-              ['Max poster share', `${shareValue}%`],
-            ]
-            : [['Who can add items', 'Nobody (existing items stay for sale)']],
-        },
-        reverify: async () => {
+      const authorityAddr = liveRows[0].live.owner;
+      if (liveRows.some((row) => row.live.owner.toLowerCase() !== authorityAddr.toLowerCase())) {
+        throw new Error('The selected shops have different owners. Update each owner’s chains separately.');
+      }
+      const grantRows = liveRows.filter((row) => !!row.grantReq);
+      if (!savedRows) {
+        try {
+          localStorage.setItem(rowsKey, JSON.stringify({
+            active: liveRows.map((row) => row.target.chainId),
+            grants: grantRows.map((row) => row.target.chainId),
+          }));
+        } catch (_) {}
+      }
+      const totalSteps = grantRows.length ? ['Let Croptop add items to this shop', turnOn ? 'Open community items' : 'Close community items'] : [turnOn ? 'Open community items' : 'Close community items'];
+
+      const describeSafeOutcome = (res, prefix) => {
+        if (!res || res.cancelled || (!res.completed && !(res.queued && res.queued.length))) {
+          return null;
+        }
+        const skipped = Array.isArray(res.skipped) && res.skipped.length
+          ? ` (skipped: ${res.skipped.join(', ')})`
+          : '';
+        return `${prefix}${skipped}`;
+      };
+
+      if (grantRows.length) {
+        const grantByChain = new Map();
+        const grantRowsByChain = new Map();
+        grantRows.forEach(({ target, live, grantReq }) => {
+          grantRowsByChain.set(target.chainId, { target, live, grantReq });
+          grantByChain.set(target.chainId, {
+            to: grantReq.address,
+            data: encodeFunctionData({ abi: grantReq.abi, functionName: grantReq.functionName, args: grantReq.args }),
+            value: 0n,
+            contract: 'JBPermissions',
+            abi: grantReq.abi,
+            functionName: grantReq.functionName,
+            args: grantReq.args,
+            step: `Let Croptop add items on ${target.name}`,
+          });
+        });
+        const reverifyGrant = async (targetCid) => {
           const liveAccount = getAccount();
           if (!liveAccount || liveAccount.toLowerCase() !== account.toLowerCase()) {
             throw new Error('The connected wallet changed. Review again.');
           }
-        },
-        onStatus: (m) => setPending(m),
+          const checkRows = targetCid != null ? [grantRowsByChain.get(Number(targetCid))].filter(Boolean) : grantRows;
+          await Promise.all(checkRows.map(async ({ target, live, grantReq }) => {
+            const c = clientForChain(target.chainId);
+            const [freshStatus, liveBitmap] = await Promise.all([
+              readCommunityStatus(c, { chainId: target.chainId, projectId: target.projectId, hook: target.hook, viewer: account }),
+              c.readContract({
+                address: grantReq.address,
+                abi: grantReq.abi,
+                functionName: 'permissionsOf',
+                args: [publisherAddress(target.chainId), live.owner, target.projectId],
+              }),
+            ]);
+            if (freshStatus.owner.toLowerCase() !== live.owner.toLowerCase()) {
+              throw new Error(`The shop on ${target.name} changed owners. Review again.`);
+            }
+            if (BigInt(liveBitmap) !== grantReq.expectedBitmap) {
+              throw new Error(`Croptop permissions changed on ${target.name} while reviewing. Review again.`);
+            }
+          }));
+        };
+        const grantRes = await runAuth(
+          project,
+          grantRows.map(({ target }) => ({ id: target.chainId, name: target.name })),
+          authorityAddr,
+          (cid) => grantByChain.get(Number(cid)),
+          {
+            label: 'Grant Croptop shop permission',
+            title: 'Grant Croptop shop permission',
+            gas: 300_000n,
+            permissionId: 1n,
+            pendingScope: `${runBase}:grant`,
+            steps: totalSteps,
+            stepIndex: 0,
+            reverify: reverifyGrant,
+            summary: {
+              action: 'Grant Croptop shop permission',
+              rows: [
+                ['Permission', 'Adjust shop items (ADJUST_721_TIERS)'],
+                ['Operator', 'CTPublisher (Croptop)'],
+                ['Chains', grantRows.map(({ target }) => target.name).join(', ')],
+              ],
+            },
+          },
+          setPending,
+        );
+        if (!grantRes) {
+          busy = false;
+          cancelBtn.disabled = false;
+          refreshSettingsUi();
+          return;
+        }
+        if (!grantRes.relayr) {
+          busy = false;
+          cancelBtn.disabled = false;
+          refreshSettingsUi();
+          const note = describeSafeOutcome(
+            grantRes,
+            'Permission grants proposed to your Safe. Execute them, then return here to finish turning on community items.',
+          );
+          if (note) setPending(note);
+          return;
+        }
+      }
+
+      const criteriaByChain = new Map();
+      const liveRowsByChain = new Map();
+      liveRows.forEach(({ target, live }) => {
+        liveRowsByChain.set(target.chainId, { target, live });
+        const req = buildCommunityCriteriaRequest({
+          chainId: target.chainId,
+          hook: target.hook,
+          open: turnOn,
+          minimumPrice: turnOn ? minimumPrice : live.minimumPrice,
+          maximumSplitPct: turnOn ? shareValue : live.maximumSplitPercent / 1e7,
+          minimumTotalSupply: live.minimumTotalSupply || 1,
+          maximumTotalSupply: live.maximumTotalSupply,
+        });
+        criteriaByChain.set(target.chainId, {
+          to: req.address,
+          data: encodeFunctionData({ abi: req.abi, functionName: req.functionName, args: req.args }),
+          value: 0n,
+          contract: 'CTPublisher',
+          abi: req.abi,
+          functionName: req.functionName,
+          args: req.args,
+          step: turnOn ? `Open community items on ${target.name}` : `Close community items on ${target.name}`,
+        });
       });
 
+      const reverifyCriteria = async (targetCid) => {
+        const liveAccount = getAccount();
+        if (!liveAccount || liveAccount.toLowerCase() !== account.toLowerCase()) {
+          throw new Error('The connected wallet changed. Review again.');
+        }
+        const checkRows = targetCid != null ? [liveRowsByChain.get(Number(targetCid))].filter(Boolean) : liveRows;
+        await Promise.all(checkRows.map(async ({ target, live }) => {
+          const freshStatus = await readCommunityStatus(clientForChain(target.chainId), {
+            chainId: target.chainId,
+            projectId: target.projectId,
+            hook: target.hook,
+            viewer: account,
+          });
+          if (freshStatus.owner.toLowerCase() !== live.owner.toLowerCase()) {
+            throw new Error(`The shop on ${target.name} changed owners. Review again.`);
+          }
+          if (!freshStatus.viewerCanConfigure) {
+            throw new Error(`This wallet cannot manage community items on ${target.name}.`);
+          }
+          // The call rewrites the supply bounds it was built with.
+          if (freshStatus.minimumTotalSupply !== live.minimumTotalSupply || freshStatus.maximumTotalSupply !== live.maximumTotalSupply) {
+            throw new Error(`The shop supply rules changed on ${target.name}. Review again.`);
+          }
+          if (turnOn && !freshStatus.publisherAllowed) {
+            throw new Error(`Croptop does not have permission on ${target.name}. Review again.`);
+          }
+        }));
+      };
+
+      const criteriaRes = await runAuth(
+        project,
+        liveRows.map(({ target }) => ({ id: target.chainId, name: target.name })),
+        authorityAddr,
+        (cid) => criteriaByChain.get(Number(cid)),
+        {
+          label: turnOn ? 'Open community items' : 'Close community items',
+          title: turnOn ? 'Turn on community items' : 'Turn off community items',
+          gas: 300_000n,
+          permissionId: 24n,
+          pendingScope: `${runBase}${criteriaSuffix}`,
+          steps: totalSteps,
+          stepIndex: totalSteps.length - 1,
+          reverify: reverifyCriteria,
+          summary: {
+            action: turnOn ? 'Open community items' : 'Close community items',
+            rows: turnOn
+              ? [
+                ['Chains', liveRows.map(({ target }) => target.name).join(', ')],
+                ['Who can add items', 'Anyone'],
+                ['Minimum price', minimumPrice > 0n ? formatShopPrice(shop, minimumPrice, chainId) : 'None'],
+                ['Max poster share', `${shareValue}%`],
+              ]
+              : [
+                ['Chains', liveRows.map(({ target }) => target.name).join(', ')],
+                ['Who can add items', 'Nobody (existing items stay for sale)'],
+              ],
+          },
+        },
+        setPending,
+      );
       busy = false;
-      if (criteriaResult.status === 'proposed') {
-        saveBtn.disabled = false; cancelBtn.disabled = false; if (offBtn) offBtn.disabled = false;
-        setPending('Proposed to your Safe.');
+      if (!criteriaRes) {
+        cancelBtn.disabled = false;
+        refreshSettingsUi();
         return;
       }
-      if (criteriaResult.status === 'done' && onRefresh) await onRefresh();
+      if (!criteriaRes.relayr) {
+        cancelBtn.disabled = false;
+        refreshSettingsUi();
+        const note = describeSafeOutcome(criteriaRes, 'Proposed to your Safe.');
+        if (note) setPending(note);
+        return;
+      }
+      try { localStorage.removeItem(rowsKey); } catch (_) {}
+      if (onRefresh) await onRefresh();
       modal.close();
     } catch (error) {
       busy = false;
-      saveBtn.disabled = false; cancelBtn.disabled = false; if (offBtn) offBtn.disabled = false;
+      cancelBtn.disabled = false;
+      refreshSettingsUi();
       setError(errMessage(error, 'Could not update community items.'));
     }
   }
 
   saveBtn.addEventListener('click', () => { void submit(true); });
-  if (offBtn) offBtn.addEventListener('click', () => { void submit(false); });
+  offBtn.addEventListener('click', () => { void submit(false); });
 }
 
 /** Mounts and keeps the "Community added" section synchronized with onchain status and account changes. */
@@ -1769,6 +2431,7 @@ export function mountCommunityShopSection({
   linkedChains = [],
   loadChainShop = null,
   runMultichain = null,
+  runAuth = null,
   loadPendingRelayr = null,
   hasPendingDirect = null,
   splitTools = null,
@@ -1836,7 +2499,19 @@ export function mountCommunityShopSection({
       setBtn.textContent = open ? 'Settings' : 'Turn on';
       setBtn.addEventListener('click', (e) => {
         e.preventDefault();
-        openCommunitySettingsModal({ project, projectId, shop, status, formatShopPrice, onRefresh });
+        openCommunitySettingsModal({
+          project,
+          projectId,
+          shop,
+          status,
+          formatShopPrice,
+          onRefresh,
+          linkedChains,
+          loadChainShop,
+          runAuth,
+          loadPendingRelayr,
+          hasPendingDirect,
+        });
       });
       actions.appendChild(setBtn);
     }
