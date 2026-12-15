@@ -5950,7 +5950,7 @@ export function newShopDeploymentSalt(state, isOmnichain) {
 }
 // Map an approval-hook address → friendly deadline label for the current chain ('Custom' if unknown).
 function deadlineLabelOf(addr, chainId) {
-  if (!addr || addr === ZERO_ADDRESS) return 'No deadline';
+  if (!addr || addr === ZERO_ADDRESS) return 'None';
   for (var i = 0; i < DEADLINE_OPTIONS.length; i++) {
     var c = DEADLINE_OPTIONS[i].contract;
     if (c && (getAddress(c, chainId) || '').toLowerCase() === addr.toLowerCase()) return DEADLINE_OPTIONS[i].detailLabel || DEADLINE_OPTIONS[i].label;
@@ -16637,26 +16637,26 @@ export function rulesetRows(r, m, project) {
   var baseUnit = currencyUnitLabel(m.baseCurrency, project);
   var itemTransfersPaused = decode721RulesetMetadata(Number(m.metadata || 0)).pauseTransfers;
   return [
-    ['CYCLE', 'Duration', Number(r.duration) ? formatDuration(r.duration) : 'Not set'],
+    ['CYCLE', 'Duration', Number(r.duration) ? formatDuration(r.duration) : 'Flexible'],
     ['CYCLE', 'Start time', formatStartTime(r.start)],
     ['CYCLE', 'Rule change deadline', ruleChangeDeadlineText(r.approvalHook, project && project.chainId)],
-    ['TOKEN', 'Total issuance rate', (Number(r.weight) === 0 ? '0' : formatAmount(r.weight, 18)) + ' / ' + baseUnit],
-    ['TOKEN', 'Reserved rate', percentFromRuleset(m.reservedPercent)],
-    ['TOKEN', 'Issuance cut percent', formatCutPercent(r.weightCutPercent)],
+    ['TOKEN', 'Issuance', (Number(r.weight) === 0 ? '0' : formatAmount(r.weight, 18)) + ' / ' + baseUnit],
+    ['TOKEN', 'Reserved tokens', percentFromRuleset(m.reservedPercent)],
+    ['TOKEN', 'Issuance cut', formatCutPercent(r.weightCutPercent)],
     ['TOKEN', 'Cash out tax', cashOutTaxLabel(m.cashOutTaxRate)],
     ['TOKEN', 'Base currency', baseUnit],
-    ['TOKEN', 'Project owner token minting', m.allowOwnerMinting ? 'Enabled' : 'Disabled'],
-    ['TOKEN', 'Internal credit transfers', m.pauseCreditTransfers ? 'Paused' : 'Allowed'],
+    ['TOKEN', 'Owner can create tokens without payment', m.allowOwnerMinting ? 'Enabled' : 'Disabled'],
+    ['TOKEN', 'Credit transfers', m.pauseCreditTransfers ? 'Paused' : 'Allowed'],
     ['TOKEN', 'Eligible shop item transfers', itemTransfersPaused ? 'Paused' : 'Allowed'],
     ['OTHER RULES', 'Payments to this project', m.pausePay ? 'Disabled' : 'Enabled'],
     ['OTHER RULES', 'Hold fees', m.holdFees ? 'Enabled' : 'Disabled'],
     ['OTHER RULES', 'Project owner must send payouts', m.ownerMustSendPayouts ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Set payment terminals', m.allowSetTerminals ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Set controller', m.allowSetController ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Migrate payment terminal', m.allowTerminalMigration ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Set custom token', m.allowSetCustomToken ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Add accounting context', m.allowAddAccountingContext ? 'Enabled' : 'Disabled'],
-    ['OTHER RULES', 'Add price feed', m.allowAddPriceFeed ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Change payment terminals', m.allowSetTerminals ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Change controller', m.allowSetController ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Migrate payment terminals', m.allowTerminalMigration ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Set a custom token', m.allowSetCustomToken ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Accept more tokens', m.allowAddAccountingContext ? 'Enabled' : 'Disabled'],
+    ['OTHER RULES', 'Add price feeds', m.allowAddPriceFeed ? 'Enabled' : 'Disabled'],
     // On-chain bit is scopeCashOutsToLocalBalances: true = local-only, so total surplus is DISABLED.
     ['EXTENSION', 'Cash outs use total surplus', m.scopeCashOutsToLocalBalances ? 'Disabled' : 'Enabled'],
     ['EXTENSION', 'Use data hook for payments', m.useDataHookForPay ? 'Enabled' : 'Disabled'],
@@ -26437,9 +26437,9 @@ function renderQueueRulesetModal(project, preferredQueueAction) {
       : (option.action === 'replace' ? situation.latestParent[0] : situation.current[0]);
     var label = deadlineLabelOf(parent && parent.approvalHook, project.chainId);
     var parentName = option.action === 'current' ? 'current Cycle #' : 'parent Cycle #';
-    hookNote.innerHTML = '<strong>' + parentName + Number(parent && parent.cycleNumber || 0) + ' approval condition: ' + label + '.</strong> '
+    hookNote.innerHTML = '<strong>' + parentName + Number(parent && parent.cycleNumber || 0) + ' rule change deadline: ' + label + '.</strong> '
       + 'That parent ruleset decides whether and when this new configuration can take effect. '
-      + 'The “Ruleset approval condition” you set below governs <em>later</em> changes after the new rules begin.';
+      + 'The “Rule change deadline” you set below governs <em>later</em> changes after the new rules begin.';
   }
 
   // Resolve the data hook and the 721 hook as two different identities. REVOwner and JBOmnichainDeployer are

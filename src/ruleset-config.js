@@ -4,7 +4,7 @@ import { addrOrZero } from './component-base.js';
 export var UINT112_MAX = (1n << 112n) - 1n;
 
 export var DURATION_PRESETS = [
-  { label: 'None (no expiry)', seconds: 0 },
+  { label: 'Flexible', seconds: 0 },
   { label: '1 day', seconds: 86400 },
   { label: '3 days', seconds: 259200 },
   { label: '7 days', seconds: 604800 },

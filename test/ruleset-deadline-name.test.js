@@ -9,8 +9,8 @@ describe('rule change deadline in the ruleset detail', () => {
     expect(ruleChangeDeadlineText(getAddress('JBDeadline3Hours', 1).toUpperCase().replace('0X', '0x'), 1)).toBe('3 hours');
   });
   it('says there is none for the zero address or nothing', () => {
-    expect(ruleChangeDeadlineText('0x0000000000000000000000000000000000000000', 1)).toBe('No deadline');
-    expect(ruleChangeDeadlineText(undefined, 1)).toBe('No deadline');
+    expect(ruleChangeDeadlineText('0x0000000000000000000000000000000000000000', 1)).toBe('None');
+    expect(ruleChangeDeadlineText(undefined, 1)).toBe('None');
   });
   it('shows an unknown contract as its address', () => {
     expect(ruleChangeDeadlineText('0x00000000000000000000000000000000000000A1', 1)).toMatch(/^0x0000.*00A1$/i);
