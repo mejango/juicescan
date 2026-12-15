@@ -2752,13 +2752,7 @@ function openAddTierModal(project, shop) {
   content.appendChild(addAnother);
   var clbl = el('div', 'operator-edit-label'); clbl.style.marginTop = '24px'; clbl.textContent = 'On'; content.appendChild(clbl);
   var chainBox = el('div', 'splits-edit-chains');
-  var chainChecks = allChains.map(function (c) {
-    var row = el('label', 'splits-edit-chain');
-    var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.value = String(c.id);
-    row.appendChild(cb); row.appendChild(chainLogo(c.id, null));
-    var nm = el('span'); nm.textContent = c.name || ('Chain ' + c.id); row.appendChild(nm);
-    chainBox.appendChild(row); return { chain: c, cb: cb };
-  });
+  var chainChecks = allChains.map(function (c) { return { chain: c, cb: appendChainCheck(chainBox, c, { checked: true }) }; });
   content.appendChild(chainBox);
 
 
@@ -7545,6 +7539,20 @@ export function addressNode(address, chainId) {
   });
   if (chainId) span.appendChild(safeBadge(address, chainId));
   return span;
+}
+
+// One chain's checkbox row in a "which chains" list: box, logo, name. A chain with an `unavailable` reason
+// shows it and can't be ticked. Returns the checkbox.
+function appendChainCheck(box, chain, opts) {
+  var row = el('label', 'splits-edit-chain' + (opts.unavailable ? ' extras-chain-disabled' : ''));
+  var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = String(chain.id);
+  cb.disabled = !!opts.unavailable; cb.checked = !opts.unavailable && !!opts.checked;
+  if (opts.onChange) cb.addEventListener('change', function () { opts.onChange(cb.checked); });
+  row.appendChild(cb); row.appendChild(chainLogo(chain.id, null));
+  var name = el('span'); name.textContent = chain.name || chainNameOf(chain.id); row.appendChild(name);
+  if (opts.unavailable) { var why = el('span', 'extras-chain-missing'); why.textContent = opts.unavailable; row.appendChild(why); }
+  box.appendChild(row);
+  return cb;
 }
 
 function copyText(text) {
@@ -17595,19 +17603,7 @@ export function renderExtrasSection(project) {
   var chainBox = el('div', 'splits-edit-chains');
   var chainChecks = chains.map(function (c) {
     var deployer = getAddress('JBProjectPayerDeployer', c.id);
-    var row = el('label', 'splits-edit-chain' + (deployer ? '' : ' extras-chain-disabled'));
-    var cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = !!deployer;
-    cb.disabled = !deployer;
-    cb.value = String(c.id);
-    row.appendChild(cb);
-    row.appendChild(chainLogo(c.id, null));
-    var nm = el('span'); nm.textContent = c.name || chainNameOf(c.id); row.appendChild(nm);
-    if (!deployer) {
-      var miss = el('span', 'extras-chain-missing'); miss.textContent = 'no deployer'; row.appendChild(miss);
-    }
-    chainBox.appendChild(row);
+    var cb = appendChainCheck(chainBox, c, { checked: !!deployer, unavailable: deployer ? '' : 'no deployer' });
     return { chain: c, cb: cb, deployer: deployer };
   });
   form.appendChild(chainBox);
@@ -19333,10 +19329,7 @@ function openAdminPowerModal(adminAddr, chains, homeChainId, contract, action) {
   var chlbl = el('div', 'operator-edit-label'); chlbl.style.marginTop = '14px'; chlbl.textContent = 'Set on'; content.appendChild(chlbl);
   var chainBox = el('div', 'splits-edit-chains');
   chains.forEach(function (c) {
-    var r2 = el('label', 'splits-edit-chain'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true;
-    cb.addEventListener('change', function () { chainSelected[c.id] = cb.checked; syncChainFieldRows(); });
-    r2.appendChild(cb); r2.appendChild(chainLogo(c.id, null)); var nm = el('span'); nm.textContent = c.name || ('Chain ' + c.id); r2.appendChild(nm);
-    chainBox.appendChild(r2);
+    appendChainCheck(chainBox, c, { checked: true, onChange: function (on) { chainSelected[c.id] = on; syncChainFieldRows(); } });
   });
   content.appendChild(chainBox);
 
@@ -19862,15 +19855,12 @@ function openSetPermissionsModal(project, grant, presetIds) {
   var chainSelected = {}; allChains.forEach(function (c) { chainSelected[c.id] = !perChain || Number(c.id) === Number(seedChain); });
   var chainBox = el('div', 'splits-edit-chains');
   allChains.forEach(function (c) {
-    var r2 = el('label', 'splits-edit-chain'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = chainSelected[c.id] !== false;
-    cb.addEventListener('change', function () {
-      chainSelected[c.id] = cb.checked;
+    appendChainCheck(chainBox, c, { checked: chainSelected[c.id] !== false, onChange: function (checked) {
+      chainSelected[c.id] = checked;
       if (!perChain) return;
       var on = allChains.filter(function (x) { return chainSelected[x.id] !== false; });
       seedFrom(on.length === 1 ? Number(on[0].id) : null);
-    });
-    r2.appendChild(cb); r2.appendChild(chainLogo(c.id, null)); var nm = el('span'); nm.textContent = c.name || ('Chain ' + c.id); r2.appendChild(nm);
-    chainBox.appendChild(r2);
+    } });
   });
   content.appendChild(chainBox);
   seedFrom(seedChain);
@@ -20413,11 +20403,8 @@ function openPowerModal(project, action) {
     // has none). Gate the checkbox so the user can't select a chain where the tx would revert at execute time.
     var avail = !action.chainAvailable || action.chainAvailable(c.id);
     if (!avail) chainSelected[c.id] = false;
-    var r2 = el('label', 'splits-edit-chain'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = avail && chainSelected[c.id] !== false; cb.disabled = !avail;
-    cb.addEventListener('change', function () { chainSelected[c.id] = cb.checked; syncChainFieldRows(); });
-    r2.appendChild(cb); r2.appendChild(chainLogo(c.id, null)); var nm = el('span'); nm.textContent = c.name || ('Chain ' + c.id); r2.appendChild(nm);
-    if (!avail) { var un = el('span', 'operator-edit-cur'); un.style.marginLeft = '6px'; un.style.marginTop = '0'; un.textContent = action.unavailableNote || '(unavailable here)'; r2.appendChild(un); r2.style.opacity = '0.55'; }
-    chainBox.appendChild(r2);
+    appendChainCheck(chainBox, c, { checked: chainSelected[c.id] !== false, unavailable: avail ? '' : action.unavailableNote || '(unavailable here)',
+      onChange: function (on) { chainSelected[c.id] = on; syncChainFieldRows(); } });
   });
   content.appendChild(chainBox);
 
@@ -20664,10 +20651,7 @@ export function openAddAccountingContextModal(project) {
   var chlbl = el('div', 'operator-edit-label'); chlbl.style.marginTop = '14px'; chlbl.textContent = 'Add on'; content.appendChild(chlbl);
   var chainBox = el('div', 'splits-edit-chains');
   allChains.forEach(function (c) {
-    var r2 = el('label', 'splits-edit-chain'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true;
-    cb.addEventListener('change', function () { chainSelected[c.id] = cb.checked; updatePresetList(); });
-    r2.appendChild(cb); r2.appendChild(chainLogo(c.id, null)); var nm = el('span'); nm.textContent = c.name || ('Chain ' + c.id); r2.appendChild(nm);
-    chainBox.appendChild(r2);
+    appendChainCheck(chainBox, c, { checked: true, onChange: function (on) { chainSelected[c.id] = on; updatePresetList(); } });
   });
   content.appendChild(chainBox);
 
@@ -26818,10 +26802,7 @@ function renderQueueRulesetModal(project, preferredQueueAction) {
       var ch = el('div', 'operator-edit-label'); ch.style.marginTop = '18px'; ch.textContent = 'Queue on'; body.appendChild(ch);
       var chainBox = el('div', 'splits-edit-chains');
       allChains.forEach(function (c) {
-        var r2 = el('label', 'splits-edit-chain'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = chainSelected[c.id] !== false; cb.value = String(c.id);
-        cb.addEventListener('change', function () { chainSelected[c.id] = cb.checked; });
-        r2.appendChild(cb); r2.appendChild(chainLogo(c.id, null)); var nm = el('span'); nm.textContent = c.name || ('Chain ' + c.id); r2.appendChild(nm);
-        chainBox.appendChild(r2);
+        appendChainCheck(chainBox, c, { checked: chainSelected[c.id] !== false, onChange: function (on) { chainSelected[c.id] = on; } });
       });
       body.appendChild(chainBox);
       var memoNote = el('div', 'rf-funds-sub'); memoNote.style.marginTop = '8px'; memoNote.textContent = state.isOmnichain
@@ -27554,15 +27535,7 @@ function openEditSplitsModal(project, opts) {
   // Chain checkboxes — which chains to apply the change on. Kept at the bottom, just above Save.
   var clbl = el('div', 'operator-edit-label'); clbl.style.marginTop = '18px'; clbl.textContent = 'Apply on'; content.appendChild(clbl);
   var chainBox = el('div', 'splits-edit-chains');
-  var chainChecks = allChains.map(function (c) {
-    var row = el('label', 'splits-edit-chain');
-    var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true; cb.value = String(c.id);
-    row.appendChild(cb);
-    row.appendChild(chainLogo(c.id, null));
-    var nm = el('span'); nm.textContent = c.name || ('Chain ' + c.id); row.appendChild(nm);
-    chainBox.appendChild(row);
-    return { chain: c, cb: cb };
-  });
+  var chainChecks = allChains.map(function (c) { return { chain: c, cb: appendChainCheck(chainBox, c, { checked: true }) }; });
   content.appendChild(chainBox);
 
   var status = el('div', 'operator-edit-status'); content.appendChild(status);
