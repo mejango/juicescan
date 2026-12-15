@@ -421,6 +421,18 @@ function readNonceReservations() {
     return rows;
   } catch (_) { throw new Error('The saved Relayr nonce reservations cannot be read. Keep the original requests and enable browser storage before publishing another bundle.'); }
 }
+// Reservations a later publication pruned after proving them expired and unused onchain, with that proof:
+// a quote whose reservation was pruned can still be retired. Best effort; without it the quote stays held.
+var RELAYR_EXPIRED_UNUSED_KEY = 'jb-relayr-expired-unused-v1';
+function readExpiredUnused() {
+  try { var rows = JSON.parse(localStorage.getItem(RELAYR_EXPIRED_UNUSED_KEY) || '[]'); return Array.isArray(rows) ? rows : []; }
+  catch (_) { return []; }
+}
+function keepExpiredUnused(rows) {
+  if (!rows.length) return;
+  // ponytail: newest 256 kept; an older pruned quote falls back to held, as before this record existed.
+  try { localStorage.setItem(RELAYR_EXPIRED_UNUSED_KEY, JSON.stringify(readExpiredUnused().concat(rows).slice(-256))); } catch (_) {}
+}
 // Written only while `locks` (the publication lock, plus the caller's run locks when reserving) are held.
 async function writeNonceReservations(rows, locks) {
   await assertLocksHeld(locks);
@@ -440,7 +452,7 @@ async function writeNonceReservations(rows, locks) {
 // Both requests share the nonce, so at most one of them can ever execute.
 async function reserveForwardedPublication(proofs, locks, replacing) {
   if (!proofs.length) return [];
-  var rows = readNonceReservations(), seen = new Set(), displaced = [];
+  var rows = readNonceReservations(), seen = new Set(), displaced = [], expiredUnused = [];
   for (var proof of proofs) {
     var key = nonceReservationKey(proof);
     if (seen.has(key)) throw new Error('This Relayr bundle repeats a signed forwarder nonce. Review the action again.');
@@ -458,8 +470,12 @@ async function reserveForwardedPublication(proofs, locks, replacing) {
       throw new Error('The signed forwarder request is stale on ' + chainNameFor(proof.chain) + '. Review its original nonce and deadline before publishing.');
     }
     rows = rows.filter(function (row) {
-      return row.chain !== proof.chain || row.forwarder !== proof.forwarder || row.signer !== proof.signer
+      var keep = row.chain !== proof.chain || row.forwarder !== proof.forwarder || row.signer !== proof.signer
         || !(state.nonce > BigInt(row.nonce) || state.timestamp > BigInt(row.deadline));
+      if (!keep && state.nonce <= BigInt(row.nonce) && state.timestamp > BigInt(row.deadline)) {
+        expiredUnused.push(Object.assign({}, row, { proof: { chain: row.chain, requestHash: row.requestHash, blockNumber: String(block.number), timestamp: String(state.timestamp), nonce: String(state.nonce) } }));
+      }
+      return keep;
     });
     rows = rows.filter(function (row) {
       var gone = replacing && nonceReservationKey(row) === key && row.scope === proof.scope;
@@ -475,6 +491,7 @@ async function reserveForwardedPublication(proofs, locks, replacing) {
     rows.push(proof);
   }
   await writeNonceReservations(rows, locks);
+  keepExpiredUnused(expiredUnused);
   // What this call displaced, so a definite abort before the POST can put it back.
   proofs.displaced = displaced;
   return proofs;
@@ -1221,16 +1238,40 @@ export function relayrScheduleCanBeRetired(session) {
     && Number.isSafeInteger(session.scheduleValidUntil) && session.scheduleValidUntil <= Math.floor(Date.now() / 1000);
 }
 
+// When a saved unpaid quote's signed requests stop being able to run, in milliseconds by the device clock: the
+// latest deadline among their nonce reservations. Null once a payment started, or when a request can't be read.
+export function relayrUnpaidUntil(scope, session) {
+  if (!session || session.paymentState !== 'quoted' || session.paymentHash) return null;
+  var proofs;
+  try { proofs = unpaidRequestProofs(scope, session); } catch (_) { return null; }
+  return proofs ? Math.max.apply(Math, proofs.map(function (proof) { return Number(proof.deadline); })) * 1000 : null;
+}
+
+// The nonce reservation of every request a quote published, or null when one is missing.
+function unpaidRequestProofs(scope, session) {
+  var hashes = new Set(session.publicationRequestHashes || []);
+  var mine = function (proof) { return proof.scope === scope && proof.signer === String(session.account).toLowerCase() && hashes.has(proof.requestHash); };
+  var proofs = readNonceReservations().filter(mine);
+  var held = new Set(proofs.map(function (proof) { return proof.requestHash; }));
+  readExpiredUnused().filter(function (row) { return row && row.proof && mine(row) && !held.has(row.requestHash); })
+    .forEach(function (row) { held.add(row.requestHash); proofs.push(row); });
+  return session.expectedCount && proofs.length === session.expectedCount && hashes.size === session.expectedCount ? proofs : null;
+}
+
+// Archives an unpaid quote once every request it published is expired and unused onchain: a schedule that
+// lapsed, or signatures whose own deadline passed.
 export async function retireExpiredUnpaidRelayrSession(scope, session) {
   return browserLocks().request('jb-relayr-payment:' + String(session.account).toLowerCase(), async function (lock) {
     var current = requireUnpaidRelayrSession(scope, session.bundleUuid);
     if (String(current.account).toLowerCase() !== String(session.account).toLowerCase()) throw new Error('The launching wallet changed. Keep this original receipt and reconnect its wallet.');
-    if (!relayrScheduleCanBeRetired(current)) throw new Error('This saved request is live or its payment state is uncertain. Keep its original receipt.');
-    var hashes = new Set(current.publicationRequestHashes || []);
-    var proofs = readNonceReservations().filter(function (proof) { return proof.scope === scope && proof.signer === String(current.account).toLowerCase() && hashes.has(proof.requestHash); });
-    if (!current.expectedCount || proofs.length !== current.expectedCount || hashes.size !== current.expectedCount) throw new Error('The original signed request proofs are incomplete. Keep this receipt and inspect every destination before rebuilding.');
+    var until = relayrUnpaidUntil(scope, current);
+    if (!relayrScheduleCanBeRetired(current) && !(until !== null && until <= Date.now())) throw new Error('This saved request is live or its payment state is uncertain. Keep its original receipt.');
+    var proofs = unpaidRequestProofs(scope, current);
+    if (!proofs) throw new Error('The original signed request proofs are incomplete. Keep this receipt and inspect every destination before rebuilding.');
     var evidence = [];
     for (var proof of proofs) {
+      // Pruned by a later publication that proved it expired and unused onchain.
+      if (proof.proof) { evidence.push(proof.proof); continue; }
       if (String(getAddress('ERC2771Forwarder', proof.chain)).toLowerCase() !== proof.forwarder) throw new Error('The original forwarder deployment could not be verified. Keep this receipt.');
       var client = createPublicClientForChain(proof.chain);
       var block = await client.getBlock({ blockTag: 'latest' });

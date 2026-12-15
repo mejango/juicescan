@@ -44,7 +44,7 @@ import { PAY_QUOTE_FAILED_MESSAGE, V4_QUOTER_BY_CHAIN, poolKeyOfAbi, uniswapV4Po
 import { bendystrawQuery, setBendystrawNetwork } from './bendystraw-client.js';
 import { idMapFromGroup, readSuckerPairsOf, resolveSuckerGroup } from './sucker-group.js';
 import { encodeCalldata, cashOutTaxValue, omnichainTokenSalt, legacyTokenSalt, matchingTokenSalt, TOKEN_SAME_ADDRESS_NOTE, contractReverted, amountErrorText } from './encoding.js';
-import { buildForwardedTx, batchForwardedTxs, relayrSupportsChain, relayrSupportsChains, relayrSupportsForwarding, relayrPostBundle, relayrRequestFingerprint, relayrResumeQuotedBundle, relayrPendingRecordExists, restoreUnsentRelayrPayment, requireUnpaidRelayrSession, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifiedRelayrCount, relayrErrorIsUncertain, relayrDestinationHash, verifyRelayrDestinationRecords, bindRelayrSafeExecutions, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from './relayr.js';
+import { buildForwardedTx, batchForwardedTxs, relayrSupportsChain, relayrSupportsChains, relayrSupportsForwarding, relayrPostBundle, relayrRequestFingerprint, relayrResumeQuotedBundle, relayrPendingRecordExists, restoreUnsentRelayrPayment, requireUnpaidRelayrSession, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession, relayrUnpaidUntil, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifiedRelayrCount, relayrErrorIsUncertain, relayrDestinationHash, verifyRelayrDestinationRecords, bindRelayrSafeExecutions, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession } from './relayr.js';
 import { generationAddresses, generationNames, getABI } from './abi-registry.js';
 import { resolveBuybackHook, cashOutCountAfterRevnetFee } from './project-hooks.js';
 import { chooseRelayrPayment, relayrPaymentPicker, relayrReceiptStateLabel, renderRelayrReceiptInto } from './relayr-ui.js';
@@ -12636,7 +12636,11 @@ export async function runSelectedProjectCallRounds(project, prepare, opts, setSt
     return { relayr: true, resumed: true, session: old, completed: true };
   }
   var preparedChecks = null, resumedPlan = true;
-  var outcome = await runSavedActionPlan({
+  /** The round that ran last: what a stopped run checks before it drops or keeps the plan. */
+  var lastRound = null;
+  var outcome;
+  try {
+    outcome = await runSavedActionPlan({
     scope: scope, account: account, executionAccount: sender, safeMode: !!authoritySafe, gas: opts.gas,
     maxCalls: opts.maxCalls,
     prepare: async function () {
@@ -12662,6 +12666,7 @@ export async function runSelectedProjectCallRounds(project, prepare, opts, setSt
         }
         await control.replaceUnsubmittedRound(calls);
       }
+      lastRound = { scope: scope, account: account, planId: plan.id, roundScope: roundScope, calls: calls, relayrEvidence: roundRelayrEvidence };
       var chains = calls.map(function (call) { return { id: Number(call.chainId == null ? call.cid : call.chainId), name: call.chainName || chainNameOf(call.chainId == null ? call.cid : call.chainId) }; });
       calls.forEach(function (call) {
         if (encodeFunctionData({ abi: call.abi, functionName: call.functionName, args: call.args }).toLowerCase() !== String(call.data).toLowerCase()) throw new Error('The saved call does not match its reviewed arguments.');
@@ -12718,6 +12723,11 @@ export async function runSelectedProjectCallRounds(project, prepare, opts, setSt
       return { relayr: true, session: session };
     },
   });
+  } catch (error) {
+    await afterStoppedRound(lastRound, setStatus);
+    throw error;
+  }
+  if (outcome.cancelled) await afterStoppedRound(lastRound, setStatus);
   if (!outcome.completed) return outcome;
   var results = outcome.results || [];
   if (results.some(function (result) { return !result.relayr; })) {
@@ -13201,6 +13211,32 @@ function relayrBundleScope(entries) {
 
 // A saved action refused on resume gets one way out, shown only beside that refusal. Discarding succeeds only when
 // nothing in the action was submitted; otherwise the action stays for recovery.
+// A run that stopped with nothing sent leaves nothing saved, so the next review starts from the form's values.
+// One stopped by signatures it never paid for offers Start over once they expire, and says when until then.
+async function afterStoppedRound(round, setStatus) {
+  if (!round) return;
+  if (await Promise.resolve().then(function () { return discardRefusedRound(round); }).catch(function () { return false; })) { removeRefusedActionDiscard(setStatus); return; }
+  var session = loadRelayrPendingSession(round.roundScope);
+  var until = session && relayrUnpaidUntil(round.roundScope, session);
+  if (!until) return;
+  if (until > Date.now()) {
+    var statusEl = setStatus && setStatus.element;
+    if (!statusEl || !statusEl.parentNode) return;
+    removeRefusedActionDiscard(setStatus);
+    var note = el('p', 'field-hint refused-action-discard');
+    note.textContent = 'You can start over after ' + new Date(until).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) + ', when your signatures expire.';
+    statusEl.parentNode.insertBefore(note, statusEl.nextSibling);
+    statusEl._refusedDiscard = note;
+    return;
+  }
+  offerRefusedActionDiscard(setStatus, async function () {
+    await retireExpiredUnpaidRelayrSession(round.roundScope, session);
+    return discardUnsubmittedActionPlan(round.scope, round.account, round.planId, async function () {
+      return !relayrPendingRecordExists(round.roundScope, round.account) && await clearUnsubmittedDirectBatch(round.roundScope, round.account, round.calls);
+    });
+  }, { label: 'Start over', done: 'Started over. Your earlier signatures expired unused, so review the action again.' });
+}
+
 function removeRefusedActionDiscard(setStatus) {
   var statusEl = setStatus && setStatus.element;
   if (statusEl && statusEl._refusedDiscard) { statusEl._refusedDiscard.remove(); statusEl._refusedDiscard = null; }
@@ -13212,16 +13248,17 @@ export function discardRefusedRound(o) {
     return !o.relayrEvidence && !relayrPendingRecordExists(o.roundScope, o.account) && await clearUnsubmittedDirectBatch(o.roundScope, o.account, o.calls);
   });
 }
-export function offerRefusedActionDiscard(setStatus, discard) {
+export function offerRefusedActionDiscard(setStatus, discard, copy) {
+  copy = copy || {};
   var statusEl = setStatus && setStatus.element;
   if (!statusEl || !statusEl.parentNode) return;
   removeRefusedActionDiscard(setStatus);
-  var btn = el('button', 'operator-cta refused-action-discard'); btn.type = 'button'; btn.textContent = 'Discard';
+  var btn = el('button', 'operator-cta refused-action-discard'); btn.type = 'button'; btn.textContent = copy.label || 'Discard';
   btn.addEventListener('click', function () {
     btn.disabled = true;
     Promise.resolve().then(discard).then(function (discarded) {
       removeRefusedActionDiscard(setStatus);
-      if (discarded) setStatus('Discarded the saved action. Nothing from it was sent.', 'success');
+      if (discarded) setStatus(copy.done || 'Discarded the saved action. Nothing from it was sent.', 'success');
       else setStatus('Part of this action may have been sent, so it was kept. Check its transactions before trying again.', 'error');
     }, function (error) { btn.disabled = false; setStatus(errMessage(error, 'Could not discard the saved action.'), 'error'); });
   });
@@ -13461,6 +13498,14 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
     if (restored) {
       if (directBatchStatus(confirmOpts.pendingScope, account) === 'pending') throw new Error('Both direct transaction receipts and a Relayr request are saved for this action. Verify the original transactions before submitting either request again.');
       var quoted = restored.paymentState === 'quoted' && relayrResumeQuotedBundle(confirmOpts.pendingScope);
+      // After a reload its exact quote is gone and nothing can pay it: stop, so the action can say when to start over.
+      // An expired schedule keeps its own Rebuild recovery in monitorRelayrSession.
+      if (restored.paymentState === 'quoted' && !quoted && !relayrScheduleCanBeRetired(restored)) {
+        renderRelayrRecoveryPanel(setStatus, restored, 'waiting');
+        var unpayable = new Error('This signed request was never paid, and its quote is gone after a reload. Nothing was paid.');
+        unpayable.code = 'RELAYR_QUOTE_RECOVERY_PENDING'; unpayable.relayrSession = restored;
+        throw unpayable;
+      }
       setStatus(quoted ? 'Resuming funding for the previously reviewed Relayr request.' : 'Checking the saved Relayr request for this action…', 'pending');
       var resumed = quoted
         ? await fundRelayrQuotedSession(quoted, restored, setStatus, Object.assign({}, confirmOpts, { resumeQuoted: true }))

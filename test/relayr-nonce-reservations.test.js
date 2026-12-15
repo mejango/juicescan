@@ -13,7 +13,7 @@ vi.mock('../src/component-base.js', () => ({
   VIEW_AS_TX_ERROR: 'View as is read-only.', waitForTrackedTransactionReceipt: vi.fn(), confirmTransactionModal: vi.fn(),
 }));
 import { buildForwardedTx, relayrPostBundle, relayrResumeQuotedBundle, verifyRelayrQuotedRequests,
-  clearRelayrPendingSession, loadRelayrPendingSession, saveRelayrPendingSession, retireExpiredUnpaidRelayrSession, RELAYR_PAYMENT_ADDRESS, RELAYR_PAYMENT_SELECTOR,
+  clearRelayrPendingSession, loadRelayrPendingSession, saveRelayrPendingSession, retireExpiredUnpaidRelayrSession, relayrUnpaidUntil, RELAYR_PAYMENT_ADDRESS, RELAYR_PAYMENT_SELECTOR,
   RELAYR_NATIVE_TOKEN } from '../src/relayr.js';
 
 const ACCOUNT = '0x1111111111111111111111111111111111111111';
@@ -283,6 +283,37 @@ describe('expired unpaid schedule retirement', () => {
     vi.spyOn(Date, 'now').mockReturnValue((NOW + 61) * 1000);
     return loadRelayrPendingSession('staged-create');
   }
+  it('archives unpaid signatures of an unscheduled action once their own deadline passed onchain', async () => {
+    const tx = await buildForwardedTx(8453, ACCOUNT, TARGET, '0x12345678', 500000n);
+    await relayrPostBundle([tx], { scope: 'payouts', account: ACCOUNT });
+    const session = loadRelayrPendingSession('payouts');
+    const until = (NOW + 47 * 3600) * 1000;
+    expect(relayrUnpaidUntil('payouts', session)).toBe(until);
+    await expect(retireExpiredUnpaidRelayrSession('payouts', session)).rejects.toThrow(/live/);
+    vi.spyOn(Date, 'now').mockReturnValue(until + 1000);
+    // The device clock is past the deadline, the chain is not.
+    await expect(retireExpiredUnpaidRelayrSession('payouts', session)).rejects.toThrow(/still live/);
+    expect(loadRelayrPendingSession('payouts').bundleUuid).toBe(session.bundleUuid);
+    state.timestamp = BigInt(until / 1000 + 1);
+    await retireExpiredUnpaidRelayrSession('payouts', session);
+    expect(loadRelayrPendingSession('payouts')).toBeNull();
+    expect(relayrUnpaidUntil('payouts', { ...session, paymentHash: '0x01' })).toBeNull();
+  });
+  it('still starts over an expired unpaid quote after another action pruned its reservation', async () => {
+    const tx = await buildForwardedTx(8453, ACCOUNT, TARGET, '0x12345678', 500000n);
+    await relayrPostBundle([tx], { scope: 'payouts', account: ACCOUNT });
+    const session = loadRelayrPendingSession('payouts');
+    const until = relayrUnpaidUntil('payouts', session);
+    vi.spyOn(Date, 'now').mockReturnValue(until + 1000);
+    state.timestamp = BigInt(until / 1000 + 1);
+    // Another action publishes at the same nonce: the expired reservation is pruned, its proof kept.
+    await relayrPostBundle([await entry()], journal('other'));
+    expect(reservations().map(row => row.scope)).toEqual(['other']);
+    expect(relayrUnpaidUntil('payouts', session)).toBe(until);
+    state.nonce = 8n;
+    await retireExpiredUnpaidRelayrSession('payouts', session);
+    expect(loadRelayrPendingSession('payouts')).toBeNull();
+  });
   it('archives proven expired unused requests while retaining their nonce reservations', async () => {
     const session = await published(); state.timestamp = BigInt(NOW + 61);
     const before = reservations();

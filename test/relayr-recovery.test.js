@@ -20,7 +20,7 @@ vi.mock('../src/relayr-ui.js', async importOriginal => ({
   chooseRelayrPayment: vi.fn().mockResolvedValue({ chain: 1 }),
 }));
 
-import { fundRelayrQuotedSession, monitorRelayrSession, runProjectPayerRelayrDeploys } from '../src/discover.js';
+import { fundRelayrQuotedSession, monitorRelayrSession, runProjectPayerRelayrDeploys, runRelayrAcrossChains } from '../src/discover.js';
 import {
   clearRelayrPendingSession, loadRelayrPendingSession, relayrPay, relayrPoll, relayrPostBundle, relayrResumeQuotedBundle,
   saveRelayrPendingSession, verifyRelayrDestinationRecords, retireExpiredUnpaidRelayrSession,
@@ -242,6 +242,14 @@ describe('Relayr recovery after payment submission', () => {
       .rejects.toMatchObject({ code: 'RELAYR_QUOTE_RECOVERY_PENDING' });
     expect(relayrPostBundle).not.toHaveBeenCalled();
     expect(relayrPay).not.toHaveBeenCalled();
+    expect(relayrPoll).not.toHaveBeenCalled();
+    expect(loadRelayrPendingSession(SCOPE).paymentState).toBe('quoted');
+  });
+
+  it('stops a reloaded unpaid quote at once, so its action can offer Start over', async () => {
+    saveRelayrPendingSession(SCOPE, { ...session(), paymentState: 'quoted', paymentHash: null });
+    await expect(runRelayrAcrossChains([{ id: 1 }], session().account, vi.fn(), 0n, vi.fn(), { pendingScope: SCOPE }))
+      .rejects.toMatchObject({ code: 'RELAYR_QUOTE_RECOVERY_PENDING', message: expect.stringMatching(/Nothing was paid/) });
     expect(relayrPoll).not.toHaveBeenCalled();
     expect(loadRelayrPendingSession(SCOPE).paymentState).toBe('quoted');
   });
