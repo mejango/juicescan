@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { activityQuery, parseActivityLink } from '../src/juicescan-share.js';
-import { activityShareText, renderActivityRow } from '../src/discover.js';
+import { activityRowProject, activityShareText, renderActivityRow } from '../src/discover.js';
 
 const TX = '0x800fdd1fc97642daecbe56280bb18ea551fb96a5596945b561db47eb19ba5527';
 const project = { name: 'Banny Network', id: 4, chainId: 8453, tokenSymbol: 'BAN' };
@@ -36,5 +36,12 @@ describe('activity share text', () => {
     const share = renderActivityRow(row, project, { share: true }).querySelector('.activity-share');
     expect(share.getAttribute('aria-label')).toBe('Share 0.01 ETH in');
     expect(share.querySelector('svg')).not.toBeNull();
+  });
+
+  it('resolves peer-chain activity rows against that chain and its linked project ID', () => {
+    const multi = { ...project, idByChain: { 8453: 4, 1: 13 } };
+    expect(activityRowProject({ chainId: 1 }, multi)).toMatchObject({ chainId: 1, id: 13 });
+    expect(activityRowProject({ chainId: 8453 }, multi)).toBe(multi);
+    expect(activityRowProject({ chainId: 10 }, multi)).toBeNull();
   });
 });
