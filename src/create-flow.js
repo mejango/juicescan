@@ -828,7 +828,7 @@ function renderType(state, render) {
   wrap.appendChild(stepHead('Project flavor', 'Follow a preset, or design your project from scratch.'));
 
   var sel = el('select', 'field create-input'); sel.style.width = 'auto'; sel.style.minWidth = '0';
-  [['simple', 'Simple project'], ['custom', 'Custom project'], ['revnet', 'Revnet']].forEach(function (o) {
+  [['simple', 'Simple'], ['custom', 'Custom'], ['revnet', 'Revnet']].forEach(function (o) {
     var op = el('option'); op.value = o[0]; op.textContent = o[1]; if (state.projectType === o[0]) op.selected = true; sel.appendChild(op);
   });
   sel.addEventListener('change', function () {
