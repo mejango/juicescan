@@ -6466,19 +6466,25 @@ function checkoutTierText(name, qty, shop, id, chainId) {
   });
 }
 
-// A pay card item row opens the item's detail from its picture or its name. `shopNow` is read at the click:
-// the cart's own collection may not be read yet when the row is drawn, and then nothing opens.
-function openItemFromPayRow(row, text, project, chainId, id, shopNow, cart) {
-  function open() {
-    var shop = shopNow();
-    var tier = shop && (shop.tiers || []).find(function (t) { return t.id === Number(id); });
-    if (tier) openShopItem(Object.assign({}, project, { chainId: Number(chainId) }), shop, tier, cart, null);
-  }
-  row.classList.add('paybox-nft-open');
-  row.addEventListener('click', function (event) { if (!event.target.closest('button, a')) open(); });
-  text.tabIndex = 0; text.setAttribute('role', 'button');
-  text.addEventListener('keydown', function (event) {
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
+// `area` opens something on a click and `focus` on Enter or Space, without a button around controls of their own
+// (a media preview can hold a link or a retry button).
+function openOnActivate(area, focus, open) {
+  area.classList.add('opens-item');
+  area.addEventListener('click', function (event) { if (!event.target.closest('button, a')) open(); });
+  focus.tabIndex = 0; focus.setAttribute('role', 'button');
+  focus.addEventListener('keydown', function (event) {
+    if (event.target !== focus || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault(); open();
+  });
+}
+
+// A pay card item row opens the item's detail from its picture or its name, once the row's own collection is
+// read: a cart kept from another chain's collection has no item here to open.
+function openItemFromPayRow(row, text, project, chainId, id, shop, cart) {
+  var tier = shop && !isNativeInventory(shop) && (shop.tiers || []).find(function (t) { return t.id === Number(id); });
+  if (!tier) return;
+  openOnActivate(row, text, function () {
+    openShopItem(Object.assign({}, project, { chainId: Number(chainId) }), shop, tier, cart, null);
   });
 }
 
@@ -10915,9 +10921,7 @@ export function renderPayCard(project, cart) {
       var title = s.name + (s.qty > 1 ? ' ×' + s.qty : '');
       var text = checkoutTierText(title, s.qty, priced, s.id, state.chainId);
       row.appendChild(text);
-      openItemFromPayRow(row, text, project, state.chainId, s.id, function () {
-        return state.shop && cart.matches(state.shop) ? state.shop : null;
-      }, cart);
+      openItemFromPayRow(row, text, project, state.chainId, s.id, priced, cart);
       box.appendChild(row);
     });
     return box;
@@ -11115,7 +11119,7 @@ export function renderPayCard(project, cart) {
         add.setAttribute('aria-label', 'Add ' + title);
         var text = checkoutTierText(title, entry.qty, shop, entry.id, chainId);
         row.append(thumb, text, add);
-        openItemFromPayRow(row, text, project, chainId, entry.id, function () { return shop; }, cart);
+        openItemFromPayRow(row, text, project, chainId, entry.id, shop, cart);
         items.appendChild(row);
         var image = cart.image(entry.id, shop);
         if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');
@@ -16028,6 +16032,8 @@ function decorateItemMintBullet(bullet, project, nft, cart) {
   try { tiers = fetchProjectTiers(project); } catch (_) { return; }
   tiers.then(function (shop) {
     if (!shop || !bullet.isConnected) return;
+    // Tier ids repeat across collections: an item from a collection since replaced is not the current shop's.
+    if (nft.hook && !sameAddr(nft.hook, shop.hook)) return;
     var tier = (shop.tiers || []).filter(function (t) { return t.id === nft.tierId; })[0];
     if (!tier) return;
     if (tier.splitPercent > 0) {
@@ -16041,8 +16047,8 @@ function decorateItemMintBullet(bullet, project, nft, cart) {
     // The bought item shows as its art, at the size of a note's picture, with its name under it.
     var figure = el('figure', 'activity-item-art');
     // The picture opens the item here, over the feed.
-    var thumb = el('button', 'activity-item-thumb'); thumb.type = 'button'; thumb.setAttribute('aria-label', 'View item ' + tier.id);
-    thumb.addEventListener('click', function () { openShopItem(project, shop, tier, cart, null); });
+    var thumb = el('div', 'activity-item-thumb'); thumb.setAttribute('aria-label', 'View item ' + tier.id);
+    openOnActivate(thumb, thumb, function () { openShopItem(project, shop, tier, cart, null); });
     var ph = el('span'); ph.textContent = '#' + tier.id; thumb.appendChild(ph);
     var caption = el('figcaption', ''); caption.textContent = 'Item ' + tier.id;
     figure.appendChild(thumb); figure.appendChild(caption);
@@ -16621,7 +16627,7 @@ export function activityRowFromEvent(event, project, swapOrdinal) {
       account: nft.beneficiary || nft.from || event.from, from: nft.from || event.from,
       baseAmount: '',
       tokenAmount: '', action: 'minted item #' + nft.tierId, memo: '',
-      nft: { tierId: Number(nft.tierId), amountPaid: String(nft.totalAmountPaid || 0) },
+      nft: { tierId: Number(nft.tierId), amountPaid: String(nft.totalAmountPaid || 0), hook: nft.hook },
     };
   }
   if (event.deployErc20Event) {
@@ -23515,7 +23521,7 @@ export var BENDYSTRAW_ACTIVITY_ITEM_FIELDS = 'items { id chainId projectId times
   + 'borrowLoanEvent { borrowAmount collateral beneficiary token from txHash timestamp } '
   + 'repayLoanEvent { repayBorrowAmount collateralCountToReturn caller from txHash timestamp } '
   + 'liquidateLoanEvent { borrowAmount collateral caller from txHash timestamp } '
-  + 'mintNftEvent { tierId tokenId beneficiary totalAmountPaid from txHash timestamp } '
+  + 'mintNftEvent { tierId tokenId beneficiary totalAmountPaid hook from txHash timestamp } '
   + 'deployErc20Event { symbol name token from txHash timestamp } '
   + 'projectCreateEvent { from txHash timestamp } '
   + 'addToBalanceEvent { amount amountUsd token decimals tokenSymbol memo from txHash timestamp } '
