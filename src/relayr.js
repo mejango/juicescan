@@ -21,6 +21,7 @@ import { decodeSafeExecRelayrTx, hasExactSafeExecutionSuccess, readSafeUintBound
 import { gasWithHeadroom } from './gas.js';
 import { isExplicitWalletRejection } from './write-hold.js';
 import { browserLocks, requestKeeping, isLockLost, assertLocksHeld } from './browser-locks.js';
+import { shortfallLine } from './funds.js';
 
 var RELAYR_API = 'https://api.relayr.ba5ed.com';
 var RELAYR_PENDING_PREFIX = 'jb-relayr-pending-v1:';
@@ -844,7 +845,13 @@ export async function relayrPay(payment, expectedAccount, onSubmitted, expectedB
   if (active !== chainId) { await switchChain(chainId); wallet = getWalletClient(); }
   if (!wallet || !getAccount() || getAccount().toLowerCase() !== account.toLowerCase()) throw new Error('Connected account changed. Review the Relayr payment again.');
   await requireRelayrPaymentRuntime(pub);
-  await simulateRelayrPayment(pub, account, details);
+  try { await simulateRelayrPayment(pub, account, details); }
+  catch (error) {
+    // A node need not say why a payment it cannot fund failed: the balance does.
+    var short = await shortfallLine(chainId, account, details.amount, 'The payment is', createPublicClientForChain);
+    if (short) throw Object.assign(new Error(short), { cause: error });
+    throw error;
+  }
   details = relayrBoundPaymentDetails(payment, expectedBundleUuid);
   if (reverify) await reverify();
   if (!getAccount() || getAccount().toLowerCase() !== account.toLowerCase()) throw new Error('Connected account changed. Review the Relayr payment again.');

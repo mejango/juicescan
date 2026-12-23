@@ -37,6 +37,7 @@ import { CREATE_BATCH_ABI, MAX_SAFE_SIGNERS, MIN_SAFE_SIGNERS, bundleSafeLaunch,
 import { clearLaunchCalls, launchCallsFor, loadLaunchCalls, provesLaunch, saveLaunchCalls, unfinishedLaunchOutcome } from './launch-retry.js';
 import { relayrForwarderState, relayrSignedProofOf, decodeForwardedRequest, buildForwardedTx, relayrSupportsChains, relayrDestinationHash, relayrPostBundle, relayrResumeQuotedBundle, relayrPaymentOptions, relayrPay, relayrPoll, relayrProgress, verifyRelayrDestinationRecords, saveRelayrPendingSession, loadRelayrPendingSession, clearRelayrPendingSession, requireUnpaidRelayrSession, restoreUnsentRelayrPayment, relayrScheduleCanBeRetired, retireExpiredUnpaidRelayrSession } from './relayr.js';
 import { relayrPaymentPicker, renderRelayrReceiptInto } from './relayr-ui.js';
+import { requireRelayrFunds } from './funds.js';
 import { DEADLINE_OPTIONS, DEADLINE_SECONDS } from './deadline-options.js';
 import { checkJbDraft, jbDraftFileName, jbDraftUnsupported, serializeJbDraft } from './jb-draft-format.js';
 import { fromJbDraft, toJbDraft } from './jb-draft.js';
@@ -5311,6 +5312,8 @@ async function runDeploy(state, owner) {
     action: isRev ? 'Deploy revnet' : 'Launch project',
     rows: launchConfirmationRows(plans),
   };
+  // Before the review: a wallet with nothing to pay with signs nothing.
+  if (useRelayr) await requireRelayrFunds(plans.map(function (plan) { return plan.chainId; }), plans.reduce(function (sum, plan) { return sum + plan.value; }, 0n), getAccount(), clientFor);
   // The wallet route is read again here: the title, steps and note are the ones for the calls on screen.
   var reviewOk = await review.showNext(reviewPayload, reviewOptions());
   if (!reviewOk || (typeof reviewOk === 'object' && !reviewOk.ok)) { push('Launch cancelled: nothing was simulated or sent.'); return false; }
@@ -5489,6 +5492,7 @@ async function finishCreateRelayr(state, session) {
     return;
   }
   var names = retry.map(function (item) { return chainName(item.call.chainId); }).join(', ');
+  await requireRelayrFunds(retry.map(function (item) { return item.call.chainId; }), retry.reduce(function (sum, item) { return sum + BigInt(item.call.value); }, 0n), signer, clientFor);
   if (!window.confirm('Sign the same launch again for ' + names + '? Chains that launched are kept. The network fee is paid again for ' + (retry.length === 1 ? 'this chain' : 'these chains') + '.')) return false;
   var txs = await signLaunchRequests(state, retry.map(function (entry) { return entry.call; }), function (item, index) {
     return buildForwardedTx(item.chainId, signer, item.to, item.data, item.gas == null ? undefined : BigInt(item.gas), BigInt(item.value),

@@ -20,7 +20,8 @@ import { gzipSync } from 'node:zlib';
 // gzip 746_500 -> 750_000: Community added ranking, Overview/Shop/detail value callout, Poster share review and Croptop feed cleanup (748_894 measured; modals stay lazy).
 // raw 3_930_000 -> 3_935_000, gzip 750_000 -> 751_500: several calls on one chain in one Relayr bundle (batch merge, its pre-payment log check and proof; 3,930,198 raw, 750,593 gzip measured).
 // gzip 751_500 -> 752_500: the Relayr quote is asked again when its server fails (751,551 measured).
-const startupBudget = { raw: 3_935_000, gzip: 752_500 };
+// gzip 752_500 -> 753_500: not-enough-ETH checks read from the wallet's balance, before signing and in the payment picker (752,510 measured).
+const startupBudget = { raw: 3_935_000, gzip: 753_500 };
 
 const budgets = {
   // Open-first states (pending review rows, busy buttons, stale-while-refreshing marks) measure 248,424 B raw, 50,173 B gzip.

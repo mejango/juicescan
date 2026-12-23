@@ -16,6 +16,7 @@ import { prettyArgSteps } from './tx-pretty-args.js';
 import { contractGasWithHeadroom } from './gas.js';
 import { writeHold, heldHashState, isExplicitWalletRejection } from './write-hold.js';
 import { assertLocksHeld, isLockLost } from './browser-locks.js';
+import { shortfallLine } from './funds.js';
 
 // Reverse index (chainId:loweraddr → deployment name) so a confirm modal can show WHICH known contract an
 // address is. Suckers and other per-project deployments aren’t in the registry — callers pass contractName.
@@ -1895,7 +1896,11 @@ export function executeTransaction(opts) {
     var chainName = chainNameFor(opts.chainId);
     var friendly = friendlyTransactionError(full);
     var failureMeta = { userRejected: isWalletUserRejection(err), submittedHash: submittedHash || null, error: err };
-    if (friendly) {
+    // A node need not say why a call it cannot fund failed: the balance does.
+    var short = submittedHash || failureMeta.userRejected ? null : await shortfallLine(opts.chainId, getAccount(), opts.value || 0n, 'This sends', createPublicClientForChain);
+    if (short) {
+      cbs.onError(short, failureMeta);
+    } else if (friendly) {
       cbs.onError(friendly, failureMeta);
     } else if (msg.indexOf('rejected') !== -1 || msg.indexOf('User rejected') !== -1 || /user rejected|denied transaction/i.test(full)) {
       cbs.onError('Transaction rejected by wallet', failureMeta);

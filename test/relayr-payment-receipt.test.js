@@ -203,6 +203,27 @@ describe('Relayr payment receipt tracking', () => {
     expect(submitted.mock.invocationCallOrder[0]).toBeLessThan(state.client.track.mock.invocationCallOrder[0]);
   });
 
+  it('names the shortfall when the wallet holds less than the payment, whatever the node said', async () => {
+    const refused = new Error('RPC request failed');
+    state.client.request.mockImplementation(async ({ method, params }) => {
+      if (method === 'eth_getCode') return PAYMENT_RUNTIME;
+      if (method === 'eth_call' && params[0].to === RELAYR_PAYMENT_ADDRESS) throw refused;
+      return '0x';
+    });
+    state.client.getBalance = vi.fn(async () => 2n);
+    const payment = paymentFor({ amount: '5' });
+    await publishFor([1], [payment]);
+    await expect(relayrPay(payment, state.account, vi.fn(), BUNDLE_UUID)).rejects.toMatchObject({
+      message: 'Not enough ETH on Ethereum. The payment is 0.000000000000000005 ETH and this wallet holds 0.000000000000000002 ETH.', cause: refused,
+    });
+    // Enough ETH, or a balance that cannot be read: the node's own failure stands.
+    state.client.getBalance = vi.fn(async () => 5n);
+    await expect(relayrPay(payment, state.account, vi.fn(), BUNDLE_UUID)).rejects.toBe(refused);
+    delete state.client.getBalance;
+    await expect(relayrPay(payment, state.account, vi.fn(), BUNDLE_UUID)).rejects.toBe(refused);
+    expect(state.wallet.sendTransaction).not.toHaveBeenCalled();
+  });
+
   it('rejects a different runtime before review or wallet submission', async () => {
     state.client.request.mockImplementation(async function ({ method }) {
       if (method === 'eth_getCode') return '0x6000';

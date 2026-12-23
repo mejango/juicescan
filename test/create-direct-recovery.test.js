@@ -621,6 +621,13 @@ describe('new creation network routing', () => {
     await expect(__test.runDeploy(draft, ALICE)).resolves.toBe(false);
     expect(mocks.forward).not.toHaveBeenCalled(); expect(mocks.postBundle).not.toHaveBeenCalled(); expect(mocks.execute).not.toHaveBeenCalled();
   });
+  it('refuses a launch through Relayr, before its review, from a wallet that cannot pay on any chain', async () => {
+    const draft = state();
+    draft.projectType = 'custom'; draft.details.name = 'No ETH'; draft.details.owner = ALICE;
+    mocks.client.mockImplementation(() => ({ readContract: vi.fn(async () => 7n), getBalance: vi.fn(async () => 0n) }));
+    await expect(__test.runDeploy(draft, ALICE)).rejects.toThrow(/^No ETH to pay with\. Add ETH on /);
+    expect(mocks.review).not.toHaveBeenCalled(); expect(mocks.forward).not.toHaveBeenCalled(); expect(mocks.postBundle).not.toHaveBeenCalled();
+  });
 });
 
 describe('creation funding selection', () => {

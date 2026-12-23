@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+const funds = vi.hoisted(() => ({ read: vi.fn(async () => ({ short: new Set(), line: null })) }));
+vi.mock('../src/funds.js', () => ({ unaffordableRelayrPayments: funds.read }));
 import { chooseRelayrPayment, relayrReceiptStateLabel, renderRelayrReceiptInto } from '../src/relayr-ui.js';
 import { relayrPaymentOptions, RELAYR_NATIVE_TOKEN, RELAYR_PAYMENT_ADDRESS, RELAYR_PAYMENT_SELECTOR } from '../src/relayr.js';
 
@@ -38,6 +40,34 @@ describe('Relayr funding-chain choice', () => {
     expect(payment).toMatchObject({ chain: 8453, amount: '2000000000000000' });
     expect(Object.isFrozen(payment)).toBe(true);
     expect(document.querySelector('dialog')).toBeNull();
+  });
+
+  it('keeps a chain the wallet cannot pay on listed and unchoosable, clearing it if it was chosen', async () => {
+    let land; funds.read.mockReturnValueOnce(new Promise(resolve => { land = resolve; }));
+    const chosen = chooseRelayrPayment(paymentQuote());
+    const select = document.querySelector('select[aria-label="Payment chain"]');
+    const next = document.querySelector('.create-btn.primary');
+    select.value = '0'; select.dispatchEvent(new Event('change'));
+    expect(next.disabled).toBe(false);
+    land({ short: new Set([Number(relayrPaymentOptions(paymentQuote())[0].chain)]), line: null });
+    await vi.waitFor(() => expect(select.options[1].disabled).toBe(true));
+    expect(select.options[1].textContent).toMatch(/ ETH, not enough ETH$/);
+    expect(select.options[2].disabled).toBe(false);
+    expect(select.value).toBe(''); expect(next.disabled).toBe(true);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    document.querySelector('.create-btn.ghost').click();
+    await expect(chosen).resolves.toBeNull();
+  });
+
+  it('says so when the wallet can pay on none of the quoted chains', async () => {
+    const options = relayrPaymentOptions(paymentQuote());
+    funds.read.mockResolvedValueOnce({ short: new Set(options.map(payment => Number(payment.chain))), line: 'Not enough ETH to pay.' });
+    const chosen = chooseRelayrPayment(paymentQuote());
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]').textContent).toBe('Not enough ETH to pay.'));
+    const select = document.querySelector('select[aria-label="Payment chain"]');
+    expect([...select.options].slice(1).every(option => option.disabled)).toBe(true);
+    document.querySelector('.create-btn.ghost').click();
+    await expect(chosen).resolves.toBeNull();
   });
 
   it.each(['Cancel', 'Close', 'Escape'])('cancels without choosing a payment through %s', async method => {

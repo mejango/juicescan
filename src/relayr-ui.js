@@ -5,11 +5,13 @@
 // relayr.js stays DOM-free; this module owns the shared presentation.
 
 import { formatEther } from 'viem';
-import { el, openDialog, truncAddr, txExplorerUrl } from './component-base.js';
+import { el, openDialog, truncAddr, txExplorerUrl, getAccount, createPublicClientForChain } from './component-base.js';
+import { unaffordableRelayrPayments } from './funds.js';
 import { chainNameFor } from './chain.js';
 import { relayrPaymentOptions, relayrProgress, verifiedRelayrCount, relayrDestinationVerified, relayrStateIsSuccess, relayrStateIsFailed, relayrDestinationHash } from './relayr.js';
 
-// The one picker for where a Relayr quote is paid: every quoted chain with its price, none preselected.
+// The one picker for where a Relayr quote is paid: every quoted chain with its price, none preselected. It opens
+// at once; a chain the connected wallet is then found not to afford stays listed and cannot be chosen.
 export function relayrPaymentPicker(options) {
   var label = el('label'); label.textContent = 'Payment chain';
   var select = el('select', 'field create-input'); select.setAttribute('aria-label', 'Payment chain');
@@ -20,6 +22,15 @@ export function relayrPaymentPicker(options) {
     select.appendChild(option);
   });
   label.appendChild(select);
+  unaffordableRelayrPayments(options, getAccount(), createPublicClientForChain).then(function (funds) {
+    options.forEach(function (payment, index) {
+      if (!funds.short.has(Number(payment.chain))) return;
+      var option = select.options[index + 1]; option.disabled = true; option.textContent += ', not enough ETH';
+      if (select.value === option.value) { select.value = ''; select.dispatchEvent(new Event('change')); }
+    });
+    if (!funds.line) return;
+    var note = el('div', 'modal-status err'); note.setAttribute('role', 'alert'); note.textContent = funds.line; label.appendChild(note);
+  });
   return { node: label, select: select };
 }
 
