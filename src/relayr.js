@@ -24,7 +24,9 @@ import { browserLocks, requestKeeping, isLockLost, assertLocksHeld } from './bro
 
 var RELAYR_API = 'https://api.relayr.ba5ed.com';
 var RELAYR_PENDING_PREFIX = 'jb-relayr-pending-v1:';
-var RELAYR_QUOTE_TIMEOUT_MS = 45 * 1000;
+// Room for a failed ask and a second one: a four-chain quote takes about 20 s, and a failure up to 40.
+var RELAYR_QUOTE_TIMEOUT_MS = 90 * 1000;
+var RELAYR_QUOTE_ATTEMPTS = 3;
 var RELAYR_STATUS_REQUEST_TIMEOUT_MS = 15 * 1000;
 // Consecutive 404s that prove the uuid was never Relayr's rather than a single blip from the gateway.
 var RELAYR_NOT_FOUND_ATTEMPTS = 3;
@@ -603,32 +605,42 @@ export async function relayrPostBundle(transactions, journal, lock, keep) {
     if (journal.onPublication) { try { journal.onPublication(); } catch (_) {} }
   }
   var res;
-  try {
-    res = await relayrFetch(RELAYR_API + '/v1/bundle/prepaid', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ transactions: ordered, virtual_nonce_mode: 'ChainIndependent' }),
-    }, RELAYR_QUOTE_TIMEOUT_MS);
-  } catch (error) {
-    if (publication && replaced && journal.replaces) {
-      // No quote came back, so nothing can be paid for these requests. The replaced bundle returns; a later
-      // attempt signs at the same nonce again.
-      clearRelayrPendingSession(journal.scope, publication);
-      saveRelayrPendingSession(journal.scope, replaced);
-      var lost = new Error('Relayr did not confirm a quote. Nothing was paid; the earlier bundle is back, so this can be tried again.');
-      lost.code = 'RELAYR_QUOTE_TIMEOUT'; lost.retryable = true; lost.cause = error;
-      throw lost;
+  // Relayr's server fails some quotes (500, 502) of a bundle it quotes on the next ask: an unpaid quote binds
+  // nothing, so the same request is asked again, all within the one deadline.
+  var quoteDeadline = Date.now() + RELAYR_QUOTE_TIMEOUT_MS;
+  for (var ask = 1; ; ask++) {
+    try {
+      res = await relayrFetch(RELAYR_API + '/v1/bundle/prepaid', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transactions: ordered, virtual_nonce_mode: 'ChainIndependent' }),
+      }, ask === 1 ? RELAYR_QUOTE_TIMEOUT_MS : Math.max(1, quoteDeadline - Date.now()));
+    } catch (error) {
+      if (publication && replaced && journal.replaces) {
+        // No quote came back, so nothing can be paid for these requests. The replaced bundle returns; a later
+        // attempt signs at the same nonce again.
+        clearRelayrPendingSession(journal.scope, publication);
+        saveRelayrPendingSession(journal.scope, replaced);
+        var lost = new Error('Relayr did not confirm a quote. Nothing was paid; the earlier bundle is back, so this can be tried again.');
+        lost.code = 'RELAYR_QUOTE_TIMEOUT'; lost.retryable = true; lost.cause = error;
+        throw lost;
+      }
+      if (publication) {
+        var unknown = new Error('Relayr may have received the signed requests, but no quote was confirmed. The saved request blocks new signatures and payments for this action. Keep it and verify the destination activity before retrying.');
+        unknown.code = 'RELAYR_PUBLICATION_PENDING'; unknown.retryable = true; unknown.cause = error; unknown.relayrSession = publication;
+        throw unknown;
+      }
+      if (error && error.code === 'RELAYR_HTTP_TIMEOUT') {
+        var timeout = new Error('Relayr did not return a quote in time. Nothing was paid; it is safe to try again.');
+        timeout.code = 'RELAYR_QUOTE_TIMEOUT'; timeout.retryable = true;
+        throw timeout;
+      }
+      throw error;
     }
-    if (publication) {
-      var unknown = new Error('Relayr may have received the signed requests, but no quote was confirmed. The saved request blocks new signatures and payments for this action. Keep it and verify the destination activity before retrying.');
-      unknown.code = 'RELAYR_PUBLICATION_PENDING'; unknown.retryable = true; unknown.cause = error; unknown.relayrSession = publication;
-      throw unknown;
-    }
-    if (error && error.code === 'RELAYR_HTTP_TIMEOUT') {
-      var timeout = new Error('Relayr did not return a quote in time. Nothing was paid; it is safe to try again.');
-      timeout.code = 'RELAYR_QUOTE_TIMEOUT'; timeout.retryable = true;
-      throw timeout;
-    }
-    throw error;
+    var wait = 500 * ask;
+    if (res.ok || res.status < 500 || ask >= RELAYR_QUOTE_ATTEMPTS || Date.now() + wait >= quoteDeadline) break;
+    await new Promise(function (resolve) { setTimeout(resolve, wait); });
+    // A suspended tab can wake past the deadline: the failure stands.
+    if (Date.now() >= quoteDeadline) break;
   }
   if (!res.ok) {
     var detail = ''; try { detail = await res.text(); } catch (_) {}

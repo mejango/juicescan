@@ -308,8 +308,36 @@ describe('Relayr execution state', () => {
       code: 'RELAYR_QUOTE_TIMEOUT',
       retryable: true,
     });
-    await vi.advanceTimersByTimeAsync(45_000);
+    await vi.advanceTimersByTimeAsync(90_000);
     await rejected;
+  });
+
+  it('asks again when Relayr’s server fails a quote, gives up after three failures, and reports a refusal at once', async () => {
+    vi.useFakeTimers();
+    const bundleUuid = '01234567-89ab-cdef-0123-456789abcdef';
+    const entries = [{ chain: 8453, target: RELAY_TARGET, data: '0x', value: '0' }];
+    const failed = (status) => ({ ok: false, status, text: async () => 'InternalServerError' });
+    const ask = vi.fn()
+      .mockResolvedValueOnce(failed(500))
+      .mockResolvedValueOnce(failed(502))
+      .mockResolvedValue({ ok: true, status: 201, json: async () => ({ bundle_uuid: bundleUuid, tx_uuids: [relayrTxUuid(0)], payment_info: [] }) });
+    vi.stubGlobal('fetch', ask);
+    const quoted = relayrPostBundle(entries);
+    await vi.runAllTimersAsync();
+    expect((await quoted).bundle_uuid).toBe(bundleUuid);
+    expect(ask).toHaveBeenCalledTimes(3);
+
+    const down = vi.fn(async () => failed(500));
+    vi.stubGlobal('fetch', down);
+    const lost = expect(relayrPostBundle(entries)).rejects.toThrow('Relayr HTTP 500');
+    await vi.runAllTimersAsync();
+    await lost;
+    expect(down).toHaveBeenCalledTimes(3);
+
+    const refused = vi.fn(async () => failed(406));
+    vi.stubGlobal('fetch', refused);
+    await expect(relayrPostBundle(entries)).rejects.toThrow('Relayr HTTP 406');
+    expect(refused).toHaveBeenCalledTimes(1);
   });
 
   it.each(['tx_uuids', 'txn_uuids'])('binds every quoted request to Relayr’s %s response IDs', async (field) => {
