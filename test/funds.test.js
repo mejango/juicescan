@@ -44,6 +44,8 @@ describe('funds', () => {
     const client = holding({ 8453: ETH / 50n });
     await expect(shortfallLine(8453, ACCOUNT, ETH / 2n, 'This sends', client)).resolves.toBe(
       'Not enough ETH on Base. This sends 0.5 ETH and this wallet holds 0.02 ETH.');
+    await expect(shortfallLine(8453, ACCOUNT, ETH / 50n + 10n ** 12n, 'The payment is', client)).resolves.toBe(
+      'Not enough ETH on Base. The payment is 0.020001 ETH and this wallet holds 0.02 ETH.');
     await expect(shortfallLine(8453, ACCOUNT, ETH / 50n, 'This sends', client)).resolves.toBeNull();
     await expect(shortfallLine(8453, ACCOUNT, 0n, 'This sends', client)).resolves.toBeNull();
     await expect(shortfallLine(8453, null, ETH, 'This sends', client)).resolves.toBeNull();

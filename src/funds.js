@@ -18,6 +18,12 @@ export function ethAmount(wei) {
   return (shown === exact ? '' : '~') + shown + ' ETH';
 }
 
+// Two amounts to tell apart: rounded as elsewhere, or exact when rounding makes them read alike.
+function apart(a, b) {
+  var rounded = [ethAmount(a), ethAmount(b)];
+  return a === b || rounded[0].replace('~', '') !== rounded[1].replace('~', '') ? rounded : [formatEther(a) + ' ETH', formatEther(b) + ' ETH'];
+}
+
 // The chains a Relayr payment for these destinations can be made on, in the order chains are named.
 export function relayrPaymentChains(chainIds) {
   var ids = (chainIds || []).map(Number);
@@ -45,7 +51,8 @@ export async function shortfallLine(chainId, account, amount, what, clientOf) {
   if (!account || !(amount > 0n)) return null;
   var balance = await balanceOn(chainId, account, clientOf);
   if (balance === null || balance >= amount) return null;
-  return 'Not enough ETH on ' + chainNameFor(chainId) + '. ' + what + ' ' + ethAmount(amount) + ' and this wallet holds ' + ethAmount(balance) + '.';
+  var shown = apart(amount, balance);
+  return 'Not enough ETH on ' + chainNameFor(chainId) + '. ' + what + ' ' + shown[0] + ' and this wallet holds ' + shown[1] + '.';
 }
 
 // Refuses, before anything is signed, a Relayr bundle `account` cannot pay for on any payment chain of its
@@ -58,11 +65,12 @@ export async function requireRelayrFunds(destinationChainIds, value, account, cl
   if (read.some(function (balance) { return balance === null; })) return;
   var most = read.reduce(function (best, balance, index) { return balance > read[best] ? index : best; }, 0);
   if (read[most] > value) return;
+  var shown = apart(value, read[most]);
   throw new Error(read[most] === 0n
     ? 'No ETH to pay with. Add ETH on ' + named(chains) + ', then try again.'
     : value === 0n
       ? 'Not enough ETH to pay the network fee. Add ETH on ' + named(chains) + ', then try again.'
-      : 'Not enough ETH. This needs more than ' + ethAmount(value) + ' on ' + named(chains) + ', and this wallet\'s largest balance is ' + ethAmount(read[most]) + ' on ' + chainNameFor(chains[most]) + '.');
+      : 'Not enough ETH. This needs more than ' + shown[0] + ' on ' + named(chains) + ', and this wallet\'s largest balance is ' + shown[1] + ' on ' + chainNameFor(chains[most]) + '.');
 }
 
 // What `account` is known not to afford among a Relayr quote's payment options: `short`, the chains to show as
@@ -77,6 +85,7 @@ export async function unaffordableRelayrPayments(options, account, clientOf) {
   if (short.size < options.length) return { short: short, line: null };
   var lowest = options.reduce(function (best, payment) { return BigInt(payment.amount) < BigInt(best.amount) ? payment : best; });
   var most = read.reduce(function (best, balance, index) { return balance > read[best] ? index : best; }, 0);
-  return { short: short, line: 'Not enough ETH to pay. The lowest cost is ' + ethAmount(BigInt(lowest.amount)) + ' on ' + chainNameFor(lowest.chain)
-    + ', and this wallet\'s largest balance is ' + ethAmount(read[most]) + ' on ' + chainNameFor(options[most].chain) + '. Add ETH, then try again.' };
+  var shown = apart(BigInt(lowest.amount), read[most]);
+  return { short: short, line: 'Not enough ETH to pay. The lowest cost is ' + shown[0] + ' on ' + chainNameFor(lowest.chain)
+    + ', and this wallet\'s largest balance is ' + shown[1] + ' on ' + chainNameFor(options[most].chain) + '. Add ETH, then try again.' };
 }
