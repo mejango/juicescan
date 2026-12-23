@@ -48,6 +48,7 @@ import { buildForwardedTx, batchForwardedTxs, relayrSupportsChain, relayrSupport
 import { generationAddresses, generationNames, getABI } from './abi-registry.js';
 import { resolveBuybackHook, cashOutCountAfterRevnetFee } from './project-hooks.js';
 import { chooseRelayrPayment, relayrPaymentPicker, relayrReceiptStateLabel, renderRelayrReceiptInto } from './relayr-ui.js';
+import { requireRelayrFunds, shortfallLine } from './funds.js';
 import { renderFundingChart } from './funding-chart.js';
 import { runDirectBatch, hasDirectBatch, directBatchStatus, clearUnsubmittedDirectBatch } from './direct-batch.js';
 import { runSavedActionPlan, hasSavedActionPlan, acknowledgeSavedActionPlan, discardUnsubmittedActionPlan } from './action-plan.js';
@@ -13611,6 +13612,10 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
         var directResult = await directClient.request({
           method: 'eth_call',
           params: [{ from: account, to: direct.to, data: direct.data, value: '0x' + directVal.toString(16), gas: '0x' + directGas.toString(16) }, 'latest'],
+        }).catch(async function (error) {
+          // A node need not say why a call it cannot fund failed: the balance does.
+          var short = await shortfallLine(direct.cid, account, directVal, 'This sends', clientFor);
+          throw short ? Object.assign(new Error(short), { cause: error }) : error;
         });
         if (typeof directResult !== 'string' || !/^0x[0-9a-f]*$/i.test(directResult) || directResult.length > 8194) {
           throw new Error('The transaction simulation returned malformed or oversized data.');
@@ -13652,6 +13657,8 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
       records: directReceipts.map(function (receipt) { return { status: { state: 'Completed' }, data: { hash: receipt.transactionHash } }; }),
     };
   }
+  // Before the review: a wallet with nothing to pay with signs nothing.
+  await requireRelayrFunds(calls.map(function (call) { return call.cid; }), calls.reduce(function (sum, call) { return sum + (call.value || 0n); }, 0n), account, clientFor);
   var signatureSteps = calls.map(function (call) {
     var action = call.step || confirmOpts.label || call.functionName || 'change';
     // A caller's own step label may already name its chain.
@@ -14437,7 +14444,10 @@ function runRelayrBundle(entries, opts) {
         if (JSON.stringify(fingerprints) !== JSON.stringify(restored.publicationRequestHashes)) throw new Error('This saved quote belongs to different Safe transactions. Restore those exact queued transactions before funding it.');
         return restoredQuote;
       }
-      return relayrPostBundle(entries, { scope: pendingScope, account: getAccount() });
+      return requireRelayrFunds(entries.map(function (entry) { return entry.chain; }), 0n, getAccount(), clientFor).then(function () {
+        if (done) throw new Error('Cancelled');
+        return relayrPostBundle(entries, { scope: pendingScope, account: getAccount() });
+      });
     }).then(function (quote) {
       if (opts.safeExecutionProofs) {
         quote.expected_transactions = bindRelayrSafeExecutions(quote.expected_transactions, opts.safeExecutionProofs);
@@ -17348,6 +17358,7 @@ export async function runProjectPayerRelayrDeploys(calls, setStatus, pendingScop
   }
   // Preserve the exact permissionless calls shown in review, even if the originating form changes while open.
   calls = calls.map(function (call) { return { chainId: Number(call.chainId), to: call.to, data: call.data }; });
+  await requireRelayrFunds(calls.map(function (call) { return call.chainId; }), 0n, getAccount(), clientFor);
   var ok = await confirmTransactionModal({
     via: 'Relayr: one prepaid payment calls the permissionless project-payer deployer on each chain below',
     action: 'Deploy payer address',

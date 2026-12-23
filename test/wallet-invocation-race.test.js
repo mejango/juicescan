@@ -18,7 +18,7 @@ const HASH = '0x' + 'ab'.repeat(32);
 function deferred() { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; }
 function harness() {
   const gas = deferred(), started = deferred(), result = deferred(), writes = [], releases = [];
-  const state = { account: ACCOUNT, safe: false, view: null, chain: 1, wallet: null };
+  const state = { account: ACCOUNT, safe: false, view: null, chain: 1, wallet: null, short: null };
   const wallet = label => ({ getChainId: async () => state.chain, writeContract: async req => { writes.push([label, req]); return HASH; }, signTypedData: async req => { writes.push([label, req]); return '0xsig'; } });
   state.wallet = wallet('A');
   const hold = { read: () => null, withLock: fn => fn({ assertHeld: async () => {}, held: async () => true }, write => write()), reserve: () => 1, owns: () => true, submitted: () => 1, release: async () => {}, releaseLocked: r => releases.push(r) };
@@ -26,7 +26,7 @@ function harness() {
   const context = vm.createContext({ console, Promise, Object, BigInt, Number, Error, assertLocksHeld, isLockLost,
     encodeFunctionData, assertShopCallPolicy, getViewAs: () => state.view, VIEW_AS_TX_ERROR: 'View as', getWalletClient: () => state.wallet, getAccount: () => state.account,
     isSafeConnected: () => state.safe, holdForWrite: () => hold, waitForSafeInitialization: async () => {},
-    createPublicClientForChain: () => pub, clientFor: () => pub,
+    createPublicClientForChain: () => pub, clientFor: () => pub, shortfallLine: async (...args) => state.short && state.short(...args),
     contractGasWithHeadroom: () => { started.resolve(); return gas.promise; }, CHAINS: { 1: { id: 1 } },
     waitForTrackedTransactionReceipt: async () => ({ status: 'success', blockNumber: 1n, transactionHash: HASH }),
     truncAddr: x => x, chainNameFor: () => 'Ethereum', shouldKeepSubmittedTransactionPending: () => false,
@@ -37,7 +37,7 @@ function harness() {
   vm.runInContext(invoke + '\n' + sendHeld + '\n' + execute + '\n' + permit, context);
   function start() {
     context.executeTransaction({ chainId: 1, address: OTHER, abi: [{ type: 'function', name: 'pay', inputs: [], outputs: [], stateMutability: 'payable' }], functionName: 'pay', args: [], value: 10n, skipConfirm: true,
-      onStatus: () => {}, onSuccess: () => result.resolve(null), onError: (m, meta) => result.resolve(meta?.error || new Error(m)) });
+      onStatus: () => {}, onSuccess: () => result.resolve(null), onError: (m, meta) => { state.said = m; result.resolve(meta?.error || new Error(m)); } });
   }
   return { context, state, wallet, gas, started, result, writes, releases, start };
 }
@@ -45,6 +45,12 @@ describe('actual-source wallet invocation after awaited preparation', () => {
   it('uses the current same-account connector after transaction gas estimation', async () => {
     const h = harness(); h.start(); await h.started.promise; h.state.wallet = h.wallet('B'); h.gas.resolve(100000n);
     expect(await h.result.promise).toBeNull(); expect(h.writes.map(x => x[0])).toEqual(['B']); expect(h.writes[0][1].value).toBe(10n);
+  });
+  it('names the shortfall when a failed send carries more ETH than the wallet holds', async () => {
+    const h = harness(); h.state.short = vi.fn(async () => 'Not enough ETH on Ethereum.');
+    h.start(); await h.started.promise; h.gas.resolve(Promise.reject(new Error('RPC request failed')));
+    await h.result.promise; expect(h.state.said).toBe('Not enough ETH on Ethereum.');
+    expect(h.state.short).toHaveBeenCalledWith(1, ACCOUNT, 10n, 'This sends', expect.any(Function)); expect(h.writes).toEqual([]);
   });
   it.each(['account', 'chain', 'safe', 'view', 'disconnect'])('refuses a changed %s after gas and releases the unsent hold', async change => {
     const h = harness(); h.start(); await h.started.promise;

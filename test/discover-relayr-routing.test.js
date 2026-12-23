@@ -2,13 +2,14 @@ import { walletInvocationFor } from './wallet-invocation-fixture.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { keccak256, stringToHex } from 'viem';
 
-const runtime = vi.hoisted(() => ({ account: '0x1111111111111111111111111111111111111111', transactions: {}, wallet: null, rpc: vi.fn(), estimate: 100000n }));
+const runtime = vi.hoisted(() => ({ account: '0x1111111111111111111111111111111111111111', transactions: {}, wallet: null, rpc: vi.fn(), estimate: 100000n, balance: null }));
 vi.mock('../src/component-base.js', async importOriginal => ({
   ...await importOriginal(), getAccount: () => runtime.account, getEffectiveAccount: () => runtime.account,
   invokeWallet: (...args) => walletInvocationFor(runtime)(...args), isSafeConnected: () => false, getWalletClient: () => runtime.wallet,
   confirmTransactionModal: vi.fn().mockResolvedValue(true), switchChain: vi.fn(async chainId => { runtime.wallet.getChainId.mockResolvedValue(chainId); }),
   waitForTrackedTransactionReceipt: vi.fn(async (_client, hash) => ({ status: 'success', transactionHash: hash, blockNumber: 100n })),
   createPublicClientForChain: cid => ({ request: (...args) => runtime.rpc(...args), estimateGas: vi.fn(async () => runtime.estimate),
+    getBalance: async () => { if (!runtime.balance) throw new Error('RPC request failed'); return runtime.balance(cid); },
     getTransaction: vi.fn(async ({ hash }) => runtime.transactions[hash]),
   }),
 }));
@@ -36,7 +37,7 @@ function seed(hashes = [A, null]) {
 const run = calls => runRelayrAcrossChains(CHAINS, ACCOUNT, cid => (calls || CALLS).find(call => call.chainId === cid), 500000n, vi.fn(), { pendingScope: SCOPE });
 
 beforeEach(() => {
-  localStorage.clear(); vi.clearAllMocks(); runtime.transactions = {};
+  localStorage.clear(); vi.clearAllMocks(); runtime.transactions = {}; runtime.balance = null;
   runtime.rpc.mockResolvedValue('0x'); runtime.estimate = 100000n;
   runtime.wallet = { getChainId: vi.fn(async () => 11155420), sendTransaction: vi.fn(async () => B) };
   relayrPostBundle.mockRejectedValue(new Error('Reached the Relayr quote boundary'));
@@ -51,6 +52,25 @@ describe('Discover routing after testnet Relayr enablement', () => {
     await expect(run()).rejects.toThrow(/Relayr quote boundary/);
     expect(buildForwardedTx.mock.calls.map(args => args[0])).toEqual([84532, 11155420]);
     expect(relayrPostBundle).toHaveBeenCalledOnce(); expect(runtime.wallet.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses, before the review and any signature, a wallet with no ETH on any chain it could pay on', async () => {
+    runtime.balance = () => 0n;
+    await expect(run()).rejects.toThrow('No ETH to pay with. Add ETH on Sepolia, Base Sepolia, Arbitrum Sepolia, or OP Sepolia, then try again.');
+    expect(confirmTransactionModal).not.toHaveBeenCalled(); expect(buildForwardedTx).not.toHaveBeenCalled();
+    await expect(runProjectPayerRelayrDeploys(CALLS, vi.fn(), 'payer-no-eth')).rejects.toThrow(/^No ETH to pay with\./);
+    expect(confirmTransactionModal).not.toHaveBeenCalled(); expect(relayrPostBundle).not.toHaveBeenCalled();
+    // Some ETH on one of them is enough to ask for a quote.
+    runtime.balance = cid => (cid === 84532 ? 1n : 0n);
+    await expect(run()).rejects.toThrow(/Relayr quote boundary/);
+  });
+
+  it('names the shortfall when a direct send carries more ETH than the wallet holds, whatever the node said', async () => {
+    runtime.rpc.mockRejectedValue(new Error('RPC request failed')); runtime.balance = () => 2n;
+    const calls = [{ chainId: 84532, to: TARGET, data: '0x12345678', value: 5n }];
+    await expect(runRelayrAcrossChains([CHAINS[0]], ACCOUNT, () => calls, 500000n, vi.fn(), {})).rejects.toThrow(
+      'Not enough ETH on Base Sepolia. This sends 0.000000000000000005 ETH and this wallet holds 0.000000000000000002 ETH.');
+    expect(runtime.wallet.sendTransaction).not.toHaveBeenCalled();
   });
 
   it('shows the fourth named authorization while the wallet is still open, including repeated calls on a chain', async () => {
