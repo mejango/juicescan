@@ -16046,17 +16046,18 @@ function decorateItemMintBullet(bullet, project, nft, cart) {
     }
     // The bought item shows as its art, at the size of a note's picture, with its name under it.
     var figure = el('figure', 'activity-item-art');
-    // The picture opens the item here, over the feed.
-    var thumb = el('div', 'activity-item-thumb'); thumb.setAttribute('aria-label', 'View item ' + tier.id);
-    openOnActivate(thumb, thumb, function () { openShopItem(project, shop, tier, cart, null); });
+    var thumb = el('div', 'activity-item-thumb');
     var ph = el('span'); ph.textContent = '#' + tier.id; thumb.appendChild(ph);
     var caption = el('figcaption', ''); caption.textContent = 'Item ' + tier.id;
+    // The picture and the name open the item here, over the feed. The name takes the keyboard: a preview can
+    // hold a link or a retry button, which keep their own job.
+    openOnActivate(figure, caption, function () { openShopItem(project, shop, tier, cart, null); });
     figure.appendChild(thumb); figure.appendChild(caption);
     bullet.className = 'activity-item-art-row'; bullet.textContent = ''; bullet.appendChild(figure);
     resolveTierMedia(shop, tier, project.chainId).then(function (m) {
       if (!m || !bullet.isConnected) return;
       var nm = m.name || ('Item ' + tier.id);
-      caption.textContent = nm; thumb.setAttribute('aria-label', 'View ' + nm);
+      caption.textContent = nm;
       if (m.image || m.animationUrl) renderTierMediaInto(thumb, m, nm, 'preview');
     }).catch(function () {});
   }).catch(function () {});
