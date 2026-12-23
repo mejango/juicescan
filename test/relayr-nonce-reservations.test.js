@@ -299,6 +299,33 @@ describe('expired unpaid schedule retirement', () => {
     expect(loadRelayrPendingSession('payouts')).toBeNull();
     expect(relayrUnpaidUntil('payouts', { ...session, paymentHash: '0x01' })).toBeNull();
   });
+  it('starts over a never-paid quote while its request can still run, and frees its nonce for a replacement', async () => {
+    const tx = await buildForwardedTx(8453, ACCOUNT, TARGET, '0x12345678', 500000n);
+    await relayrPostBundle([tx], { scope: 'payouts', account: ACCOUNT });
+    const session = loadRelayrPendingSession('payouts');
+    expect(reservations().map(row => row.scope)).toEqual(['payouts']);
+    // Another action cannot take the nonce while the quote is saved.
+    await expect(relayrPostBundle([await entry()], journal('other'))).rejects.toMatchObject({ code: 'RELAYR_NONCE_RESERVED' });
+    await retireExpiredUnpaidRelayrSession('payouts', session, true);
+    expect(loadRelayrPendingSession('payouts')).toBeNull();
+    expect(reservations()).toEqual([]);
+    // The replacement signs at the same nonce: the forwarder runs only one of the two.
+    await relayrPostBundle([await entry()], journal('other'));
+    expect(reservations().map(row => row.scope)).toEqual(['other']);
+  });
+  it('keeps a never-paid quote whose nonce was used, and one whose payment started', async () => {
+    const tx = await buildForwardedTx(8453, ACCOUNT, TARGET, '0x12345678', 500000n);
+    await relayrPostBundle([tx], { scope: 'payouts', account: ACCOUNT });
+    const session = loadRelayrPendingSession('payouts');
+    const nonce = state.nonce;
+    state.nonce = nonce + 1n;
+    await expect(retireExpiredUnpaidRelayrSession('payouts', session, true)).rejects.toThrow(/nonce was used/);
+    state.nonce = nonce;
+    saveRelayrPendingSession('payouts', { ...session, paymentState: 'sending' });
+    await expect(retireExpiredUnpaidRelayrSession('payouts', session, true)).rejects.toThrow();
+    expect(loadRelayrPendingSession('payouts')).not.toBeNull();
+    expect(reservations().map(row => row.scope)).toEqual(['payouts']);
+  });
   it('still starts over an expired unpaid quote after another action pruned its reservation', async () => {
     const tx = await buildForwardedTx(8453, ACCOUNT, TARGET, '0x12345678', 500000n);
     await relayrPostBundle([tx], { scope: 'payouts', account: ACCOUNT });

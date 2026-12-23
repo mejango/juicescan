@@ -13267,29 +13267,21 @@ function relayrBundleScope(entries) {
 // A saved action refused on resume gets one way out, shown only beside that refusal. Discarding succeeds only when
 // nothing in the action was submitted; otherwise the action stays for recovery.
 // A run that stopped with nothing sent leaves nothing saved, so the next review starts from the form's values.
-// One stopped by signatures it never paid for offers Start over once they expire, and says when until then.
+// One stopped by signatures it never paid for offers Start over, without waiting for them to expire.
 async function afterStoppedRound(round, setStatus) {
   if (!round) return;
   if (await Promise.resolve().then(function () { return discardRefusedRound(round); }).catch(function () { return false; })) { removeRefusedActionDiscard(setStatus); return; }
   var session = loadRelayrPendingSession(round.roundScope);
   var until = session && relayrUnpaidUntil(round.roundScope, session);
   if (!until) return;
-  if (until > Date.now()) {
-    var statusEl = setStatus && setStatus.element;
-    if (!statusEl || !statusEl.parentNode) return;
-    removeRefusedActionDiscard(setStatus);
-    var note = el('p', 'field-hint refused-action-discard');
-    note.textContent = 'You can start over after ' + new Date(until).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) + ', when your signatures expire.';
-    statusEl.parentNode.insertBefore(note, statusEl.nextSibling);
-    statusEl._refusedDiscard = note;
-    return;
-  }
   offerRefusedActionDiscard(setStatus, async function () {
-    await retireExpiredUnpaidRelayrSession(round.roundScope, session);
+    await retireExpiredUnpaidRelayrSession(round.roundScope, session, true);
+    // Its panel showed the quote that just went.
+    removeRelayrRecoveryPanel(setStatus);
     return discardUnsubmittedActionPlan(round.scope, round.account, round.planId, async function () {
       return !relayrPendingRecordExists(round.roundScope, round.account) && await clearUnsubmittedDirectBatch(round.roundScope, round.account, round.calls);
     });
-  }, { label: 'Start over', done: 'Started over. Your earlier signatures expired unused, so review the action again.' });
+  }, { label: 'Start over', done: 'Started over. Nothing was paid, so review the action again.' });
 }
 
 function removeRefusedActionDiscard(setStatus) {
@@ -13553,7 +13545,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
     if (restored) {
       if (directBatchStatus(confirmOpts.pendingScope, account) === 'pending') throw new Error('Both direct transaction receipts and a Relayr request are saved for this action. Verify the original transactions before submitting either request again.');
       var quoted = restored.paymentState === 'quoted' && relayrResumeQuotedBundle(confirmOpts.pendingScope);
-      // After a reload its exact quote is gone and nothing can pay it: stop, so the action can say when to start over.
+      // After a reload its exact quote is gone and nothing can pay it: stop, so the action can offer Start over.
       // An expired schedule keeps its own Rebuild recovery in monitorRelayrSession.
       if (restored.paymentState === 'quoted' && !quoted && !relayrScheduleCanBeRetired(restored)) {
         renderRelayrRecoveryPanel(setStatus, restored, 'waiting');

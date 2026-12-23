@@ -75,11 +75,18 @@ async function signedUnpaid(until) {
   return shown;
 }
 
-it('says when it can start over while the unpaid signatures are live', async () => {
+it('starts over while the unpaid signatures are live, without waiting for them to expire', async () => {
   const { box } = await signedUnpaid(Date.now() + 60_000);
-  expect(box.textContent).toMatch(/You can start over after .*, when your signatures expire\./);
-  expect(box.querySelector('button')).toBeNull();
-  expect(mocks.retire).not.toHaveBeenCalled();
+  const button = box.querySelector('button');
+  expect(button.textContent).toBe('Start over');
+  expect(box.textContent).not.toMatch(/You can start over after/);
+  mocks.retire.mockImplementation(async () => { mocks.recordExists.mockReturnValue(false); });
+  button.click();
+  await vi.waitFor(() => expect(box.querySelector('button')).toBeNull());
+  // The third argument lets go of the live requests' nonce reservations.
+  expect(mocks.retire.mock.calls[0][2]).toBe(true);
+  expect(saved()).toBe(false);
+  expect(box.textContent).toMatch(/Started over\. Nothing was paid/);
 });
 
 it('starts over once the unpaid signatures expired, proving them dead before dropping the action', async () => {
