@@ -5313,7 +5313,10 @@ async function runDeploy(state, owner) {
     rows: launchConfirmationRows(plans),
   };
   // Before the review: a wallet with nothing to pay with signs nothing.
-  if (useRelayr) await requireRelayrFunds(plans.map(function (plan) { return plan.chainId; }), plans.reduce(function (sum, plan) { return sum + plan.value; }, 0n), getAccount(), clientFor);
+  if (useRelayr) {
+    try { await requireRelayrFunds(plans.map(function (plan) { return plan.chainId; }), plans.reduce(function (sum, plan) { return sum + plan.value; }, 0n), getAccount(), clientFor); }
+    catch (e) { review.fail(friendlyDeployError(e)); throw e; }
+  }
   // The wallet route is read again here: the title, steps and note are the ones for the calls on screen.
   var reviewOk = await review.showNext(reviewPayload, reviewOptions());
   if (!reviewOk || (typeof reviewOk === 'object' && !reviewOk.ok)) { push('Launch cancelled: nothing was simulated or sent.'); return false; }
