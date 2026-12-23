@@ -13222,6 +13222,8 @@ async function afterStoppedRound(round, setStatus) {
   if (!until) return;
   offerRefusedActionDiscard(setStatus, async function () {
     await retireExpiredUnpaidRelayrSession(round.roundScope, session, true);
+    // Its panel showed the quote that just went.
+    removeRelayrRecoveryPanel(setStatus);
     return discardUnsubmittedActionPlan(round.scope, round.account, round.planId, async function () {
       return !relayrPendingRecordExists(round.roundScope, round.account) && await clearUnsubmittedDirectBatch(round.roundScope, round.account, round.calls);
     });
@@ -13489,7 +13491,7 @@ export async function runRelayrAcrossChains(chains, account, buildCall, gas, set
     if (restored) {
       if (directBatchStatus(confirmOpts.pendingScope, account) === 'pending') throw new Error('Both direct transaction receipts and a Relayr request are saved for this action. Verify the original transactions before submitting either request again.');
       var quoted = restored.paymentState === 'quoted' && relayrResumeQuotedBundle(confirmOpts.pendingScope);
-      // After a reload its exact quote is gone and nothing can pay it: stop, so the action can say when to start over.
+      // After a reload its exact quote is gone and nothing can pay it: stop, so the action can offer Start over.
       // An expired schedule keeps its own Rebuild recovery in monitorRelayrSession.
       if (restored.paymentState === 'quoted' && !quoted && !relayrScheduleCanBeRetired(restored)) {
         renderRelayrRecoveryPanel(setStatus, restored, 'waiting');
