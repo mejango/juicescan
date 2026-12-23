@@ -1896,9 +1896,10 @@ export function executeTransaction(opts) {
     var chainName = chainNameFor(opts.chainId);
     var friendly = friendlyTransactionError(full);
     var failureMeta = { userRejected: isWalletUserRejection(err), submittedHash: submittedHash || null, error: err };
-    // A node need not say why a call it cannot fund failed: the balance does, for the wallet this send was built for.
+    // A node need not say why a call it cannot fund failed: the balance does, for the wallet this send was built
+    // for, and only before the wallet opened: after that the balance may already be the send's own doing.
     var sender = getAccount();
-    var short = submittedHash || failureMeta.userRejected || !account || !sender || sender.toLowerCase() !== account.toLowerCase() ? null
+    var short = walletInvoked || submittedHash || !account || !sender || sender.toLowerCase() !== account.toLowerCase() ? null
       : await shortfallLine(opts.chainId, account, opts.value || 0n, 'This sends', createPublicClientForChain);
     if (short) {
       cbs.onError(short, failureMeta);

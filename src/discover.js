@@ -14445,6 +14445,7 @@ function runRelayrBundle(entries, opts) {
         return restoredQuote;
       }
       return requireRelayrFunds(entries.map(function (entry) { return entry.chain; }), 0n, getAccount(), clientFor).then(function () {
+        if (done) throw new Error('Cancelled');
         return relayrPostBundle(entries, { scope: pendingScope, account: getAccount() });
       });
     }).then(function (quote) {
