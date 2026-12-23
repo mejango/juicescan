@@ -1280,15 +1280,20 @@ function unpaidRequestProofs(scope, session) {
 
 // Archives an unpaid quote once every request it published is expired and unused onchain: a schedule that
 // lapsed, or signatures whose own deadline passed.
-export async function retireExpiredUnpaidRelayrSession(scope, session) {
+// startOver: the user drops a quote they never paid for while its requests can still run. Their nonce
+// reservations go with it. A replacement signs at the forwarder's current nonce, which for an unused request is
+// its own, and the forwarder runs one request per nonce, so the two never both run.
+export async function retireExpiredUnpaidRelayrSession(scope, session, startOver) {
+  // The publication lock first, as relayrPostBundle takes them.
+  return browserLocks().request('jb-relayr-forwarder-publication-v1', function (publication) {
   return browserLocks().request('jb-relayr-payment:' + String(session.account).toLowerCase(), async function (lock) {
     var current = requireUnpaidRelayrSession(scope, session.bundleUuid);
     if (String(current.account).toLowerCase() !== String(session.account).toLowerCase()) throw new Error('The launching wallet changed. Keep this original receipt and reconnect its wallet.');
     var until = relayrUnpaidUntil(scope, current);
-    if (!relayrScheduleCanBeRetired(current) && !(until !== null && until <= Date.now())) throw new Error('This saved request is live or its payment state is uncertain. Keep its original receipt.');
+    if (!relayrScheduleCanBeRetired(current) && !(until !== null && (startOver || until <= Date.now()))) throw new Error('This saved request is live or its payment state is uncertain. Keep its original receipt.');
     var proofs = unpaidRequestProofs(scope, current);
     if (!proofs) throw new Error('The original signed request proofs are incomplete. Keep this receipt and inspect every destination before rebuilding.');
-    var evidence = [];
+    var evidence = [], live = [];
     for (var proof of proofs) {
       // Pruned by a later publication that proved it expired and unused onchain.
       if (proof.proof) { evidence.push(proof.proof); continue; }
@@ -1297,21 +1302,29 @@ export async function retireExpiredUnpaidRelayrSession(scope, session) {
       var block = await client.getBlock({ blockTag: 'latest' });
       if (!block || block.number == null || block.timestamp == null) throw new Error('Could not verify request expiry onchain. Keep this receipt and try again.');
       var nonce = BigInt(await client.readContract({ address: proof.forwarder, abi: FORWARDER_ABI, functionName: 'nonces', args: [proof.signer], blockNumber: block.number }));
-      if (BigInt(block.timestamp) <= BigInt(proof.deadline) || nonce !== BigInt(proof.nonce)) throw new Error('An original request is still live or its nonce was used. Keep this receipt and check every destination; nothing was rebuilt.');
+      var unexpired = BigInt(block.timestamp) <= BigInt(proof.deadline);
+      if (unexpired && startOver && nonce === BigInt(proof.nonce)) live.push(proof);
+      else if (unexpired || nonce !== BigInt(proof.nonce)) throw new Error('An original request is still live or its nonce was used. Keep this receipt and check every destination; nothing was rebuilt.');
       evidence.push({ chain: proof.chain, requestHash: proof.requestHash, blockNumber: String(block.number), timestamp: String(block.timestamp), nonce: String(nonce) });
     }
     current = requireUnpaidRelayrSession(scope, session.bundleUuid);
     if (String(current.account).toLowerCase() !== String(session.account).toLowerCase()) throw new Error('The launching wallet changed. Keep this original receipt.');
-    // Archive before removing the active marker. Nonce reservations remain intact and
+    // Archive before removing the active marker. Expired reservations remain intact and
     // the normal publication gate independently verifies expiry before replacing them.
     var key = 'jb-relayr-retired-v1:' + relayrAccountPart(current) + scope + ':' + current.bundleUuid;
     var raw = JSON.stringify({ receipt: current, proof: evidence });
     await lock.assertHeld();
     try { localStorage.setItem(key, raw); if (localStorage.getItem(key) !== raw) throw new Error(); }
     catch (_) { throw new Error('The original receipt could not be archived. Restore browser storage before rebuilding.'); }
+    if (live.length) {
+      await writeNonceReservations(readNonceReservations().filter(function (row) {
+        return !live.some(function (proof) { return proof.requestHash === row.requestHash && proof.scope === row.scope; });
+      }), [publication, lock]);
+    }
     clearRelayrPendingSession(scope, current);
     if (loadRelayrPendingSession(scope, current)) throw new Error('The original receipt could not be retired. Restore browser storage before rebuilding.');
     return true;
+  });
   });
 }
 
