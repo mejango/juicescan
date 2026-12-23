@@ -56,3 +56,38 @@ it('retains the known numeric count when provenance is unavailable and leaves a 
   document.body.replaceChildren();
   expect((await openItem(1000n, undefined)).textContent).toBe('Unknown');
 });
+
+const mint = getABI('CTPublisher', 8453).find(e => e.type === 'event' && e.name === 'Mint');
+const author = '0x823b92d6a4b2aed4b15675c7917c9f922ea8adad';
+const relayer = '0x' + '75'.repeat(20);
+// Encoded with the publisher's own ABI, so the reader's topic and word offset are checked against it.
+function published(caller, collection = hook) {
+  return { address: '0xCBc84cf9b0293EfE3Ac7Dd1beA128a404f2E6a1c',
+    topics: encodeEventTopics({ abi: [mint], eventName: 'Mint', args: { projectId: 4n, hook: collection, nftBeneficiary: caller } }),
+    data: encodeAbiParameters(mint.inputs.filter(input => !input.indexed), [zeroAddress, caller, [], 1n, 2n, caller]) };
+}
+async function openCommunityItem(logs) {
+  runtime.receipt.mockResolvedValue({ status: 'success', transactionHash: hash, from: relayer, logs });
+  const tier = { id: 5, price: 1000n, votingUnits: 0n, remaining: 50, initial: 50, category: 100, discountPercent: 0, flags: {},
+    indexedMetadata: { metadata: { name: 'Poster' } } };
+  document.body.append(renderShopSection({ id: 4, chainId: 8453, idByChain: { 8453: 4 } },
+    { hook, chainId: 8453, pricing: { currency: 1, decimals: 18, symbol: 'ETH' }, tiers: [tier] }));
+  await vi.waitFor(() => expect(document.querySelector('.shop-tier-name')).toBeTruthy());
+  document.querySelector('.shop-tier-name').click();
+  await vi.waitFor(() => expect(runtime.receipt).toHaveBeenCalledWith({ hash }));
+  await new Promise(resolve => setTimeout(resolve));
+  return [...document.querySelectorAll('.tier-detail-fact')].find(node => node.firstChild.textContent === 'Author');
+}
+it("names a community item's author from the publisher's log, after Item ID, in the wider item dialog", async () => {
+  const row = await openCommunityItem([published(author)]);
+  expect(row.querySelector('a').href.toLowerCase()).toContain(author);
+  expect(row.previousSibling.firstChild.textContent).toBe('Item ID');
+  expect(document.querySelector('dialog').classList.contains('modal-dialog-item')).toBe(true);
+});
+it.each([
+  ['another collection published', [published(author, zeroAddress)]],
+  ['two people published in one transaction', [published(author), published(relayer)]],
+  ['the item was not published', []],
+])('names no author when %s', async (_, logs) => {
+  expect(await openCommunityItem(logs)).toBeUndefined();
+});
