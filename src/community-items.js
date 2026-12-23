@@ -10,6 +10,25 @@ import { tierEffectivePrice } from './nft721-build.js';
 /** CTPublisher, at the same address on every supported chain. */
 export const CT_PUBLISHER = '0xCBc84cf9b0293EfE3Ac7Dd1beA128a404f2E6a1c';
 
+/** The publisher's Mint(projectId, hook, token, nftBeneficiary, feeBeneficiary, posts, postValue, amount, caller) event. */
+const CT_MINT_TOPIC = '0x5aaf5ac36e1f6782fd36df62c9e8e9e222d60ffbbb1e72a55615f8b5c5524c73';
+
+/**
+ * Who added a community item, from the receipt of the transaction that added it:
+ * the caller the publisher logged for this collection. The transaction's own
+ * sender can be a relayer.
+ */
+export function communityItemAuthor(logs, hook) {
+  // The sixth word: after the token, the fee beneficiary, the posts' offset, the post value and the amount.
+  const callers = new Set((logs || []).filter(entry =>
+    String(entry.address).toLowerCase() === CT_PUBLISHER.toLowerCase() &&
+    entry.topics?.[0] === CT_MINT_TOPIC &&
+    entry.topics[2]?.slice(-40).toLowerCase() === String(hook).slice(2).toLowerCase()).map(entry => String(entry.data).slice(2 + 5 * 64, 2 + 6 * 64)));
+  // A relayed transaction can carry several people's items for one collection: then no one is named.
+  const [word] = callers;
+  return callers.size === 1 && word.length === 64 && /^0{24}/.test(word) ? '0x' + word.slice(24) : undefined;
+}
+
 /** The one category every client reads as community-added items. */
 export const COMMUNITY_CATEGORY = 100;
 

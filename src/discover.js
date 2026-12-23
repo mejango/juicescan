@@ -4,6 +4,7 @@ import { getProjectAuditPrompt } from './prompts.js';
 import {
   COMMUNITY_CATEGORY,
   CT_PUBLISHER,
+  communityItemAuthor,
   cleanCroptopMemo,
   communityItemContribution,
   communityItemPaidCopies,
@@ -3273,8 +3274,7 @@ function renderTierCard(project, shop, tier, onCat, cart, refreshers, communityR
     }
     info.appendChild(rankRow);
   }
-  var itemKey = shopItemKey(shop.hook, tier.id);
-  var itemUrl = itemKey && projectShareUrl(Number(project.chainId), pidOn(project, project.chainId)) + '?item=' + itemKey;
+  var itemUrl = shopItemUrl(project, shop, tier);
   var nameEl = el(itemUrl ? 'a' : 'div', 'shop-tier-name');
   if (itemUrl) nameEl.href = itemUrl;
   nameEl.textContent = isNativeInventory(shop) ? tier.name : 'Item ' + tier.id; info.appendChild(nameEl);
@@ -3328,13 +3328,7 @@ function renderTierCard(project, shop, tier, onCat, cart, refreshers, communityR
   }); });
 
   // Click the art or name to open the full item detail (per-chain supply, config, operator edit/remove).
-  function openDetail() {
-    if (!isNativeInventory(shop)) { openTierDetail(project, shop, tier, cart, refreshers, itemUrl); return; }
-    var detail = el('div', 'modal-body');
-    [['Name', tier.name], ['Price per NFT', formatShopPrice(shop, tierEffectivePrice(tier.price, tier.discountPercent), project.chainId)], ['Current NFTs', String(tier.currentSupply)], ['Remaining', String(tier.remainingSupply)]].forEach(function (fact) { var line = el('p'); line.textContent = fact[0] + ': ' + fact[1]; detail.appendChild(line); });
-    var modal = openModal(tier.name, detail);
-    if (itemUrl) modal.title.after(shareItemButton(project, shop, tier, itemUrl));
-  }
+  function openDetail() { openShopItem(project, shop, tier, cart, refreshers); }
   imgWrap.style.cursor = 'pointer'; imgWrap.addEventListener('click', openDetail);
   nameEl.style.cursor = 'pointer'; nameEl.addEventListener('click', function (event) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -3440,20 +3434,39 @@ function shareItemButton(project, shop, tier, url) {
   }, 20);
 }
 
-// tiersOf reports effective votes. The creation event records whether this tier explicitly chose its own count.
-async function tierFollowsPrice(project, shop, tier) {
+// The receipt of the transaction that added a tier, or null when the indexer names none or it did not succeed.
+async function tierCreationReceipt(project, shop, tier) {
   const chainId = Number(shop.chainId || project.chainId);
   const query = 'query($chainId:Int!, $projectId:Int!, $version:Int!, $hook:String!, $tierId:Int!) { '
     + 'addNftTierEvents(where:{chainId:$chainId, projectId:$projectId, version:$version, hook:$hook, tierId:$tierId}, limit:1) { items { txHash } } }';
   const data = await bendystrawQuery(query, { chainId, projectId: Number(pidOn(project, chainId)), version: BENDYSTRAW_VERSION,
     hook: shop.hook.toLowerCase(), tierId: Number(tier.id) });
   const hash = data?.addNftTierEvents?.items?.[0]?.txHash;
-  if (!/^0x[\da-f]{64}$/i.test(hash)) return false;
+  if (!/^0x[\da-f]{64}$/i.test(hash)) return null;
   const receipt = await clientFor(chainId).getTransactionReceipt({ hash });
-  if (receipt.status !== 'success' || receipt.transactionHash?.toLowerCase() !== hash.toLowerCase()) return false;
+  return receipt.status === 'success' && receipt.transactionHash?.toLowerCase() === hash.toLowerCase() ? receipt : null;
+}
+
+// tiersOf reports effective votes. The creation event records whether this tier explicitly chose its own count.
+function tierFollowsPrice(receipt, chainId, shop, tier) {
+  if (!receipt) return false;
   const logs = parseEventLogs({ abi: getABI('JB721TiersHook', chainId), eventName: 'AddTier', args: { tierId: BigInt(tier.id) },
     logs: receipt.logs.filter(log => sameAddr(log.address, shop.hook) && !log.removed) });
   return logs.length === 1 && logs[0].args.tier.flags.useVotingUnits === false && logs[0].args.tier.price === BigInt(tier.price);
+}
+
+// An item's full detail, over whichever tab is showing: from its shop card, the pay card or the feed.
+function shopItemUrl(project, shop, tier) {
+  var itemKey = shopItemKey(shop.hook, tier.id);
+  return itemKey && projectShareUrl(Number(project.chainId), pidOn(project, project.chainId)) + '?item=' + itemKey;
+}
+function openShopItem(project, shop, tier, cart, refreshers) {
+  var itemUrl = shopItemUrl(project, shop, tier);
+  if (!isNativeInventory(shop)) { openTierDetail(project, shop, tier, cart, refreshers, itemUrl); return; }
+  var detail = el('div', 'modal-body');
+  [['Name', tier.name], ['Price per NFT', formatShopPrice(shop, tierEffectivePrice(tier.price, tier.discountPercent), project.chainId)], ['Current NFTs', String(tier.currentSupply)], ['Remaining', String(tier.remainingSupply)]].forEach(function (fact) { var line = el('p'); line.textContent = fact[0] + ': ' + fact[1]; detail.appendChild(line); });
+  var modal = openModal(tier.name, detail);
+  if (itemUrl) modal.title.after(shareItemButton(project, shop, tier, itemUrl));
 }
 
 function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
@@ -3552,13 +3565,25 @@ function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
   var cfg = el('div', 'tier-detail-cfg');
   var cfgH = el('div', 'tier-detail-section-h'); cfgH.textContent = 'Info'; cfg.appendChild(cfgH);
   function fact(label, val) { var r = el('div', 'tier-detail-fact'); var l = el('span', 'tier-detail-fact-l'); l.textContent = label; var v = el('span'); v.textContent = val; r.appendChild(l); r.appendChild(v); cfg.appendChild(r); return v; }
-  fact('Item ID', '#' + tier.id);
+  var itemId = fact('Item ID', '#' + tier.id);
+  // One read of the transaction that added the item serves its author and its voting rule.
+  var creationRead;
+  function creation() { return creationRead || (creationRead = tierCreationReceipt(project, shop, tier)); }
+  if (isCommunity) {
+    creation().then(function (receipt) {
+      var author = receipt && communityItemAuthor(receipt.logs, shop.hook);
+      if (!author) return;
+      var row = el('div', 'tier-detail-fact'); var label = el('span', 'tier-detail-fact-l'); label.textContent = 'Author';
+      row.appendChild(label); row.appendChild(addressLinkNode(author, Number(shop.chainId || project.chainId)));
+      itemId.parentNode.after(row);
+    }).catch(function () { /* An author that cannot be read is left out. */ });
+  }
   fact('Category', String(tier.category));
   if (tier.reserveFrequency > 0) fact('Reserve mint', '1 per ' + tier.reserveFrequency + ' sold');
   var voting = fact('Voting units', tier.votingUnits == null ? 'Unknown' : String(tier.votingUnits));
   if (tier.votingUnits != null && tier.price != null && BigInt(tier.votingUnits) === BigInt(tier.price)) {
-    tierFollowsPrice(project, shop, tier).then(function (follows) {
-      if (follows) voting.textContent = 'Same as price';
+    creation().then(function (receipt) {
+      if (tierFollowsPrice(receipt, Number(shop.chainId || project.chainId), shop, tier)) voting.textContent = 'Same as price';
     }).catch(function () { /* The effective onchain count remains available. */ });
   }
   fact('Transfers', tierTransferStatus(shop, tier, project.isRevnet));
@@ -3660,6 +3685,9 @@ function openTierDetail(project, shop, tier, cart, refreshers, itemUrl) {
   }
 
   var modal = openModal('Shop item #' + tier.id, content);
+  // Wider than other dialogs: the picture beside the details.
+  var dialog = modal.title.closest('dialog');
+  if (dialog) dialog.classList.add('modal-dialog-item');
   if (itemUrl) modal.title.after(shareItemButton(project, shop, tier, itemUrl));
 }
 
@@ -6435,6 +6463,22 @@ function checkoutTierText(name, qty, shop, id, chainId) {
   var tier = shop && !isNativeInventory(shop) && shop.tiers.find(function (t) { return t.id === Number(id); });
   return checkoutItemText(name, qty, tier, shop?.pricing, function (item) {
     return formatShopPrice(shop, tierEffectivePrice(item.price, item.discountPercent), chainId);
+  });
+}
+
+// A pay card item row opens the item's detail from its picture or its name. `shopNow` is read at the click:
+// the cart's own collection may not be read yet when the row is drawn, and then nothing opens.
+function openItemFromPayRow(row, text, project, chainId, id, shopNow, cart) {
+  function open() {
+    var shop = shopNow();
+    var tier = shop && (shop.tiers || []).find(function (t) { return t.id === Number(id); });
+    if (tier) openShopItem(Object.assign({}, project, { chainId: Number(chainId) }), shop, tier, cart, null);
+  }
+  row.classList.add('paybox-nft-open');
+  row.addEventListener('click', function (event) { if (!event.target.closest('button, a')) open(); });
+  text.tabIndex = 0; text.setAttribute('role', 'button');
+  text.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); }
   });
 }
 
@@ -9572,7 +9616,7 @@ export function renderProjectDetail(project, initialTab, initialSubTab) {
   // On phones, Activity becomes the first detail subtab (added below; Overview stays the default) instead of a tall
   // always-on card wedged between Pay and the tabs; on wider screens it stays in the left column.
   var activityAsTab = !!(window.matchMedia && window.matchMedia('(max-width: 600px)').matches);
-  activityCardEl = renderActivityCard(project, { asTab: activityAsTab });
+  activityCardEl = renderActivityCard(project, { asTab: activityAsTab, cart: nftCart });
   if (!activityAsTab) leftCol.appendChild(activityCardEl);
   columns.appendChild(leftCol);
 
@@ -10869,7 +10913,11 @@ export function renderPayCard(project, cart) {
       selectedThumbnails.set(s.id, image);
       row.appendChild(image.thumb);
       var title = s.name + (s.qty > 1 ? ' ×' + s.qty : '');
-      row.appendChild(checkoutTierText(title, s.qty, priced, s.id, state.chainId));
+      var text = checkoutTierText(title, s.qty, priced, s.id, state.chainId);
+      row.appendChild(text);
+      openItemFromPayRow(row, text, project, state.chainId, s.id, function () {
+        return state.shop && cart.matches(state.shop) ? state.shop : null;
+      }, cart);
       box.appendChild(row);
     });
     return box;
@@ -11065,7 +11113,9 @@ export function renderPayCard(project, cart) {
         add.textContent = 'Add';
         add.addEventListener('click', function () { accept(entry.id); });
         add.setAttribute('aria-label', 'Add ' + title);
-        row.append(thumb, checkoutTierText(title, entry.qty, shop, entry.id, chainId), add);
+        var text = checkoutTierText(title, entry.qty, shop, entry.id, chainId);
+        row.append(thumb, text, add);
+        openItemFromPayRow(row, text, project, chainId, entry.id, function () { return shop; }, cart);
         items.appendChild(row);
         var image = cart.image(entry.id, shop);
         if (image) renderTierMediaInto(thumb, { image: image, mediaType: 'image' }, '', 'thumb');
@@ -15814,7 +15864,7 @@ export function renderActivityCard(project, opts) {
       return;
     }
     body.className = 'activity-feed';
-    rows.forEach(function (row) { body.appendChild(renderActivityRow(row, project, { share: true })); });
+    rows.forEach(function (row) { body.appendChild(renderActivityRow(row, project, { share: true, cart: opts && opts.cart })); });
     if (opts && opts.onContent) opts.onContent();
   }
 
@@ -15972,7 +16022,7 @@ function activityRowPhrase(row, unit, distributed, fanOut) {
 // "minted item #2" grows into the item's name and, when the tier splits its sales, a second bullet for the
 // share of this payment that went to the split recipients — the part of the price the buyer's token count
 // does not account for.
-function decorateItemMintBullet(bullet, project, nft) {
+function decorateItemMintBullet(bullet, project, nft, cart) {
   // The account view renders rows against a symbol-only project stub with no shop to read.
   var tiers;
   try { tiers = fetchProjectTiers(project); } catch (_) { return; }
@@ -15990,14 +16040,17 @@ function decorateItemMintBullet(bullet, project, nft) {
     }
     // The bought item shows as its art, at the size of a note's picture, with its name under it.
     var figure = el('figure', 'activity-item-art');
-    var thumb = el('div', 'activity-item-thumb'); var ph = el('span'); ph.textContent = '#' + tier.id; thumb.appendChild(ph);
+    // The picture opens the item here, over the feed.
+    var thumb = el('button', 'activity-item-thumb'); thumb.type = 'button'; thumb.setAttribute('aria-label', 'View item ' + tier.id);
+    thumb.addEventListener('click', function () { openShopItem(project, shop, tier, cart, null); });
+    var ph = el('span'); ph.textContent = '#' + tier.id; thumb.appendChild(ph);
     var caption = el('figcaption', ''); caption.textContent = 'Item ' + tier.id;
     figure.appendChild(thumb); figure.appendChild(caption);
     bullet.className = 'activity-item-art-row'; bullet.textContent = ''; bullet.appendChild(figure);
     resolveTierMedia(shop, tier, project.chainId).then(function (m) {
       if (!m || !bullet.isConnected) return;
       var nm = m.name || ('Item ' + tier.id);
-      caption.textContent = nm;
+      caption.textContent = nm; thumb.setAttribute('aria-label', 'View ' + nm);
       if (m.image || m.animationUrl) renderTierMediaInto(thumb, m, nm, 'preview');
     }).catch(function () {});
   }).catch(function () {});
@@ -16364,7 +16417,9 @@ export function renderActivityRow(row, project, opts) {
       if (phrase.address) bullet.appendChild(addressNode(phrase.address));
       if (phrase.sticky) bullet.appendChild(stickyRecipientNode(phrase.sticky, phrase.chainId));
       if (phrase.lead) bullet.insertBefore(addressNode(phrase.lead), bullet.firstChild);
-      if (phrase.nft && project) decorateItemMintBullet(bullet, project, phrase.nft);
+      // The shop of the chain the item was bought on, not the page's.
+      var itemProject = phrase.nft && project && activityRowProject(row, project);
+      if (itemProject) decorateItemMintBullet(bullet, itemProject, phrase.nft, opts && opts.cart);
       bullets.appendChild(bullet);
     });
     // A signal's chip and line already say what happened: no bullet repeats it.
