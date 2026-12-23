@@ -1899,7 +1899,7 @@ export function executeTransaction(opts) {
     // A node need not say why a call it cannot fund failed: the balance does, for the wallet this send was built
     // for, and only before the wallet opened: after that the balance may already be the send's own doing.
     var sender = getAccount();
-    var short = walletInvoked || submittedHash || !account || !sender || sender.toLowerCase() !== account.toLowerCase() ? null
+    var short = walletInvoked || submittedHash || failureMeta.userRejected || !account || !sender || sender.toLowerCase() !== account.toLowerCase() ? null
       : await shortfallLine(opts.chainId, account, opts.value || 0n, 'This sends', createPublicClientForChain);
     if (short) {
       cbs.onError(short, failureMeta);
